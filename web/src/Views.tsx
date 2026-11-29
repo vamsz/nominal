@@ -53,6 +53,10 @@ export function Panel({ title, unit, lines, x, bands, onZoom, live, height = 220
           }
           ctx.restore();
         }],
+        setCursor: [(u) => { // the map follows the plot cursor (same time base: run-relative s, or epoch s when live)
+          const left = u.cursor.left ?? -1;
+          if (left >= 0) window.dispatchEvent(new CustomEvent("redline:cursor", { detail: { t: u.posToVal(left, "x"), live: !!live } }));
+        }],
         setSelect: [(u) => {
           if (u.select.width < 4) return;
           const a = u.posToVal(u.select.left, "x"), b = u.posToVal(u.select.left + u.select.width, "x");

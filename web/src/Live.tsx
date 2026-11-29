@@ -3,6 +3,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, oidc } from "./auth";
 import { Chan, go, Run, toast } from "./lib";
+import { TrackMap } from "./Map";
 import { Line, Panel, resolvePanels } from "./Views";
 
 type Source = { kind: string; port?: number; bbox?: number[]; source_run?: string; speed?: number; stop_reason?: string };
@@ -54,6 +55,7 @@ export function LiveOps() {
         </div>
       </header>
       <StartFeed resp={live.data} />
+      {active.length > 0 && <TrackMap runIds={active.map((f) => f.id)} live windowS={900} height={420} />}
       {active.length > 0 ? (
         <div className="feed-grid">{active.map((f) => <FeedCard key={f.id} f={f} />)}</div>
       ) : (
@@ -83,10 +85,13 @@ function FeedCard({ f }: { f: Feed }) {
   useLiveStream(f.id, (m) => {
     if (m.alerts?.length) setAlerts((a) => a + m.alerts!.length);
     if (!m.ch) return;
-    setHead((h) => {
+    setHead((prev) => {
       const entries = Object.values(m.ch!);
-      const pick = h ? entries.find((c) => c.n === h.name) : entries.find((c) => HEADLINE.includes(c.n)) ?? entries[0];
-      if (!pick) return h;
+      const better = entries.find((c) => HEADLINE.includes(c.n));  // upgrade to a headline channel when it appears
+      const keep = prev && (HEADLINE.includes(prev.name) || !better);
+      const pick = keep ? entries.find((c) => c.n === prev.name) : better ?? entries[0];
+      const h = pick && prev && pick.n === prev.name ? prev : null;
+      if (!pick) return prev;
       const t = [...(h?.t ?? []), ...pick.t], v = [...(h?.v ?? []), ...pick.v];
       const cut = t.findIndex((x) => x >= t[t.length - 1] - 60);
       return { name: pick.n, unit: pick.u, t: t.slice(cut), v: v.slice(cut) };
@@ -287,6 +292,7 @@ export function LiveView({ id }: { id: string }) {
           </div>
         </aside>
         <div className="charts">
+          {all.some((c) => /\.(lat|latitude|latitude_deg)$/.test(c.name)) && <TrackMap runIds={[id]} live windowS={Math.max(win, 600)} />}
           {!picked.length && !panels.length && <p className="glass card muted">{conn === "open" ? "Waiting for samples… pick channels on the left as they appear." : "Connecting to the live stream…"}</p>}
           {picked.map((cid) => {
             const c = all.find((x) => x.id === cid);

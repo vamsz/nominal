@@ -1,0 +1,68 @@
+"""Map tracks from real recordings: PX4 Pixhawk 6X hexa flight (Hangzhou), ArduSub on the bench (no GPS fix),
+and a real OpenSky ADS-B snapshot over Bengaluru streamed through a live feed."""
+
+import json
+
+import pytest
+from test_runs import REAL, _setup, stores  # noqa: F401
+
+from app import live, liveagent, tracks, worker
+
+
+def _ingest(client, lead, pid, stores, name):  # noqa: F811
+    run = client.post(f"/programs/{pid}/runs", files={"file": (name, (REAL / name).read_bytes())}, headers=lead).json()
+    worker.ingest(stores.queued[-1])
+    return run["id"]
+
+
+def test_px4_flight_track(client, as_user, org, stores):  # noqa: F811
+    lead, pid = _setup(client, as_user, org)
+    rid = _ingest(client, lead, pid, stores, "px4_v6x_hexa_flight.ulg")
+    res = client.get(f"/runs/{rid}/tracks", headers=lead).json()
+    (tr,) = res["tracks"]  # one vehicle track: fused estimate preferred over raw GPS / estimator instances
+    assert tr["kind"] == "vehicle" and tr["source"] == "vehicle_global_position" and len(tr["t"]) == 468
+    assert 30.151236 < min(tr["lat"]) < max(tr["lat"]) < 30.151462  # the real flight, near Hangzhou
+    assert 120.191367 < min(tr["lon"]) < max(tr["lon"]) < 120.191733
+    assert max(tr["alt"]) == pytest.approx(20.24, abs=0.01)  # climbed to ~20 m
+    run = client.get(f"/runs/{rid}", headers=lead).json()
+    assert 0 <= tr["t"][0] < tr["t"][-1] <= run["duration_s"]
+
+    short = client.get(f"/runs/{rid}/tracks?max_points=50", headers=lead).json()["tracks"][0]
+    assert len(short["t"]) <= 50 and short["t"][-1] == tr["t"][-1]
+    last10 = client.get(f"/runs/{rid}/tracks?window_s=10", headers=lead).json()["tracks"][0]
+    assert last10["t"][0] >= run["duration_s"] - 10.01
+
+
+def test_no_fix_means_no_track(client, as_user, org, stores):  # noqa: F811
+    lead, pid = _setup(client, as_user, org)
+    rid = _ingest(client, lead, pid, stores, "ardusub_bench.tlog")  # GLOBAL_POSITION_INT present but all zeros
+    assert client.get(f"/runs/{rid}/tracks", headers=lead).json()["tracks"] == []
+
+
+def test_adsb_live_feed_tracks_every_aircraft(client, as_user, org, stores, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(live, "publish", lambda *a: None)
+    doc = json.loads((REAL / "opensky_bengaluru.json").read_text())
+    seen: dict[str, int] = {}
+    samples = liveagent.opensky_samples(doc, seen)
+    assert liveagent.opensky_samples(doc, seen) == []  # same snapshot again: nothing new
+    lead, pid = _setup(client, as_user, org)
+    feed = client.post(f"/programs/{pid}/live", json={"kind": "push", "name": "BLR air picture"}, headers=lead)
+    rid = feed.json()["id"]
+    points = [{"t_ns": t, "values": {name: v}} for name, _, t, v in samples]
+    assert client.post(f"/live/{rid}/write", json=points, headers=lead).status_code == 200
+
+    res = client.get(f"/runs/{rid}/tracks", headers=lead).json()
+    with_pos = {(s[1] or "").strip() or s[0]: s for s in doc["states"] if s[5] is not None and s[6] is not None}
+    assert {t["name"] for t in res["tracks"]} == set(with_pos) and all(t["kind"] == "aircraft" for t in res["tracks"])
+    akasa = next(t for t in res["tracks"] if t["name"] == "AKJ645Y")  # descending into BLR
+    assert (akasa["lat"][0], akasa["lon"][0]) == (13.1902, 77.6263) and akasa["alt"][0] == pytest.approx(1203.96)
+
+
+def test_find_sources_prefers_fused_vehicle_and_keeps_aircraft():
+    names = ["sensor_gps.latitude_deg", "sensor_gps.longitude_deg", "vehicle_global_position.lat",
+             "vehicle_global_position.lon", "vehicle_global_position.alt", "estimator_global_position.lat",
+             "estimator_global_position.lon", "home_position.lat", "home_position.lon",
+             "adsb.AKJ645Y.lat", "adsb.AKJ645Y.lon", "adsb.AKJ645Y.geo_alt"]
+    got = tracks.find_sources(names)
+    assert [g[0] for g in got] == ["vehicle_global_position", "sensor_gps", "adsb.AKJ645Y"]
+    assert got[2][3] == "adsb.AKJ645Y.geo_alt"

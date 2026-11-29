@@ -1,0 +1,101 @@
+"""Geo tracks from any run (recorded or live): vehicle position from PX4 / MAVLink, every ADS-B aircraft, and any
+pushed feed that has `<prefix>.lat` + `<prefix>.lon`. Feeds the map, synced to the plots by time."""
+
+import uuid
+
+import numpy as np
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import storage
+from .access import _run
+from .auth import Ctx, ctx
+from .db import get_db
+from .models import Channel, Run
+
+router = APIRouter()
+
+# One position source per vehicle, best first: fused estimate beats raw GPS.
+VEHICLE_SOURCES = ("vehicle_global_position", "vehicle_gps_position", "sensor_gps", "GLOBAL_POSITION_INT",
+                   "GPS_RAW_INT")
+LAT, LON = ("lat", "latitude", "latitude_deg"), ("lon", "longitude", "longitude_deg")
+ALT = ("alt", "altitude_msl_m", "geo_alt", "baro_alt", "altitude")
+
+
+def find_sources(names: list[str]) -> list[tuple[str, str, str, str | None]]:
+    """→ [(prefix, lat, lon, alt|None)] channel names: the vehicle (best source) + every other lat/lon pair."""
+    by_prefix: dict[str, dict[str, str]] = {}
+    for n in names:
+        prefix, _, field = n.rpartition(".")
+        if prefix:
+            by_prefix.setdefault(prefix, {})[field] = n
+    found = []
+    for prefix, fields in by_prefix.items():
+        lat = next((fields[k] for k in LAT if k in fields), None)
+        lon = next((fields[k] for k in LON if k in fields), None)
+        if lat and lon:
+            found.append((prefix, lat, lon, next((fields[k] for k in ALT if k in fields), None)))
+    vehicle = [s for s in found if s[0] in VEHICLE_SOURCES]
+    vehicle.sort(key=lambda s: VEHICLE_SOURCES.index(s[0]))
+    others = [s for s in found if s[0] not in VEHICLE_SOURCES and not s[0].startswith(("estimator_", "home_position",
+                                                                                         "position_setpoint"))]
+    return vehicle + others
+
+
+def _scale(v: np.ndarray, unit: str, kind: str) -> np.ndarray:
+    if kind == "deg" and (unit == "degE7" or np.nanmax(np.abs(v)) > 180):
+        return v * 1e-7  # MAVLink / older PX4 integer degrees
+    if kind == "alt" and unit == "mm":
+        return v / 1000
+    return v
+
+
+def build_track(run_id: uuid.UUID, lat: Channel, lon: Channel, alt: Channel | None, t_from_ns: int | None,
+                max_points: int) -> dict | None:
+    t, la = storage.fetch_channel(run_id, lat.id)
+    t2, lo = storage.fetch_channel(run_id, lon.id)
+    if not len(t) or len(t2) != len(t):
+        return None
+    la, lo = _scale(la, lat.unit, "deg"), _scale(lo, lon.unit, "deg")
+    ok = np.isfinite(la) & np.isfinite(lo) & ~((la == 0) & (lo == 0)) & (np.abs(la) <= 90) & (np.abs(lo) <= 180)
+    if t_from_ns is not None:
+        ok &= t >= t_from_ns
+    if not ok.any():
+        return None  # no fix (e.g. indoors on the bench)
+    t, la, lo = t[ok], la[ok], lo[ok]
+    al = np.zeros(len(t))
+    if alt is not None:
+        ta, av = storage.fetch_channel(run_id, alt.id)
+        if len(ta):
+            al = np.interp(t, ta, _scale(av, alt.unit, "alt"))
+    if len(t) > max_points:
+        idx = np.unique(np.linspace(0, len(t) - 1, max_points).astype(int))
+        t, la, lo, al = t[idx], la[idx], lo[idx], al[idx]
+    return {"t_ns": t, "lat": la, "lon": lo, "alt": al}
+
+
+@router.get("/runs/{run_id}/tracks")
+def run_tracks(run_id: uuid.UUID, window_s: float | None = Query(None, gt=0, le=86400),
+               max_points: int = Query(2000, ge=10, le=20000), c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    """Position tracks; t in seconds relative to run start. window_s = only the last N seconds (live map polling)."""
+    r: Run = _run(db, c, run_id)[0]
+    if r.t_start_ns is None:
+        return {"t_start": None, "tracks": []}
+    chans = {ch.name: ch for ch in db.scalars(select(Channel).where(Channel.run_id == r.id))}
+    t_from = r.t_end_ns - int(window_s * 1e9) if window_s else None
+    out = []
+    for prefix, lat, lon, alt in find_sources(list(chans)):
+        is_vehicle = prefix in VEHICLE_SOURCES
+        if is_vehicle and any(t["kind"] == "vehicle" for t in out):
+            continue  # one track per vehicle: the best source with a fix wins
+        tr = build_track(r.id, chans[lat], chans[lon], chans.get(alt) if alt else None, t_from, max_points)
+        if tr is None:
+            continue
+        kind = "vehicle" if is_vehicle else "aircraft" if prefix.startswith("adsb.") else "feed"
+        name = prefix.removeprefix("adsb.") if kind == "aircraft" else r.name if kind == "vehicle" else prefix
+        out.append({"id": prefix, "name": name, "kind": kind, "source": prefix,
+                    "t": ((tr["t_ns"] - r.t_start_ns) / 1e9).round(3).tolist(),
+                    "lat": tr["lat"].round(7).tolist(), "lon": tr["lon"].round(7).tolist(),
+                    "alt": tr["alt"].round(2).tolist()})
+    return {"t_start": r.t_start_ns / 1e9, "status": r.status, "tracks": out}

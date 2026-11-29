@@ -15,6 +15,7 @@ Sources (all public):
                             CSS-Electronics/api-examples (MIT)
   px4_review_search.json    a real PX4 Flight Review search response ("hexarotor", 10 newest public flights),
                             captured once so the connector's parser is tested against the live format
+  opensky_bengaluru.json    a real OpenSky Network ADS-B state snapshot over Bengaluru (HAL + BLR airports)
 Derived only from the real files above (format conversions, no values invented):
   sample_imu.csv            sensor_combined of sample.ulg as CSV (what pyulog's ulog2csv produces)
   kenworth_t660_60s.blf     first 60 s of the real Kenworth capture in Vector BLF
@@ -41,6 +42,7 @@ SOURCES = {
                       "data-processing/dbc_files/CSS-Electronics-SAE-J1939-DEMO.dbc",
     "px4_review_search.json": "https://review.px4.io/browse_data_retrieval?draw=1&start=0&length=10"
                               "&order%5B0%5D%5Bcolumn%5D=1&order%5B0%5D%5Bdir%5D=desc&search%5Bvalue%5D=hexarotor",
+    "opensky_bengaluru.json": "https://opensky-network.org/api/states/all?lamin=12.8&lomin=77.4&lamax=13.4&lomax=78.0",
 }
 
 

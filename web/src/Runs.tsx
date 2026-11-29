@@ -7,6 +7,7 @@ import uPlot from "uplot";
 import { api, oidc } from "./auth";
 import { ago, Asset, Chan, fmtBytes, fmtDur, go, Run, toast } from "./lib";
 import { limitText } from "./Plans";
+import { TrackMap, useHasTracks } from "./Map";
 import { FlightReport, resolvePanels } from "./Views";
 
 type Series = { t: number[]; min: number[]; max: number[] };
@@ -196,6 +197,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
     .sort((a, b) => Number(selected.includes(b.id)) - Number(selected.includes(a.id)));  // selected pinned on top
   const r = run.data;
   const hasReport = useMemo(() => resolvePanels(chans).length >= 2, [chans]);
+  const hasTracks = useHasTracks(r?.status === "ready" ? r.id : undefined);
   const [viewPick, setView] = useState<"report" | "channels" | null>(null);
   const view = viewPick ?? (hasReport && !params.get("ch") && !params.get("t0") ? "report" : "channels");
 
@@ -236,6 +238,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
           <span className="chip muted">{Object.keys(r.info ?? {}).length} fields · hover for all</span>
         </div>
       )}
+      {view === "report" && r && hasTracks && <TrackMap runIds={[r.id]} />}
       {view === "report" && r && <div className="run-layout report"><FlightReport runId={r.id} chans={chans} range={range} onZoom={setRange} /></div>}
       {view === "channels" && <div className="run-layout">
         <aside className="glass card chan-list">

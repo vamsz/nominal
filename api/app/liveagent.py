@@ -106,21 +106,12 @@ def opensky(feed: Feed):
     a, b, c, d = feed.source["bbox"]
     url = f"{OPENSKY}?lamin={a}&lomin={b}&lamax={c}&lomax={d}"
     seen: dict[str, int] = {}
-    fields = (("lon", 5, "deg"), ("lat", 6, "deg"), ("baro_alt", 7, "m"), ("on_ground", 8, ""),
-              ("speed", 9, "m/s"), ("track", 10, "deg"), ("vrate", 11, "m/s"), ("geo_alt", 13, "m"))
     while not feed.stop.is_set():
         try:
             with _opener.open(urllib.request.Request(url, headers=UA), timeout=30) as r:
                 doc = json.load(r)
-            for s in doc.get("states") or []:
-                who = (s[1] or "").strip() or s[0]
-                t = int((s[4] or doc["time"]) * 1e9)  # last contact: when the aircraft actually reported
-                if seen.get(who, 0) >= t:
-                    continue  # unchanged since last poll
-                seen[who] = t
-                for name, i, unit in fields:
-                    if s[i] is not None:
-                        feed.add(f"adsb.{who}.{name}", unit, t, float(s[i]))
+            for name, unit, t, v in opensky_samples(doc, seen):
+                feed.add(name, unit, t, v)
             feed.flush()
         except Exception as e:
             log.warning("opensky poll failed: %s", e)
@@ -130,6 +121,24 @@ def opensky(feed: Feed):
 
 def _topic(name: str) -> str:
     return name.split(".")[0].rstrip("_0123456789")
+
+
+_ADSB_FIELDS = (("lon", 5, "deg"), ("lat", 6, "deg"), ("baro_alt", 7, "m"), ("on_ground", 8, ""),
+                ("speed", 9, "m/s"), ("track", 10, "deg"), ("vrate", 11, "m/s"), ("geo_alt", 13, "m"))
+
+
+def opensky_samples(doc: dict, seen: dict[str, int]) -> list[tuple[str, str, int, float]]:
+    """OpenSky /states/all → adsb.<callsign>.<field> samples, stamped with each aircraft's own last contact.
+    `seen` (callsign → last t) drops reports unchanged since the previous poll."""
+    out = []
+    for s in doc.get("states") or []:
+        who = (s[1] or "").strip() or s[0]
+        t = int((s[4] or doc["time"]) * 1e9)
+        if seen.get(who, 0) >= t:
+            continue
+        seen[who] = t
+        out += [(f"adsb.{who}.{name}", unit, t, float(s[i])) for name, i, unit in _ADSB_FIELDS if s[i] is not None]
+    return out
 
 
 def replay_channels(chans: list[Channel]) -> list[Channel]:

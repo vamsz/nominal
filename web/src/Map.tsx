@@ -1,0 +1,144 @@
+import { useQueries } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+
+import { api } from "./auth";
+
+export type Track = { id: string; name: string; kind: "vehicle" | "aircraft" | "feed"; source: string; t: number[]; lat: number[]; lon: number[]; alt: number[] };
+type TracksResp = { t_start: number | null; status: string; tracks: Track[] };
+type Cesium = typeof import("@cesium/engine");
+
+const COLOR = { vehicle: "#0a84ff", aircraft: "#ff9f0a", feed: "#30d158" };
+
+// Lazy: Cesium is large; only pages with a map pay for it. Static runtime + offline imagery live at /cesium/.
+let cesium: Promise<Cesium> | null = null;
+function loadCesium(): Promise<Cesium> {
+  (window as unknown as { CESIUM_BASE_URL: string }).CESIUM_BASE_URL = "/cesium/";
+  cesium ??= Promise.all([import("@cesium/engine"), import("@cesium/engine/Source/Widget/CesiumWidget.css")]).then(([c]) => c);
+  return cesium;
+}
+
+/** Position at time t (linear interpolation along the track). */
+function at(tr: Track, t: number): [number, number, number] | null {
+  if (!tr.t.length || t < tr.t[0] || t > tr.t[tr.t.length - 1]) return null;
+  let i = tr.t.findIndex((x) => x >= t);
+  if (i <= 0) i = 1;
+  const a = i - 1, f = (t - tr.t[a]) / (tr.t[i] - tr.t[a] || 1);
+  const lerp = (v: number[]) => v[a] + (v[i] - v[a]) * f;
+  return [lerp(tr.lon), lerp(tr.lat), lerp(tr.alt)];
+}
+
+/** 3D map of every track in the given runs (recorded or live). Offline globe; follows the plot cursor. */
+export function TrackMap({ runIds, live, windowS, height = 360 }: { runIds: string[]; live?: boolean; windowS?: number; height?: number }) {
+  const el = useRef<HTMLDivElement>(null);
+  const viewer = useRef<import("@cesium/engine").CesiumWidget | null>(null);
+  const C = useRef<Cesium | null>(null);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState("");
+  const framed = useRef(false);
+  const results = useQueries({
+    queries: runIds.map((id) => ({
+      queryKey: ["tracks", id, windowS ?? null],
+      queryFn: () => api<TracksResp>(`/runs/${id}/tracks?max_points=3000${windowS ? `&window_s=${windowS}` : ""}`),
+      refetchInterval: live ? 2000 : false,
+    })),
+  });
+  const data = results.map((r) => r.data).filter(Boolean) as TracksResp[];
+  const all = data.flatMap((d, k) => d.tracks.map((t) => ({ ...t, key: `${runIds[k]}:${t.id}`, t0: d.t_start ?? 0 })));
+
+  useEffect(() => {
+    let dead = false;
+    loadCesium().then(async (Cs) => {
+      if (dead || !el.current) return;
+      C.current = Cs;
+      try {
+        const imagery = await Cs.TileMapServiceImageryProvider.fromUrl(Cs.buildModuleUrl("Assets/Textures/NaturalEarthII"));
+        // offline world imagery shipped with Cesium (no ion, no CDN), rendered monochrome to match the UI
+        const base = new Cs.ImageryLayer(imagery, { saturation: 0, brightness: 0.42, contrast: 1.15 });
+        viewer.current = new Cs.CesiumWidget(el.current, { baseLayer: base, requestRenderMode: true, scene3DOnly: true });
+        viewer.current.scene.globe.baseColor = Cs.Color.fromCssColorString("#0b0b0d");
+        viewer.current.scene.backgroundColor = Cs.Color.BLACK;
+        setReady(true);
+      } catch (e) {
+        setError(`3D map unavailable: ${(e as Error).message}`);
+      }
+    });
+    return () => { dead = true; viewer.current?.destroy(); viewer.current = null; };
+  }, []);
+
+  // draw / update tracks
+  useEffect(() => {
+    const v = viewer.current, Cs = C.current;
+    if (!ready || !v || !Cs) return;
+    v.entities.removeAll();
+    if (all.length) { // range grid under the tracks: 10 cells across, so distances read at any scale
+      const lats = all.flatMap((t) => t.lat), lons = all.flatMap((t) => t.lon);
+      const pad = Math.max(Math.max(...lats) - Math.min(...lats), Math.max(...lons) - Math.min(...lons)) * 0.4 + 0.0002;
+      v.entities.add({ rectangle: {
+        coordinates: Cs.Rectangle.fromDegrees(Math.min(...lons) - pad, Math.min(...lats) - pad, Math.max(...lons) + pad, Math.max(...lats) + pad),
+        material: new Cs.GridMaterialProperty({ color: Cs.Color.WHITE.withAlpha(0.22), cellAlpha: 0.04, lineCount: new Cs.Cartesian2(10, 10), lineThickness: new Cs.Cartesian2(1, 1) }),
+      } });
+    }
+    for (const tr of all) {
+      const color = Cs.Color.fromCssColorString(COLOR[tr.kind]);
+      const pos = Cs.Cartesian3.fromDegreesArrayHeights(tr.lon.flatMap((lo, i) => [lo, tr.lat[i], tr.alt[i]]));
+      if (pos.length > 1) v.entities.add({ polyline: { positions: pos, width: 2, material: color } });
+      const n = tr.t.length - 1;
+      v.entities.add({
+        position: Cs.Cartesian3.fromDegrees(tr.lon[n], tr.lat[n], tr.alt[n]),
+        point: { pixelSize: 9, color, outlineColor: Cs.Color.BLACK, outlineWidth: 1.5 },
+        label: { text: `${tr.name}  ${Math.round(tr.alt[n])} m`, font: "bold 13px Arial, sans-serif", fillColor: Cs.Color.WHITE,
+          showBackground: true, backgroundPadding: new Cs.Cartesian2(7, 4), backgroundColor: Cs.Color.fromCssColorString("rgba(0,0,0,0.6)"), pixelOffset: new Cs.Cartesian2(10, -12),
+          horizontalOrigin: Cs.HorizontalOrigin.LEFT },
+      });
+    }
+    if (!framed.current && all.length) {
+      framed.current = true;
+      const pts = all.flatMap((tr) => tr.lon.map((lo, i) => Cs.Cartesian3.fromDegrees(lo, tr.lat[i], tr.alt[i])));
+      const sphere = Cs.BoundingSphere.fromPoints(pts);
+      v.camera.flyToBoundingSphere(sphere, { duration: 0, offset: new Cs.HeadingPitchRange(0, -0.55, Math.max(sphere.radius * 4.5, 120)) });
+    }
+    v.scene.requestRender();
+  }, [ready, JSON.stringify(all.map((t) => [t.key, t.t.length, t.t[t.t.length - 1]]))]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // follow the plot cursor
+  useEffect(() => {
+    const onCursor = (e: Event) => {
+      const { t, live: isLive } = (e as CustomEvent<{ t: number; live: boolean }>).detail;
+      const v = viewer.current, Cs = C.current;
+      if (!v || !Cs || isLive !== !!live) return;
+      const marker = v.entities.getById("cursor") ?? v.entities.add({ id: "cursor", point: { pixelSize: 12, color: Cs.Color.WHITE, outlineColor: Cs.Color.fromCssColorString("#0a84ff"), outlineWidth: 3 } });
+      const p = all.map((tr) => at(tr, live ? t - tr.t0 : t)).find(Boolean);
+      marker.show = !!p;
+      if (p) marker.position = new Cs.ConstantPositionProperty(Cs.Cartesian3.fromDegrees(p[0], p[1], p[2]));
+      v.scene.requestRender();
+    };
+    window.addEventListener("redline:cursor", onCursor);
+    return () => window.removeEventListener("redline:cursor", onCursor);
+  });
+
+  const counts = { vehicle: all.filter((t) => t.kind === "vehicle").length, aircraft: all.filter((t) => t.kind === "aircraft").length, feed: all.filter((t) => t.kind === "feed").length };
+  return (
+    <div className="glass card map-card">
+      <div className="chart-title">
+        <span>Map</span>
+        <span className="muted small">
+          {counts.vehicle > 0 && <><span className="sw" style={{ background: COLOR.vehicle }} /> vehicle </>}
+          {counts.aircraft > 0 && <><span className="sw" style={{ background: COLOR.aircraft }} /> {counts.aircraft} aircraft </>}
+          {counts.feed > 0 && <><span className="sw" style={{ background: COLOR.feed }} /> {counts.feed} feed </>}
+          {!all.length && (results.some((r) => r.isLoading) ? "loading positions…" : "no position data yet")}
+        </span>
+      </div>
+      {error ? <p className="muted small">{error}</p> : <div ref={el} className="map" style={{ height }} data-tracks={all.length} />}
+    </div>
+  );
+}
+
+/** Ask once whether a run has any track (so pages only show a map when there is something to put on it). */
+export function useHasTracks(runId: string | undefined) {
+  const [has, setHas] = useState(false);
+  useEffect(() => {
+    if (!runId) return;
+    api<TracksResp>(`/runs/${runId}/tracks?max_points=10`).then((r) => setHas(r.tracks.length > 0)).catch(() => setHas(false));
+  }, [runId]);
+  return has;
+}
