@@ -1,0 +1,60 @@
+# REDline roadmap: apps, design rules, import
+
+Every item ships as a vertical slice (API + UI + tests on **real recordings only**) and is ticked here when done.
+Status of the original phases lives in `PROGRESS.md`.
+
+## Defense apps
+- [x] **Range Test**: test points, limits, auto pass/fail on ingest, live redlines, closure sign-off, findings, report
+- [x] **Procedures**: step-by-step execution stamped onto the run timeline (live + recorded)
+- [x] **Live Ops**: MAVLink UDP, HTTP push / Telegraf, ADS-B, replay; AI watch; operations map
+- [ ] **Static Fire**: pressure transducer + thrust curves, redlines, impulse / burn time, PSD ringing, motor-to-motor
+- [ ] **GSQR Trial Tracker / Requirement Verification Matrix**: GSQR/QR parameter → test → result → evidence
+- [ ] **Flight Test Cards**: printable / tablet cards per sortie (points, limits, abort criteria) linked to data
+- [ ] **Mission Replay**: 3D path + sensor cone + video + plots on one scrubbable timeline
+- [ ] **FRACAS**: failure → root cause → fix → retest → close, linked to data
+- [ ] **Config Tracker**: hardware / firmware / parameters per run, diff "what changed?"
+- [ ] **Calibration Manager**: certificates + expiry; blocks tests on expired sensors
+- [ ] **HIL Bench Manager**: bench bookings, setups, HIL results
+- [ ] **Autonomy Data**: label segments, curate, export training datasets with lineage
+- [ ] **Vendor ↔ Govt Share Portal**: scoped grants (channels, time window), expiry, revoke, watermark, audit
+- [ ] **Program Tracker**: milestones, risk, test progress per program
+- [ ] **Low-bandwidth Sync**: edge box at the range, resumable chunks, store-and-forward
+- Protocols: [x] MAVLink · [ ] MIL-STD-1553 · [ ] ARINC 429 · [ ] IRIG 106 Ch10 · [ ] STANAG 4609 video
+
+## Maritime apps
+- [x] **NMEA 0183 + AIS** ingest (files + live UDP), live AIS traffic on the operations map
+- [ ] **Sea Trial**: vehicle surfaces → auto-upload → validation report < 5 min
+- [ ] **Vessel Record**: per-vessel config, hours, faults, maintenance
+- [ ] **Nav Drift Analyzer**: GPS vs INS/DVL drift
+- [ ] **Dive Profile Analyzer**: depth, pitch, roll, buoyancy per dive
+- [ ] **Acoustic Signature**: noise PSD / frequency analysis
+- [ ] **Endurance & Battery**: energy per km, range prediction, battery health
+- [ ] **Comms Link Quality**: acoustic modem / RF link vs distance and depth
+- [ ] **Mission Map Replay**: planned vs actual path with AIS overlay
+- [ ] **Vibration & Hull Health**: structural vibration trends
+- [ ] **Maintenance Scheduler**: running hours + next-failure prediction
+- [ ] **Weather Overlay**: sea state / current vs vehicle performance
+- [ ] **Sonar Viewer** (XTF) · [ ] **CTD** (Sea-Bird .cnv) · [ ] **NMEA 2000** · [ ] **ROS2 bags**
+- [ ] **Certification Reports**: compliance PDFs linked to raw data (SHA-256)
+
+## Design rules (every screen)
+- Dark by default (control rooms, ranges in glare); light mode for reports / print
+- Dense, not pretty: data over decoration
+- Three status colours only: green pass, red fail, amber pending; everything else grey; always icon + label
+- One time cursor shared by plots, map, video and events
+- Keyboard: `Space` play, `←/→` step, `Z` reset zoom, `/` search, `C` compare
+- Classification banner on top (configurable: e.g. RESTRICTED)
+- Shell: banner · top bar (program switcher, search, user) · app sidebar (Home, Import, Explore, Live, Range,
+  Static, Sea, Autonomy, Programs, Share, Admin) — only apps that exist are shown
+
+## Import (how data gets in)
+Ways in: drag & drop (files / folders) · edge agent folder scan · USB/SD auto-detect · live streams (MAVLink UDP,
+NMEA) · API / Python SDK · connectors (PX4 Flight Review, URL; LabVIEW / MATLAB via push).
+
+Pipeline on every file: ① checksum (duplicates skipped) → ② format from first bytes (ULog `ULog`, tlog
+`0xFE/0xFD`, Ch10 sync `0xEB25`, NMEA `$`/`!`, CSV header) → ③ asset from serial / UUID in the file → ④ time
+(GPS → real clock) → ⑤ parse → channels + units → ⑥ checks + workbook templates → ⑦ notify ("Run 413 ready ·
+1 check failed").
+
+Unknown CSV → **Mapping Wizard** (time column + format, asset, column → name + unit, save as lab template).
+Asset QR labels: scan to link a run to the right vehicle / vessel.
