@@ -10,6 +10,7 @@ import { limitText } from "./Plans";
 import { TrackMap, useHasTracks } from "./Map";
 import { ProcedurePanel, stepBands, useExecutions } from "./Procedures";
 import { RunSummary } from "./Summary";
+import { ConfigPanel } from "./Config";
 import { Band, FlightReport, resolvePanels } from "./Views";
 
 type Series = { t: number[]; min: number[]; max: number[] };
@@ -290,6 +291,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
         </div>
       </div>}
       {r && <ProcedurePanel runId={r.id} programId={r.program_id} live={false} canWrite={canWriteFor(r.program_id)} />}
+      {r?.status === "ready" && <ConfigPanel runId={r.id} siblings={siblings.data ?? []} onRange={setRange} />}
       {r && <ChecksAndEvents run={r} canWrite={canWriteFor(r.program_id)} onFocus={focus} />}
       {r && <RunMeta run={r} canWrite={canWriteFor(r.program_id)} />}
     </>

@@ -12,7 +12,7 @@ Status of the original phases lives in `PROGRESS.md`.
 - [ ] **Flight Test Cards**: printable / tablet cards per sortie (points, limits, abort criteria) linked to data
 - [ ] **Mission Replay**: 3D path + sensor cone + video + plots on one scrubbable timeline
 - [ ] **FRACAS**: failure → root cause → fix → retest → close, linked to data
-- [ ] **Config Tracker**: hardware / firmware / parameters per run, diff "what changed?"
+- [x] **Config Tracker**: hardware / firmware / parameters per run, in-flight changes, diff vs any run or the previous run on the vehicle
 - [ ] **Calibration Manager**: certificates + expiry; blocks tests on expired sensors
 - [ ] **HIL Bench Manager**: bench bookings, setups, HIL results
 - [ ] **Autonomy Data**: label segments, curate, export training datasets with lineage
@@ -43,11 +43,14 @@ Status of the original phases lives in `PROGRESS.md`.
 - Three status colours only: green pass, red fail, amber pending; everything else grey; always icon + label
 - One time cursor shared by plots, map, video and events
 - Keyboard: `Space` play, `←/→` step, `Z` reset zoom, `/` search, `C` compare
-- Classification banner on top (configurable: e.g. RESTRICTED)
+- [x] Classification banner on top (configurable: e.g. RESTRICTED) · [x] top bar · [x] shortcuts (/, ?, Z, ←/→, C)
 - Shell: banner · top bar (program switcher, search, user) · app sidebar (Home, Import, Explore, Live, Range,
   Static, Sea, Autonomy, Programs, Share, Admin) — only apps that exist are shown
 
 ## Import (how data gets in)
+Done: drag & drop of files / folders, format from first bytes, asset from hardware ID, queue with outcomes.
+Next: Mapping Wizard + lab templates, asset QR, edge-agent folder scan, USB auto-detect.
+
 Ways in: drag & drop (files / folders) · edge agent folder scan · USB/SD auto-detect · live streams (MAVLink UDP,
 NMEA) · API / Python SDK · connectors (PX4 Flight Review, URL; LabVIEW / MATLAB via push).
 

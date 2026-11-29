@@ -239,7 +239,11 @@ def metadata(path: str, fmt: str) -> dict:
         msgs.extend(tagged)
     events = sorted(({"t_ns": int(m.timestamp) * 1000, "level": m.log_level_str(), "text": m.message.strip()}
                      for m in msgs), key=lambda e: e["t_ns"])[:500]
-    meta = {"info": info, "events": events, "params": len(log.initial_parameters)}
+    num = (lambda v: v if isinstance(v, int) else round(float(v), 7))  # noqa: E731  float32 noise off, ints exact
+    meta = {"info": info, "events": events, "params": len(log.initial_parameters),
+            "parameters": {k: num(v) for k, v in log.initial_parameters.items()},  # config tracker: full set at boot
+            "param_changes": [{"t_ns": int(t) * 1000, "name": n, "value": num(v)}
+                              for t, n, v in log.changed_parameters][:2000]}
     for d in log.data_list:  # GPS gives wall-clock → absolute start time of the log
         u = d.data.get("time_utc_usec") if d.name in ("vehicle_gps_position", "sensor_gps") else None
         if u is not None and (u > 0).any():

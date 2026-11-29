@@ -29,7 +29,7 @@ test("engineer journey: program → real upload → plot → limits → finding 
   // 3. open the run: chart renders, vehicle info + logged events from the real file
   await row.click();
   await expect(page.locator(".uplot canvas").first()).toBeVisible();
-  await expect(page.locator(".chip", { hasText: "AUAV_X21" })).toBeVisible();
+  await expect(page.locator(".chip", { hasText: "AUAV_X21" }).first()).toBeVisible();
   await expect(page.locator(".event", { hasText: "no barometer found" }).first()).toBeVisible();
   await expectNoHorizontalScroll(page);
   const runId = page.url().split("/runs/")[1].split("?")[0];

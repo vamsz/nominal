@@ -416,3 +416,7 @@ a.stat:hover { background: var(--glass-hover); }
 .outcome { font-size: 13px; display: inline-flex; gap: 6px; align-items: center; min-width: 0; }
 .s-good-text { color: #0aac23; } .s-critical-text { color: #eb6263; } .s-warning-text { color: #fbb315; }
 table.queue td { vertical-align: middle; }
+
+.config { margin-bottom: 16px; display: grid; gap: 10px; }
+.cfg-block { display: grid; gap: 8px; }
+.cfg-scroll { max-height: 320px; overflow-y: auto; }
