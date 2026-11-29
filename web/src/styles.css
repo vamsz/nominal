@@ -346,3 +346,5 @@ a.stat:hover { background: var(--glass-hover); }
 .map-card .sw { width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 10px; vertical-align: -1px; }
 .map { border-radius: var(--r-sm); overflow: hidden; background: #0b0b0d; }
 .map .cesium-widget-credits { display: none; } /* bundled Natural Earth imagery is public domain; no Cesium ion services are used */
+.watch-box { margin-bottom: 14px; display: grid; gap: 4px; border-color: rgba(10, 132, 255, 0.35); }
+.event.lvl-watch .pill { color: #64d2ff; border-color: rgba(100, 210, 255, 0.35); }

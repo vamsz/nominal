@@ -190,10 +190,33 @@ def replay(feed: Feed):
 SOURCES = {"mavlink_udp": mavlink_udp, "opensky": opensky, "replay": replay}
 
 
+WATCH_EVERY_S, WATCH_REPEAT_S = 10, 60
+_watched: dict[tuple[uuid.UUID, str], float] = {}
+
+
+def watch_live(run_ids: list[uuid.UUID]):
+    """AI watch: what changed in the last 15 s vs the minute before, on every live feed → WATCH events."""
+    from . import watch
+
+    now = time.monotonic()
+    for rid in run_ids:
+        with SessionLocal() as db:
+            run = db.get(Run, rid)
+            if run is None or run.status != "live" or run.t_end_ns is None:
+                continue
+            fresh = [f for f in watch.scan(db, run)["findings"]
+                     if now - _watched.get((rid, f["channel"]), -1e9) >= WATCH_REPEAT_S]
+            for f in fresh:
+                _watched[(rid, f["channel"])] = now
+            if fresh:
+                live.push(db, run, {}, [{"t_ns": run.t_end_ns, "level": "WATCH", "text": f["text"]} for f in fresh])
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format='{"level":"%(levelname)s","logger":"%(name)s","msg":"%(message)s"}')
     feeds: dict[uuid.UUID, Feed] = {}
     retry_at: dict[uuid.UUID, float] = {}
+    last_watch = time.monotonic()
     log.info("live agent up; MAVLink UDP ports %s-%s", *live.MAV_PORTS)
     while True:
         try:
@@ -214,6 +237,12 @@ def main():
                 log.info("starting %s feed %s", src["kind"], rid)
                 feeds[rid] = Feed(rid, src)
                 feeds[rid].start()
+        if time.monotonic() - last_watch >= WATCH_EVERY_S:
+            last_watch = time.monotonic()
+            try:
+                watch_live(list(wanted))
+            except Exception:
+                log.exception("watch failed")
         time.sleep(2)
 
 

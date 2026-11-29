@@ -57,6 +57,10 @@ TOOLS = [
         {"run_a": S, "run_b": S, "channel": S}, ["run_a", "run_b", "channel"]),
     _fn("compute_psd", "PSD of a channel: dominant frequencies (Hz) and RMS. Omit t0/t1 for the whole run.",
         {"run_id": S, "channel": S, "t0": N, "t1": N}, ["run_id", "channel"]),
+    _fn("detect_anomalies", "What changed: every channel whose recent median moved ≥3 robust σ from its baseline, "
+        "or that stopped reporting. at_s = end of the recent window (s from run start; omit = latest data, use for "
+        "live feeds). Windows: baseline_s before recent_s.",
+        {"run_id": S, "at_s": N, "baseline_s": N, "recent_s": N}, ["run_id"]),
     _fn("fleet_trend", "Per-run min/mean/max of a channel across runs, optionally for one asset.",
         {"channel": S, "asset_id": S}, ["channel"]),
     _fn("run_checks", "Pass/fail results of test-plan limit checks on a run.", {"run_id": S}, ["run_id"]),
@@ -149,6 +153,11 @@ def run_tool(name: str, args: dict, c: Ctx, db: Session):
     if name == "compute_psd":
         r, ch, ts, v = _samples(db, c, args["run_id"], args["channel"], args.get("t0"), args.get("t1"))
         return {"run": r.name, "channel": ch.name, "unit": ch.unit, **psd(ts, v)}
+    if name == "detect_anomalies":
+        from . import watch
+        r, _ = _run(db, c, uuid.UUID(args["run_id"]))
+        return watch.scan_run_id(db, r.id, _num(args.get("at_s")), base_s=_num(args.get("baseline_s")) or 60,
+                                 recent_s=_num(args.get("recent_s")) or 15)
     if name == "fleet_trend":
         aid = uuid.UUID(args["asset_id"]) if args.get("asset_id") else None
         return main.fleet_trend(args["channel"], aid, c, db)

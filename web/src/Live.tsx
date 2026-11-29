@@ -256,6 +256,10 @@ export function LiveView({ id }: { id: string }) {
   };
   const shown = all.filter((c) => c.name.toLowerCase().includes(filter.toLowerCase()));
   const r = run.data;
+  // recorded WATCH events (run-relative t) + ones streamed since this page opened (epoch t), newest first
+  const watchItems = [...events.filter((e) => e.level === "WATCH"),
+    ...(r?.events ?? []).filter((e) => e.level === "WATCH").map((e) => ({ ...e, t: (feed?.t_start ?? 0) + e.t })).reverse()]
+    .filter((e, i, all) => all.findIndex((x) => x.text === e.text && Math.abs(x.t - e.t) < 1) === i);
   const isLive = status === "live" && r?.status === "live";
 
   return (
@@ -266,10 +270,17 @@ export function LiveView({ id }: { id: string }) {
         <span className="muted small">{feed?.program} · {feed && KIND_LABEL[feed.source.kind]}{feed?.source.port ? ` :${feed.source.port}` : ""} · {all.length} channels · {conn === "open" ? "streaming" : conn}</span>
         <div className="head-actions">
           <div className="seg">{WINDOWS.map((w) => <button key={w} className={win === w ? "on" : ""} onClick={() => setWin(w)}>{w < 60 ? `${w} s` : `${w / 60} min`}</button>)}</div>
+          <button className="btn ghost" onClick={() => window.dispatchEvent(new CustomEvent("redline:ask", { detail: "What changed in the last minute on this feed, and is anything abnormal?" }))}>✦ Ask AI what changed</button>
           {isLive ? <button className="btn" onClick={() => stop.mutate()} disabled={stop.isPending}>Stop &amp; save run</button>
             : <a className="btn" href={`#/runs/${id}`}>Open recorded run</a>}
         </div>
       </header>
+      {watchItems.length > 0 && (
+        <div className="glass card watch-box">
+          <div className="small muted">AI watch · what changed (last 15 s vs the minute before)</div>
+          {watchItems.slice(0, 4).map((e, i) => <div key={i} className="small"><span className="mono muted">{new Date(e.t * 1000).toLocaleTimeString()}</span> {e.text}</div>)}
+        </div>
+      )}
       {alerts.length > 0 && (
         <div className="glass card alert-box">
           {alerts.slice(0, 5).map((a, i) => <div key={i} className="fail-text small"><b>{a.test_point}</b> {a.title}: <span className="mono">{a.channel}</span> {a.detail} <span className="muted">· {new Date(a.t_ns / 1e6).toLocaleTimeString()}</span></div>)}

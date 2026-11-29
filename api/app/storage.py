@@ -113,3 +113,22 @@ def downsample(run_id: uuid.UUID, channel_ids: list[uuid.UUID], t0_ns: int, t1_n
         d["min"].append(lo)
         d["max"].append(hi)
     return out
+
+
+def window_stats(run_id: uuid.UUID, t_end_ns: int, base_s: float, recent_s: float) -> dict:
+    """Per channel: baseline [end-base-recent, end-recent) count + quartiles, recent [end-recent, end] count + median.
+    One aggregation over every channel of the run (see watch.py; numpy reference: watch.window_stats_np)."""
+    r0, b0 = t_end_ns - int(recent_s * 1e9), t_end_ns - int((base_s + recent_s) * 1e9)
+    rows = ch().query(
+        """SELECT channel_id,
+                  countIf(t < fromUnixTimestamp64Nano({r0:Int64})),
+                  quantilesExactIf(0.25, 0.5, 0.75)(v, t < fromUnixTimestamp64Nano({r0:Int64})),
+                  countIf(t >= fromUnixTimestamp64Nano({r0:Int64})),
+                  quantileExactIf(0.5)(v, t >= fromUnixTimestamp64Nano({r0:Int64}))
+           FROM samples
+           WHERE run_id = {r:UUID} AND t >= fromUnixTimestamp64Nano({b0:Int64})
+             AND t <= fromUnixTimestamp64Nano({t1:Int64})
+           GROUP BY channel_id""",
+        parameters={"r": run_id, "r0": r0, "b0": b0, "t1": t_end_ns}).result_rows
+    return {str(cid): (nb, *(q if nb else (float("nan"),) * 3), nr, r50 if nr else float("nan"))
+            for cid, nb, q, nr, r50 in rows}

@@ -118,6 +118,10 @@ for f, dbc_f in [(f, None) for f in sorted(real.glob("*.ulg"))] + [(real / "ardu
         t_q = time.perf_counter()
         d = call(lead, "GET", q)[1]["channels"][cid]
         print(f"   zoom {t0 or 0:.1f}-{t1 or dur:.1f}s: {len(d['t'])} points in {(time.perf_counter() - t_q) * 1000:.0f} ms")
+truck_run = next(x for x in call(lead, "GET", f"/programs/{p['id']}/runs")[1] if x["filename"] == "kenworth_t660_drive.log")
+w = call(lead, "GET", f"/runs/{truck_run['id']}/watch?at_s=60")[1]["findings"]
+print("AI watch on real truck @60 s (ClickHouse):", [f["text"] for f in w])
+assert w and w[0]["channel"] == "CCVS1.WheelBasedVehicleSpeed" and (w[0]["before"], w[0]["after"]) == (7.8515625, 33.8046875)  # same as the numpy reference
 s, dup = upload(lead, p["id"], f, dbc_f)
 print("re-upload same file:", s, "duplicate =", dup["duplicate"])
 print("analyst reads run:", call(analyst, "GET", f"/runs/{run['id']}")[0])

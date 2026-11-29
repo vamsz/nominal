@@ -9,6 +9,7 @@ type Reply = { reply: string; trace: Trace[]; run_ids: string[]; model: string }
 type Turn = { role: "user" | "assistant"; content: string; trace?: Trace[]; run_ids?: string[] };
 
 const SUGGEST_RUN = ["Summarize this run: anything abnormal?", "Did any limit check fail? Where?", "What are the dominant vibration frequencies on the gyro?"];
+const SUGGEST_LIVE = ["What changed in the last minute?", "Is anything abnormal on this feed right now?", "Which channels stopped reporting?"];
 const SUGGEST_ANY = ["Which runs failed checks?", "Compare the last two runs on altitude", "Show the battery voltage trend across runs"];
 
 /** Slide-over AI analyst. Runs on the site's local model; every tool call is done as the signed-in user. */
@@ -17,7 +18,7 @@ export function Analyst() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const route = useRoute();
-  const runId = route[0] === "runs" ? route[1] : undefined;
+  const runId = route[0] === "runs" || route[0] === "live" ? route[1] : undefined;
   const programId = route[0] === "programs" ? route[1] : undefined;
   const status = useQuery({ queryKey: ["analyst-status"], enabled: open, queryFn: () => api<{ online: boolean; model: string | null; reason: string | null }>("/analyst/status"), refetchInterval: open ? 30000 : false });
   const end = useRef<HTMLDivElement>(null);
@@ -34,6 +35,13 @@ export function Analyst() {
     const history = [...turns, { role: "user" as const, content: text.trim() }];
     setTurns(history); setInput(""); ask.mutate(history);
   };
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  useEffect(() => { // other screens can hand the analyst a question ("Ask AI what changed")
+    const onAsk = (e: Event) => { setOpen(true); sendRef.current((e as CustomEvent<string>).detail); };
+    window.addEventListener("redline:ask", onAsk);
+    return () => window.removeEventListener("redline:ask", onAsk);
+  }, []);
 
   return (
     <>
@@ -53,7 +61,7 @@ export function Analyst() {
               <div className="muted small">
                 <p>Ask about your test data in plain language. Answers come from your data via tools, computed on this site's local model. Nothing leaves your network.</p>
                 <p>{runId ? "Context: this run." : programId ? "Context: this program." : "Context: all programs you can access."}</p>
-                {(runId ? SUGGEST_RUN : SUGGEST_ANY).map((s) => <button key={s} className="suggest" onClick={() => send(s)}>{s}</button>)}
+                {(route[0] === "live" && runId ? SUGGEST_LIVE : runId ? SUGGEST_RUN : SUGGEST_ANY).map((s) => <button key={s} className="suggest" onClick={() => send(s)}>{s}</button>)}
               </div>
             )}
             {turns.map((t, i) => (

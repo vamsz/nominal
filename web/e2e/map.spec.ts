@@ -35,12 +35,18 @@ test("map: real flight track, plot-synced, live ops map, fully offline", async (
   await shot(page, "map-run");
   const runId = page.url().split("/runs/")[1].split("?")[0];
 
-  // same real flight, replayed live at 10x: the operations map shows it moving
-  const feed = await api<{ id: string }>(page, `/programs/${prog.id}/live`, { method: "POST", data: { kind: "replay", source_run_id: runId, speed: 10, name: "Hexa replay" } });
+  // same real flight, replayed live at 2x: the operations map shows it moving
+  const feed = await api<{ id: string }>(page, `/programs/${prog.id}/live`, { method: "POST", data: { kind: "replay", source_run_id: runId, speed: 2, name: "Hexa replay" } });
   await page.goto("/#/live");
   await expect(page.locator(".map-card .map")).toHaveAttribute("data-tracks", /[1-9]/, { timeout: 60_000 });
   await page.waitForTimeout(1500);
   await shot(page, "map-live-ops");
+
+  // AI watch: the live agent reports what changed (climb/transit of the real flight) on the feed's live view
+  await page.goto(`/#/live/${feed.id}`);
+  await expect(page.locator(".watch-box")).toContainText(/rose|fell|stopped reporting/, { timeout: 60_000 });
+  await expect(page.getByRole("button", { name: /Ask AI what changed/ })).toBeVisible();
+  await shot(page, "live-watch");
   await api(page, `/live/${feed.id}/stop`, { method: "POST" });
 
   expect(external, "air-gapped: no external requests").toEqual([]);
