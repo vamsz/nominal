@@ -30,6 +30,17 @@ class FakeStores:
     def insert_samples(self, run_id, channel_id, t_ns, v):
         self.samples[(run_id, channel_id)] = (t_ns, v)
 
+    def insert_many(self, run_id, items):
+        for cid, t, v in items:
+            self.insert_samples(run_id, cid, t, v)
+
+    def fetch_channel(self, run_id, channel_id):
+        return self.samples[(run_id, channel_id)]
+
+    def delete_channel_samples(self, run_id, ids):
+        for c in ids:
+            self.samples.pop((run_id, c), None)
+
     def downsample(self, run_id, ids, t0, t1, n):
         out = {}
         for c in ids:
@@ -42,9 +53,12 @@ class FakeStores:
 @pytest.fixture
 def stores(monkeypatch):
     f = FakeStores()
-    for name in ("put_raw", "get_raw", "delete_run_samples", "insert_samples", "downsample"):
+    for name in ("put_raw", "get_raw", "delete_run_samples", "insert_samples", "downsample", "fetch_channel",
+                 "delete_channel_samples", "insert_many"):
         monkeypatch.setattr(storage, name, getattr(f, name))
-    monkeypatch.setattr(worker, "enqueue", f.queued.append)
+    f.refreshes = []
+    monkeypatch.setattr(worker, "enqueue",
+                        lambda rid, job="parse_run": (f.queued if job == "parse_run" else f.refreshes).append(rid))
     return f
 
 

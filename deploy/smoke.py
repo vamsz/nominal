@@ -84,8 +84,6 @@ print("invitee /me:", call(newbie, "GET", "/me")[1])
 
 # ---- P1: upload → MinIO → worker → ClickHouse → downsampled plot data ----
 import pathlib, tempfile, time  # noqa: E401,E402
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "testdata"))
-import make_testdata  # noqa: E402
 
 
 def upload(tok, pid, path, dbc=None):
@@ -100,28 +98,22 @@ def upload(tok, pid, path, dbc=None):
         return r.status, json.load(r)
 
 
-tmp = pathlib.Path(tempfile.mkdtemp())
-make_testdata.make_ulog(tmp / f"sortie-{secrets.token_hex(3)}.ulg", 600)
-make_testdata.make_csv(tmp / f"bench-{secrets.token_hex(3)}.csv", 600)
-make_testdata.make_tlog(tmp / f"gcs-{secrets.token_hex(3)}.tlog", 600)
-make_testdata.make_candump(tmp / f"motor-{secrets.token_hex(3)}.log", 60)
-make_testdata.make_blf(tmp / f"motor-{secrets.token_hex(3)}.blf", 60)
-dbc_file = tmp.parent / f"motor-{secrets.token_hex(3)}.dbc"
-dbc_file.write_text(make_testdata.DBC)
-for f in sorted(tmp.iterdir()):
+real = pathlib.Path(__file__).resolve().parents[1] / "testdata" / "real"  # genuine PX4 flight logs
+for f in sorted(real.glob("*.ulg")):
     t_up = time.perf_counter()
-    s, run = upload(lead, p["id"], f, dbc_file if f.suffix in (".log", ".blf") else None)
+    s, run = upload(lead, p["id"], f)
     while (r := call(lead, "GET", f"/runs/{run['id']}")[1])["status"] in ("queued", "parsing"):
         time.sleep(0.3)
     took = time.perf_counter() - t_up
     print(f"{f.suffix} upload {s} -> {r['status']} in {took:.1f}s: {len(r['channels'])} channels, "
           f"{r['sample_count']:,} samples, {r['duration_s']:.0f}s of data {r['error']}")
     cid = r["channels"][0]["id"]
-    for t0, t1 in ((None, None), (100, 101), (300.5, 300.6)):
+    dur = r["duration_s"]
+    for t0, t1 in ((None, None), (dur * 0.3, dur * 0.3 + 1), (dur * 0.5, dur * 0.5 + 0.1)):
         q = f"/runs/{run['id']}/data?channels={cid}&max_points=1500" + (f"&t0={t0}&t1={t1}" if t0 else "")
         t_q = time.perf_counter()
         d = call(lead, "GET", q)[1]["channels"][cid]
-        print(f"   zoom {t0 or 0}-{t1 or 'end'}s: {len(d['t'])} points in {(time.perf_counter() - t_q) * 1000:.0f} ms")
+        print(f"   zoom {t0 or 0:.1f}-{t1 or dur:.1f}s: {len(d['t'])} points in {(time.perf_counter() - t_q) * 1000:.0f} ms")
 s, dup = upload(lead, p["id"], f)
 print("re-upload same file:", s, "duplicate =", dup["duplicate"])
 print("analyst reads run:", call(analyst, "GET", f"/runs/{run['id']}")[0])

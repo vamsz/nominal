@@ -54,6 +54,7 @@ export type Run = {
   id: string; program_id: string; name: string; status: "queued" | "parsing" | "ready" | "failed"; error: string;
   filename: string; format: string; sha256: string; size_bytes: number; duration_s: number | null; sample_count: number;
   created_at: string; duplicate?: boolean; asset_id: string | null; tags: string[]; notes: string; program_name?: string;
+  started_at_utc?: string | null;
 };
-export type Chan = { id: string; name: string; unit: string; sample_count: number; v_min: number; v_max: number; v_mean: number | null };
+export type Chan = { id: string; name: string; unit: string; sample_count: number; v_min: number; v_max: number; v_mean: number | null; formula?: string | null };
 export type Asset = { id: string; name: string; kind: string; serial: string; created_at: string; runs: number };

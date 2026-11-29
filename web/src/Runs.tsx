@@ -6,9 +6,13 @@ import uPlot from "uplot";
 
 import { api, oidc } from "./auth";
 import { ago, Asset, Chan, fmtBytes, fmtDur, go, Run, toast } from "./lib";
+import { limitText } from "./Plans";
 
 type Series = { t: number[]; min: number[]; max: number[] };
-type RunDetail = Run & { channels: Chan[] };
+type RunDetail = Run & { channels: Chan[]; info: Record<string, string>; events: { t: number; level: string; text: string }[] };
+type Check = { id: string; plan: string; plan_id: string; test_point: string; test_point_id: string; test_point_title: string;
+  limit: { channel: string; kind: string; lo: number | null; hi: number | null; window_s: number | null }; passed: boolean | null; detail: string; t0: number | null; t1: number | null };
+type Workbook = { id: string; name: string; channels: string[] };
 type DataResp = { t0: number; t1: number; channels: Record<string, Series> };
 
 const ACCEPT = ".csv,.ulg,.tlog,.log,.blf";
@@ -131,8 +135,32 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
   const siblings = useQuery({ queryKey: ["runs", run.data?.program_id], enabled: !!run.data, queryFn: () => api<Run[]>(`/programs/${run.data!.program_id}/runs`) });
   const [selected, setSelected] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
-  const [range, setRange] = useState<[number, number] | null>(null);
+  const params = new URLSearchParams(window.location.hash.split("?")[1]);
+  const [range, setRange] = useState<[number, number] | null>(() => {
+    const a = params.get("t0"), b = params.get("t1");
+    return a && b ? [Math.max(0, Number(a) - 1), Number(b) + 1] : null;
+  });
   const [compareId, setCompareId] = useState("");
+  const qc = useQueryClient();
+  const workbooks = useQuery({ queryKey: ["workbooks", run.data?.program_id], enabled: !!run.data, queryFn: () => api<Workbook[]>(`/programs/${run.data!.program_id}/workbooks`) });
+  const saveWb = useMutation({
+    mutationFn: (name: string) => api(`/programs/${run.data!.program_id}/workbooks`, { method: "POST", body: JSON.stringify({ name, channels: selected.map((c) => byId[c]?.name).filter(Boolean) }) }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["workbooks"] }); toast("Workbook saved: open it on any run in this program"); },
+    onError: (e) => toast(e.message, "err"),
+  });
+  const applyWb = (wid: string) => {
+    const wb = workbooks.data?.find((w) => w.id === wid);
+    if (!wb) return;
+    const byName = Object.fromEntries(chans.map((c) => [c.name, c.id]));
+    const ids = wb.channels.map((n) => byName[n]).filter(Boolean);
+    if (ids.length < wb.channels.length) toast(`${wb.channels.length - ids.length} workbook channel(s) not in this run`, "err");
+    setSelected(ids);
+  };
+  const focus = (channel: string, t0: number | null, t1: number | null) => {
+    const c = chans.find((x) => x.name === channel);
+    if (c && !selected.includes(c.id)) setSelected((cur) => [c.id, ...cur].slice(0, 8));
+    if (t0 != null) { const pad = Math.max(0.5, ((t1 ?? t0) - t0) * 0.5); setRange([Math.max(0, t0 - pad), (t1 ?? t0) + pad]); }
+  };
   const chans = run.data?.channels ?? [];
   const byId = useMemo(() => Object.fromEntries(chans.map((c) => [c.id, c])), [chans]);
 
@@ -162,6 +190,11 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
         <h2>{r?.name}</h2>
         <span className="muted mono small">{r && `${fmtDur(r.duration_s)} · ${chans.length} channels · ${r.format} · sha256 ${r.sha256.slice(0, 10)}…`}</span>
         <div className="head-actions">
+          <select value="" onChange={(e) => applyWb(e.target.value)} title="Apply a saved channel set">
+            <option value="">Workbook…</option>
+            {workbooks.data?.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+          </select>
+          {selected.length > 0 && <button className="btn ghost small" onClick={() => { const n = prompt("Workbook name"); if (n?.trim()) saveWb.mutate(n.trim()); }}>Save view</button>}
           <select value={compareId} onChange={(e) => setCompareId(e.target.value)} title="Overlay another run (channels matched by name)">
             <option value="">Compare with…</option>
             {siblings.data?.filter((x) => x.id !== id && x.status === "ready").map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
@@ -169,7 +202,14 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
           {range && <button className="btn ghost small" onClick={() => setRange(null)}>Reset zoom</button>}
         </div>
       </header>
+      {r && Object.keys(r.info ?? {}).length > 0 && (
+        <div className="info-chips">
+          {Object.entries(r.info).map(([k, v]) => <span key={k} className="chip"><span className="muted">{k.replace(/^(sys_|ver_)/, "")}</span> <span className="mono">{v.length > 14 ? v.slice(0, 12) + "…" : v}</span></span>)}
+          {r.started_at_utc && <span className="chip"><span className="muted">started</span> <span className="mono">{new Date(r.started_at_utc).toLocaleString()}</span></span>}
+        </div>
+      )}
       {r && <RunMeta run={r} canWrite={canWriteFor(r.program_id)} />}
+      {r && <ChecksAndEvents run={r} canWrite={canWriteFor(r.program_id)} onFocus={focus} />}
       <div className="run-layout">
         <aside className="glass card chan-list">
           <input placeholder={`Search ${chans.length} channels`} value={filter} onChange={(e) => setFilter(e.target.value)} />
@@ -177,7 +217,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
             {shown.map((c) => (
               <label key={c.id} className={selected.includes(c.id) ? "chan on" : "chan"} title={`min ${c.v_min.toPrecision(4)} · max ${c.v_max.toPrecision(4)} · ${c.sample_count.toLocaleString()} samples`}>
                 <input type="checkbox" checked={selected.includes(c.id)} onChange={() => toggle(c.id)} />
-                <span className="mono small">{c.name}</span>
+                <span className="mono small">{c.formula && <span className="fx" title={c.formula}>ƒ </span>}{c.name}</span>
                 {c.unit && <span className="muted small">{c.unit}</span>}
               </label>
             ))}
@@ -299,6 +339,54 @@ function Chart({ title, unit, s, sB, x, onZoom }: { title: string; unit: string;
     <div className="glass card chart">
       <div className="chart-title"><span className="mono">{title}</span>{unit && <span className="muted small"> [{unit}]</span>}</div>
       <div ref={el} />
+    </div>
+  );
+}
+
+
+function ChecksAndEvents({ run, canWrite, onFocus }: { run: RunDetail; canWrite: boolean; onFocus: (ch: string, t0: number | null, t1: number | null) => void }) {
+  const checks = useQuery({ queryKey: ["checks", run.id], queryFn: () => api<Check[]>(`/runs/${run.id}/checks`), refetchInterval: 5000 });
+  const raise = useMutation({
+    mutationFn: (c: Check) => api(`/programs/${run.program_id}/findings`, { method: "POST", body: JSON.stringify({
+      title: `${c.test_point} ${c.limit.channel} ${limitText(c.limit)} violated`, severity: "high", body: c.detail,
+      run_id: run.id, test_point_id: c.test_point_id, check_result_id: c.id, t0: c.t0, t1: c.t1 }) }),
+    onSuccess: () => toast("Finding raised: see the program's Findings tab"),
+    onError: (e) => toast(e.message, "err"),
+  });
+  const list = checks.data ?? [];
+  const failed = list.filter((c) => c.passed === false).length;
+  if (!list.length && !run.events.length) return null;
+  return (
+    <div className="two-col">
+      {list.length > 0 && (
+        <section className="glass card">
+          <div className="section-head"><h3>Checks</h3><span className={failed ? "error small" : "ok small"}>{failed ? `${failed} failed` : "all passing"} · {list.length} limits</span></div>
+          <table>
+            <tbody>
+              {list.map((c) => (
+                <tr key={c.id} className="clickable" onClick={() => onFocus(c.limit.channel, c.t0, c.t1)}>
+                  <td style={{ width: 64 }}><span className={`verdict-pill v-${c.passed === null ? "no_data" : c.passed ? "pass" : "fail"}`}>{c.passed === null ? "N/A" : c.passed ? "PASS" : "FAIL"}</span></td>
+                  <td><span className="mono small">{c.test_point}</span> <span className="small">{c.test_point_title}</span>
+                    <div className="mono small muted">{c.limit.channel} {limitText(c.limit)} · {c.detail}{c.t0 != null ? ` · at ${c.t0.toFixed(2)}–${c.t1?.toFixed(2)} s` : ""}</div></td>
+                  <td className="right">{c.passed === false && canWrite && <button className="btn ghost small" onClick={(e) => { e.stopPropagation(); raise.mutate(c); }}>Raise finding</button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+      {run.events.length > 0 && (
+        <section className="glass card">
+          <div className="section-head"><h3>Events</h3><span className="muted small">{run.events.length} logged by the vehicle</span></div>
+          <div className="events">
+            {run.events.map((e, i) => (
+              <div key={i} className={`event lvl-${e.level.toLowerCase()}`} onClick={() => onFocus("", e.t, e.t)}>
+                <span className="mono small">{e.t.toFixed(2)}s</span><span className="lvl">{e.level}</span><span className="small">{e.text}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

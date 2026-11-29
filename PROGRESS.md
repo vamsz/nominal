@@ -1,6 +1,6 @@
 # Progress
 
-## Current phase: P1 — Data Core (slice 1 done)
+## Current phase: P2 done → next: workflow (Level 3)
 
 ## P0 — Foundation ✅
 
@@ -43,12 +43,31 @@
 - `deploy/seed_demo.py`: realistic demo workspace through the public API
 - Strategy saved in `docs/STRATEGY.md` (4 levels, 10 features, verticals, build order)
 
-### Next (follows docs/STRATEGY.md build order)
-1. **P2 Range Test** (closes Level 2): test plans → test points with limits → auto checks on ingest → pass/fail → closure + sign-off → findings → report. This is where the linked data model (requirement → test point → run → finding → report) gets built.
-2. Derived channels (formula → ClickHouse SQL) + workbook templates that re-run on new runs
-3. Python SDK (API-first: everything the UI does)
-4. AI Analyst: local LLM + tool calls on our API (P12, pulled forward per strategy)
-5. Platform hardening: chunked resumable upload, per-dataset grants, Keycloak login theme, 1 GB perf verification
+### Done (2026-11-29) — P2 Range Test + formulas + workbooks + SDK + AI Analyst
+- **Linked chain**: requirement → test plan → test point (+limits) → check result → finding → report
+- Limits: min / max / range / rate-of-change / exceedance-duration; exact over every sample, first violation window
+- **Auto-checks on every upload** (worker pipeline) and re-check of all runs when limits/formulas change
+- Closure sign-off only against a run where every limit passed; reopen; all audited
+- Findings with severity, comments, resolve; raised from a failed check (linked to run + time window)
+- HTML test report: requirements traceability, observed values, sign-offs, findings, raw-file SHA-256
+- **Formula channels** (safe AST language: math, rolling_mean, derivative, integral; ch("name")) computed on
+  every run automatically, usable in plots/limits/fleet trends; dependency-ordered
+- **Workbooks**: saved channel sets, apply to any run in the program
+- **Python SDK** (`sdk/`, stdlib only, OAuth device login): upload/wait, data by name, plans, checks, report, ask()
+- **AI Analyst**: local LLM (Ollama llama3.1:8b on the RTX 5070) with tool calls on our own API, run as the
+  asking user; tools: search, runs, channel stats, compare, PSD, fleet trend, checks, plan status; audited
+- **Real data**: genuine PX4 flight logs in `testdata/real/` (SHA-256 pinned); units from PX4 naming,
+  vehicle/firmware info, vehicle-logged events (clickable timeline), GPS UTC start; demo seed + synthetic sample
+  files removed (synthetic generator kept for unit tests only)
+- Perf on real logs: 2,055-channel PX4 log 6.9 s → 0.7 s (multi-channel batched inserts)
+- Tenancy: your org `redline` (real work) vs `demo` (automated smoke test only)
+
+### Next
+1. Real CAN / MAVLink / static-fire logs from your vehicles (needed to validate those decoders on real data)
+2. Level 3: procedures (step-by-step test execution linked to time windows) + live ops (MAVLink UDP → live plots/redlines)
+3. P3 Static fire: thrust curve metrics (burn time, total impulse, peak/avg), PSD view, motor-to-motor compare
+4. Platform: chunked resumable upload, per-dataset grants (Share Portal), Keycloak login theme, stronger local model
+   for the Analyst (e.g. qwen2.5:14b-instruct) once GPU budget allows
 
 ### Blockers
 - Decide long-term object store source: Chainguard MinIO (latest-only free tier), build MinIO from source, or an S3-compatible alternative (needs your OK — stack change)

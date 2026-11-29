@@ -96,6 +96,7 @@ class Run(Base):
     asset_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("assets.id"), index=True)
     tags: Mapped[list] = mapped_column(JSON, default=list)
     notes: Mapped[str] = mapped_column(Text, default="")
+    meta: Mapped[dict | None] = mapped_column(JSON)  # vehicle/firmware info, logged events, UTC offset
     t_start_ns: Mapped[int | None] = mapped_column(BigInteger)
     t_end_ns: Mapped[int | None] = mapped_column(BigInteger)
     sample_count: Mapped[int] = mapped_column(BigInteger, default=0)
@@ -114,4 +115,136 @@ class Channel(Base):
     v_min: Mapped[float] = mapped_column()
     v_max: Mapped[float] = mapped_column()
     v_mean: Mapped[float | None] = mapped_column()  # per-run summary → fleet trends
+    formula: Mapped[str | None] = mapped_column(Text)  # set for derived channels
     __table_args__ = (UniqueConstraint("run_id", "name"),)
+
+
+# ---------- P2 Range Test: requirement → test plan → test point (+limits) → check result → finding → report ----------
+
+class Requirement(Base):
+    __tablename__ = "requirements"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    program_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("programs.id"), index=True)
+    code: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(300))
+    text: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("program_id", "code"),)
+
+
+class TestPlan(Base):
+    __tablename__ = "test_plans"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    program_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("programs.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("program_id", "name"),)
+
+
+class TestPoint(Base):
+    __tablename__ = "test_points"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    plan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("test_plans.id", ondelete="CASCADE"), index=True)
+    requirement_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("requirements.id"))
+    code: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(300))
+    conditions: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="open")  # open | closed
+    closed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closure_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id"))
+    closure_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("plan_id", "code"),)
+
+
+class Limit(Base):
+    """min: v >= lo | max: v <= hi | range: lo..hi | rate: |dv/dt| <= hi per s | duration: v > hi for <= window_s."""
+
+    __tablename__ = "limits"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    test_point_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("test_points.id", ondelete="CASCADE"), index=True)
+    channel: Mapped[str] = mapped_column(String(255))
+    kind: Mapped[str] = mapped_column(String(16))
+    lo: Mapped[float | None] = mapped_column()
+    hi: Mapped[float | None] = mapped_column()
+    window_s: Mapped[float | None] = mapped_column()
+
+
+class CheckResult(Base):
+    __tablename__ = "check_results"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    limit_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("limits.id", ondelete="CASCADE"), index=True)
+    test_point_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("test_points.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    passed: Mapped[bool | None] = mapped_column()  # None = channel not in this run
+    observed: Mapped[float | None] = mapped_column()
+    detail: Mapped[str] = mapped_column(Text, default="")
+    t0: Mapped[float | None] = mapped_column()  # first violation window, seconds from run start
+    t1: Mapped[float | None] = mapped_column()
+    evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("limit_id", "run_id"),)
+
+
+class Finding(Base):
+    __tablename__ = "findings"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    program_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("programs.id"), index=True)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id"))
+    test_point_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("test_points.id", ondelete="SET NULL"))
+    check_result_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("check_results.id", ondelete="SET NULL"))
+    title: Mapped[str] = mapped_column(String(300))
+    severity: Mapped[str] = mapped_column(String(16), default="medium")
+    status: Mapped[str] = mapped_column(String(16), default="open")  # open | resolved
+    body: Mapped[str] = mapped_column(Text, default="")
+    t0: Mapped[float | None] = mapped_column()
+    t1: Mapped[float | None] = mapped_column()
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    resolved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class FindingComment(Base):
+    __tablename__ = "finding_comments"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    finding_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("findings.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+# ---------- derived channels + workbooks ----------
+
+class Formula(Base):
+    """Program-level derived channel: computed for every run that has its inputs, on every ingest."""
+
+    __tablename__ = "formulas"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    program_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("programs.id"), index=True)
+    name: Mapped[str] = mapped_column(String(255))
+    unit: Mapped[str] = mapped_column(String(32), default="")
+    expression: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("program_id", "name"),)
+
+
+class Workbook(Base):
+    """Saved analysis template (channels by name). Applies to any run in the program that has those channels."""
+
+    __tablename__ = "workbooks"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    program_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("programs.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    spec: Mapped[dict] = mapped_column(JSON)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("program_id", "name"),)

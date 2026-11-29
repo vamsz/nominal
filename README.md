@@ -13,9 +13,9 @@ cp deploy/.env.example deploy/.env    # edit secrets
 docker compose -f deploy/docker-compose.yml up --build
 ```
 Smoke test (stack running): `api/.venv/Scripts/python deploy/smoke.py`
-Demo workspace: `api/.venv/Scripts/python deploy/seed_demo.py <user> <password>`
 
-Sample files to upload: `testdata/` (regenerate any length: `python testdata/make_testdata.py 600`).
+
+Real flight logs to upload: `testdata/real/` (genuine PX4 logs, SHA-256 pinned; `python testdata/fetch_real.py` re-verifies).
 Formats: CSV, PX4 `.ulg`, MAVLink `.tlog`, CAN candump `.log` / Vector `.blf` + `.dbc`
 
 ## Where everything runs
@@ -52,3 +52,14 @@ OpenAPI docs at `/api/docs` once running. All endpoints need a Keycloak bearer t
 | GET | `/audit`, `/audit/export.csv` | org_admin |
 
 Org = Keycloak group `/orgs/<slug>`; role = Keycloak realm role. Every query scoped by org.
+
+## Python SDK
+`pip install ./sdk`, then `redline.Client.login()` (device login in your browser). See `sdk/README.md`.
+
+## AI Analyst (local, air-gapped)
+Runs against any OpenAI-compatible model server on your network (default: Ollama on the host,
+`LLM_URL=http://host.docker.internal:11434/v1`, `LLM_MODEL=llama3.1:8b`). Start it with `ollama serve`.
+The model only sees what the asking user can see; every question is in the audit log.
+
+## Real test data
+`testdata/real/`: genuine PX4 flight logs (see its README). Upload them in the app to try every feature on real data.

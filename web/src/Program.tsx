@@ -1,0 +1,284 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { FormEvent, useState } from "react";
+
+import { api } from "./auth";
+import { ago, go, label, Me, toast } from "./lib";
+import { RunsSection } from "./Runs";
+
+type Program = { id: string; name: string; description: string; created_at: string; my_role: string | null };
+type Member = { user_id: string; email: string; name: string; role: string };
+type PlanRow = { id: string; name: string; description: string; points: number; closed: number; created_at: string };
+type Req = { id: string; code: string; title: string; text: string };
+export type Finding = {
+  id: string; program_id: string; run_id: string | null; test_point_id: string | null; title: string; severity: string;
+  status: string; body: string; t0: number | null; t1: number | null; created_by: string | null; created_at: string;
+  resolved_by: string | null; comments?: { id: string; author: string; body: string; created_at: string }[];
+};
+type Formula = { id: string; name: string; unit: string; expression: string; inputs: string[]; created_at: string };
+type Workbook = { id: string; name: string; channels: string[]; created_at: string };
+
+const MEMBER_ROLES = ["program_lead", "test_engineer", "analyst", "external_viewer"];
+const TABS = [["runs", "Runs"], ["plans", "Test plans"], ["findings", "Findings"], ["analysis", "Formulas & workbooks"], ["members", "Members"]] as const;
+
+export function ProgramDetail({ id, tab, me }: { id: string; tab?: string; me?: Me }) {
+  const program = useQuery({ queryKey: ["program", id], queryFn: () => api<Program>(`/programs/${id}`) });
+  const isAdmin = !!me?.roles.includes("org_admin");
+  const role = program.data?.my_role ?? "";
+  const canWrite = isAdmin || ["program_lead", "test_engineer"].includes(role);
+  const canPlan = isAdmin || role === "program_lead";
+  const active = tab ?? "runs";
+
+  if (program.error) return <div className="glass card empty"><h2>Program not found</h2><p className="muted">It doesn't exist or you don't have access. <a href="#/programs">All programs</a></p></div>;
+  return (
+    <>
+      <div className="crumbs muted small"><a href="#/programs">Programs</a> / <span>{program.data?.name}</span></div>
+      <header className="page-head">
+        <h2>{program.data?.name}</h2>
+        {role && <span className="pill">{label(role)}</span>}
+        {program.data?.description && <span className="muted">{program.data.description}</span>}
+      </header>
+      <div className="tabs">
+        {TABS.map(([k, l]) => <a key={k} href={`#/programs/${id}/${k}`} className={active === k ? "on" : ""}>{l}</a>)}
+      </div>
+      {active === "runs" && <RunsSection programId={id} canWrite={canWrite} />}
+      {active === "plans" && <Plans programId={id} canPlan={canPlan} />}
+      {active === "findings" && <Findings programId={id} canWrite={canWrite} />}
+      {active === "analysis" && <Analysis programId={id} canWrite={canWrite} />}
+      {active === "members" && <Members programId={id} canManage={canPlan} />}
+    </>
+  );
+}
+
+function Plans({ programId, canPlan }: { programId: string; canPlan: boolean }) {
+  const qc = useQueryClient();
+  const plans = useQuery({ queryKey: ["plans", programId], queryFn: () => api<PlanRow[]>(`/programs/${programId}/test-plans`) });
+  const reqs = useQuery({ queryKey: ["reqs", programId], queryFn: () => api<Req[]>(`/programs/${programId}/requirements`) });
+  const createPlan = useMutation({
+    mutationFn: (b: Record<string, string>) => api<PlanRow>(`/programs/${programId}/test-plans`, { method: "POST", body: JSON.stringify(b) }),
+    onSuccess: (p) => { qc.invalidateQueries({ queryKey: ["plans", programId] }); go(`/plans/${p.id}`); },
+    onError: (e) => toast(e.message, "err"),
+  });
+  const createReq = useMutation({
+    mutationFn: (b: Record<string, string>) => api<Req>(`/programs/${programId}/requirements`, { method: "POST", body: JSON.stringify(b) }),
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["reqs", programId] }); toast(`${r.code} added`); },
+    onError: (e) => toast(e.message, "err"),
+  });
+  const submit = (m: typeof createPlan | typeof createReq) => (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault(); m.mutate(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>); e.currentTarget.reset();
+  };
+
+  return (
+    <div className="two-col">
+      <section className="glass card">
+        <h3>Test plans</h3>
+        {canPlan && (
+          <form className="row" onSubmit={submit(createPlan)}>
+            <input name="name" placeholder="Plan name, e.g. Block 2 flight qualification" required maxLength={200} />
+            <button className="btn primary">Create plan</button>
+          </form>
+        )}
+        <table>
+          <tbody>
+            {plans.data?.map((p) => (
+              <tr key={p.id} className="clickable" onClick={() => go(`/plans/${p.id}`)}>
+                <td>{p.name}<div className="muted small">{p.description}</div></td>
+                <td style={{ width: 160 }}><Progress done={p.closed} total={p.points} /></td>
+                <td className="muted small right">{ago(p.created_at)}</td>
+              </tr>
+            ))}
+            {plans.data?.length === 0 && <tr><td className="muted">No test plans yet. A plan holds test points with limits; every upload is checked against them automatically.</td></tr>}
+          </tbody>
+        </table>
+      </section>
+      <section className="glass card">
+        <h3>Requirements</h3>
+        {canPlan && (
+          <form className="row" onSubmit={submit(createReq)}>
+            <input name="code" placeholder="REQ-001" required maxLength={40} style={{ maxWidth: 110 }} />
+            <input name="title" placeholder="Requirement, e.g. Hover endurance ≥ 25 min at MTOW" required maxLength={300} />
+            <button className="btn ghost">Add</button>
+          </form>
+        )}
+        <table>
+          <tbody>
+            {reqs.data?.map((r) => <tr key={r.id}><td className="mono small" style={{ width: 90 }}>{r.code}</td><td>{r.title}</td></tr>)}
+            {reqs.data?.length === 0 && <tr><td className="muted">Add requirements from your spec; link test points to them for traceability in the report.</td></tr>}
+          </tbody>
+        </table>
+      </section>
+    </div>
+  );
+}
+
+export function Progress({ done, total }: { done: number; total: number }) {
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  return (
+    <div className="mini-progress" title={`${done}/${total} closed`}>
+      <div style={{ width: `${pct}%` }} />
+      <span className="mono small">{done}/{total}</span>
+    </div>
+  );
+}
+
+function Findings({ programId, canWrite }: { programId: string; canWrite: boolean }) {
+  const qc = useQueryClient();
+  const findings = useQuery({ queryKey: ["findings", programId], queryFn: () => api<Finding[]>(`/programs/${programId}/findings`) });
+  const [open, setOpen] = useState<string | null>(null);
+  const create = useMutation({
+    mutationFn: (b: Record<string, string>) => api<Finding>(`/programs/${programId}/findings`, { method: "POST", body: JSON.stringify(b) }),
+    onSuccess: (f) => { qc.invalidateQueries({ queryKey: ["findings", programId] }); setOpen(f.id); },
+    onError: (e) => toast(e.message, "err"),
+  });
+  return (
+    <div className="two-col wide-left">
+      <section className="glass card">
+        <h3>Findings</h3>
+        {canWrite && (
+          <form className="row" onSubmit={(e) => { e.preventDefault(); create.mutate(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>); e.currentTarget.reset(); }}>
+            <input name="title" placeholder="What did you observe?" required maxLength={300} />
+            <select name="severity" defaultValue="medium">{["low", "medium", "high", "critical"].map((s) => <option key={s}>{s}</option>)}</select>
+            <button className="btn primary">Raise finding</button>
+          </form>
+        )}
+        <table>
+          <tbody>
+            {findings.data?.map((f) => (
+              <tr key={f.id} className={open === f.id ? "selected" : "clickable"} onClick={() => setOpen(f.id)}>
+                <td style={{ width: 80 }}><span className={`sev sev-${f.severity}`}>{f.severity}</span></td>
+                <td>{f.title}<div className="muted small">{f.created_by} · {ago(f.created_at)}{f.run_id ? " · linked to run" : ""}</div></td>
+                <td className="right"><span className={`pill ${f.status === "resolved" ? "status-ready" : "status-queued"}`}>{f.status}</span></td>
+              </tr>
+            ))}
+            {findings.data?.length === 0 && <tr><td className="muted">No findings. Raise one from a failed check on a run, or here.</td></tr>}
+          </tbody>
+        </table>
+      </section>
+      {open ? <FindingDetail id={open} canWrite={canWrite} /> : <section className="glass card muted empty">Select a finding to see the discussion.</section>}
+    </div>
+  );
+}
+
+export function FindingDetail({ id, canWrite }: { id: string; canWrite: boolean }) {
+  const qc = useQueryClient();
+  const f = useQuery({ queryKey: ["finding", id], queryFn: () => api<Finding>(`/findings/${id}`) });
+  const refresh = () => { qc.invalidateQueries({ queryKey: ["finding", id] }); qc.invalidateQueries({ queryKey: ["findings"] }); };
+  const comment = useMutation({ mutationFn: (body: string) => api(`/findings/${id}/comments`, { method: "POST", body: JSON.stringify({ body }) }), onSuccess: refresh, onError: (e) => toast(e.message, "err") });
+  const resolve = useMutation({ mutationFn: () => api(`/findings/${id}/resolve`, { method: "POST" }), onSuccess: () => { refresh(); toast("Finding resolved"); }, onError: (e) => toast(e.message, "err") });
+  const d = f.data;
+  if (!d) return <section className="glass card skeleton" />;
+  return (
+    <section className="glass card finding">
+      <div className="section-head">
+        <span className={`sev sev-${d.severity}`}>{d.severity}</span>
+        {canWrite && d.status === "open" && <button className="btn ghost small" onClick={() => resolve.mutate()}>Mark resolved</button>}
+      </div>
+      <h2>{d.title}</h2>
+      <p className="muted small">Raised by {d.created_by} · {new Date(d.created_at).toLocaleString()}{d.resolved_by ? ` · resolved by ${d.resolved_by}` : ""}</p>
+      {d.run_id && <p><a href={`#/runs/${d.run_id}${d.t0 != null ? `?t0=${d.t0}&t1=${d.t1}` : ""}`}>Open evidence{d.t0 != null ? ` at t = ${d.t0.toFixed(2)}–${d.t1?.toFixed(2)} s` : ""} →</a></p>}
+      {d.body && <p>{d.body}</p>}
+      <div className="comments">
+        {d.comments?.map((c) => <div key={c.id} className="comment"><b>{c.author}</b> <span className="muted small">{ago(c.created_at)}</span><div>{c.body}</div></div>)}
+      </div>
+      <form className="row" onSubmit={(e) => { e.preventDefault(); const t = new FormData(e.currentTarget).get("body") as string; if (t.trim()) comment.mutate(t); e.currentTarget.reset(); }}>
+        <input name="body" placeholder="Add analysis, root cause, corrective action…" maxLength={10000} />
+        <button className="btn ghost">Comment</button>
+      </form>
+    </section>
+  );
+}
+
+function Analysis({ programId, canWrite }: { programId: string; canWrite: boolean }) {
+  const qc = useQueryClient();
+  const formulas = useQuery({ queryKey: ["formulas", programId], queryFn: () => api<Formula[]>(`/programs/${programId}/formulas`) });
+  const workbooks = useQuery({ queryKey: ["workbooks", programId], queryFn: () => api<Workbook[]>(`/programs/${programId}/workbooks`) });
+  const create = useMutation({
+    mutationFn: (b: Record<string, string>) => api<Formula>(`/programs/${programId}/formulas`, { method: "POST", body: JSON.stringify(b) }),
+    onSuccess: (f) => { qc.invalidateQueries({ queryKey: ["formulas", programId] }); toast(`${f.name} added: computing on every run`); },
+    onError: (e) => toast(e.message, "err"),
+  });
+  const del = useMutation({
+    mutationFn: (id: string) => api(`/formulas/${id}`, { method: "DELETE" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["formulas", programId] }),
+  });
+  return (
+    <div className="two-col wide-left">
+      <section className="glass card">
+        <h3>Derived channels</h3>
+        <p className="muted small">Computed on every run that has the inputs: existing runs now, and every future upload automatically. Use them in plots, limits and fleet trends like any channel.</p>
+        {canWrite && (
+          <form className="formula-form" onSubmit={(e) => { e.preventDefault(); create.mutate(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>); e.currentTarget.reset(); }}>
+            <input name="name" placeholder="Name, e.g. electrical_power" required maxLength={255} />
+            <input name="unit" placeholder="Unit, e.g. W" maxLength={32} />
+            <input name="expression" className="mono" placeholder="battery_status.voltage_v * battery_status.current_a" required maxLength={1000} />
+            <button className="btn primary">Add formula</button>
+          </form>
+        )}
+        <details className="muted small help"><summary>Formula reference</summary>
+          <p>Channels by name (<span className="mono">sensor_combined.gyro_rad[0]</span> → use <span className="mono">ch("sensor_combined.gyro_rad[0]")</span> for names with brackets). Operators <span className="mono">+ - * / ** %</span>.</p>
+          <p>Functions: <span className="mono">abs sqrt exp log log10 sin cos tan asin acos atan atan2 min max clip</span>, <span className="mono">rolling_mean(x, seconds)</span>, <span className="mono">derivative(x)</span>, <span className="mono">integral(x)</span> (e.g. total impulse).</p>
+        </details>
+        <table>
+          <tbody>
+            {formulas.data?.map((f) => (
+              <tr key={f.id}>
+                <td><span className="fx">ƒ</span> <span className="mono">{f.name}</span>{f.unit && <span className="muted small"> [{f.unit}]</span>}</td>
+                <td className="mono small">{f.expression}</td>
+                <td className="right">{canWrite && <button className="btn ghost small" onClick={() => del.mutate(f.id)}>Delete</button>}</td>
+              </tr>
+            ))}
+            {formulas.data?.length === 0 && <tr><td className="muted">No formulas yet.</td></tr>}
+          </tbody>
+        </table>
+      </section>
+      <section className="glass card">
+        <h3>Workbooks</h3>
+        <p className="muted small">Saved channel sets. Open any run and pick a workbook to apply it instantly. Save one from a run's plot view.</p>
+        <table>
+          <tbody>
+            {workbooks.data?.map((w) => <tr key={w.id}><td>{w.name}<div className="muted small mono">{w.channels.join(" · ")}</div></td></tr>)}
+            {workbooks.data?.length === 0 && <tr><td className="muted">No workbooks yet.</td></tr>}
+          </tbody>
+        </table>
+      </section>
+    </div>
+  );
+}
+
+function Members({ programId, canManage }: { programId: string; canManage: boolean }) {
+  const qc = useQueryClient();
+  const members = useQuery({ queryKey: ["members", programId], queryFn: () => api<Member[]>(`/programs/${programId}/members`) });
+  const refresh = () => qc.invalidateQueries({ queryKey: ["members", programId] });
+  const add = useMutation({
+    mutationFn: (body: { email: string; role: string }) => api<Member>(`/programs/${programId}/members`, { method: "POST", body: JSON.stringify(body) }),
+    onSuccess: (m) => { refresh(); toast(`${m.email} added as ${label(m.role)}`); },
+    onError: (e) => toast(e.message, "err"),
+  });
+  const remove = useMutation({
+    mutationFn: (uid: string) => api(`/programs/${programId}/members/${uid}`, { method: "DELETE" }),
+    onSuccess: () => { refresh(); toast("Member removed"); },
+    onError: (e) => toast(e.message, "err"),
+  });
+  return (
+    <section className="glass card">
+      <h3>Members</h3>
+      {canManage && (
+        <form className="row" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); add.mutate({ email: String(f.get("email")), role: String(f.get("role")) }); e.currentTarget.reset(); }}>
+          <input name="email" type="email" placeholder="colleague@org.in" required />
+          <select name="role" defaultValue="analyst">{MEMBER_ROLES.map((r) => <option key={r} value={r}>{label(r)}</option>)}</select>
+          <button className="btn primary">Add member</button>
+        </form>
+      )}
+      <table>
+        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th /></tr></thead>
+        <tbody>
+          {members.data?.map((m) => (
+            <tr key={m.user_id}>
+              <td>{m.name}</td><td className="mono">{m.email}</td><td><span className="pill">{label(m.role)}</span></td>
+              <td className="right">{canManage && <button className="btn ghost small" onClick={() => remove.mutate(m.user_id)}>Remove</button>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}

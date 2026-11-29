@@ -58,6 +58,42 @@ def insert_samples(run_id: uuid.UUID, channel_id: uuid.UUID, t_ns: np.ndarray, v
         ch().command(sql, data=rec.tobytes())
 
 
+def _ch_uuid(u: uuid.UUID) -> bytes:
+    """ClickHouse RowBinary UUID = two little-endian UInt64 (high half first)."""
+    b = u.bytes
+    return b[7::-1] + b[15:7:-1]
+
+
+def insert_many(run_id: uuid.UUID, items: list[tuple[uuid.UUID, np.ndarray, np.ndarray]]):
+    """Many channels in one INSERT (real PX4 logs have 2,000+ channels; one request each is too slow)."""
+    n = sum(len(t) for _, t, _ in items)
+    if not n:
+        return
+    rec = np.empty(n, dtype=[("c", "V16"), ("t", "<i8"), ("v", "<f8")])
+    i = 0
+    for cid, t, v in items:
+        rec["c"][i:i + len(t)] = np.frombuffer(_ch_uuid(cid), dtype="V16")[0]
+        rec["t"][i:i + len(t)], rec["v"][i:i + len(t)] = t, v
+        i += len(t)
+    ch().command(f"INSERT INTO samples SELECT toUUID('{uuid.UUID(str(run_id))}'), c, fromUnixTimestamp64Nano(t), v "
+                 "FROM input('c UUID, t Int64, v Float64') FORMAT RowBinary", data=rec.tobytes())
+
+
+def fetch_channel(run_id: uuid.UUID, channel_id: uuid.UUID) -> tuple[np.ndarray, np.ndarray]:
+    """Every sample of one channel, as numpy (packed RowBinary → zero-copy frombuffer)."""
+    raw = ch().raw_query(
+        "SELECT toUnixTimestamp64Nano(t), v FROM samples WHERE run_id = {r:UUID} AND channel_id = {c:UUID} "
+        "ORDER BY t FORMAT RowBinary", parameters={"r": run_id, "c": channel_id})
+    rec = np.frombuffer(raw, dtype=[("t", "<i8"), ("v", "<f8")])
+    return rec["t"].copy(), rec["v"].copy()
+
+
+def delete_channel_samples(run_id: uuid.UUID, channel_ids: list[uuid.UUID]):
+    if channel_ids:
+        ch().command("DELETE FROM samples WHERE run_id = {r:UUID} AND channel_id IN {c:Array(UUID)}",
+                     parameters={"r": run_id, "c": channel_ids})
+
+
 def downsample(run_id: uuid.UUID, channel_ids: list[uuid.UUID], t0_ns: int, t1_ns: int, max_points: int) -> dict:
     """Min/max per time bucket → at most ~max_points buckets per channel, any zoom level."""
     bucket = max(1, (t1_ns - t0_ns) // max_points)

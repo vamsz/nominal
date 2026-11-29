@@ -5,17 +5,18 @@ import { Assets } from "./Assets";
 import { api, oidc } from "./auth";
 import { Home } from "./Home";
 import { ago, go, label, Me, toast, useRoute, useToasts } from "./lib";
+import { Analyst } from "./Analyst";
 import { Palette } from "./Palette";
-import { RunsSection, RunView } from "./Runs";
+import { PlanView } from "./Plans";
+import { ProgramDetail } from "./Program";
+import { RunView } from "./Runs";
 
 type Program = { id: string; name: string; description: string; created_at: string; my_role: string | null };
-type Member = { user_id: string; email: string; name: string; role: string };
 type Audit = { id: number; at: string; actor_email: string; action: string; target_type: string; target_id: string; ip: string; detail: object };
 type OrgUser = { id: string; email: string; name: string; created_at: string };
 type Invited = OrgUser & { role: string; temporary_password: string | null };
 type Svc = { name: string; target: string; ok: boolean; latency_ms: number; detail: string };
 
-const MEMBER_ROLES = ["program_lead", "test_engineer", "analyst", "external_viewer"];
 const ORG_ROLES = ["analyst", "test_engineer", "program_lead", "external_viewer", "org_admin"];
 
 export function App({ signedIn }: { signedIn: boolean }) {
@@ -38,10 +39,7 @@ function SignIn() {
 
 function Logo() {
   return (
-    <a className="logo" href="#/">
-      <span className="logo-mark" />
-      <span><b>RED</b>line</span>
-    </a>
+    <a className="logo" href="#/">REDline</a>
   );
 }
 
@@ -59,8 +57,8 @@ function Shell() {
   const me = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/me") });
   const programs = useQuery({ queryKey: ["programs"], queryFn: () => api<Program[]>("/programs") });
   const isAdmin = !!me.data?.roles.includes("org_admin");
-  const [page, id] = route;
-  const section = page === "runs" ? "programs" : page ?? "";
+  const [page, id, sub] = route;
+  const section = page === "runs" || page === "plans" ? "programs" : page ?? "";
   const canWriteFor = (pid: string) =>
     isAdmin || ["program_lead", "test_engineer"].includes(programs.data?.find((p) => p.id === pid)?.my_role ?? "");
   const NavLink = ({ to, children }: { to: string; children: string }) =>
@@ -94,17 +92,19 @@ function Shell() {
       <main key={route.join("/")}>
         {!page && <Home me={me.data} />}
         {page === "programs" && !id && <Programs me={me.data} programs={programs.data} loading={programs.isLoading} />}
-        {page === "programs" && id && <ProgramDetail id={id} />}
+        {page === "programs" && id && <ProgramDetail id={id} tab={sub} me={me.data} />}
+        {page === "plans" && id && <PlanView id={id} me={me.data} />}
         {page === "runs" && id && <RunView id={id} canWriteFor={canWriteFor} />}
         {page === "assets" && <Assets me={me.data} />}
         {page === "people" && isAdmin && <People />}
         {page === "audit" && isAdmin && <AuditLog />}
         {page === "system" && isAdmin && <System />}
-        {page && !["programs", "runs", "assets", "people", "audit", "system"].includes(page) && (
+        {page && !["programs", "runs", "plans", "assets", "people", "audit", "system"].includes(page) && (
           <div className="empty glass card"><h2>Not found</h2><p className="muted">No page at #/{route.join("/")}. <a href="#/">Go home</a></p></div>
         )}
       </main>
       <Palette />
+      <Analyst />
       <Toasts />
     </div>
   );
@@ -159,74 +159,6 @@ function Programs({ me, programs, loading }: { me?: Me; programs?: Program[]; lo
           </a>
         ))}
       </div>
-    </>
-  );
-}
-
-function ProgramDetail({ id }: { id: string }) {
-  const qc = useQueryClient();
-  const program = useQuery({ queryKey: ["program", id], queryFn: () => api<Program>(`/programs/${id}`) });
-  const members = useQuery({ queryKey: ["members", id], queryFn: () => api<Member[]>(`/programs/${id}/members`) });
-  const me = qc.getQueryData<Me>(["me"]);
-  const isAdmin = !!me?.roles.includes("org_admin");
-  const canManage = program.data?.my_role === "program_lead" || isAdmin;
-  const refresh = () => qc.invalidateQueries({ queryKey: ["members", id] });
-  const add = useMutation({
-    mutationFn: (body: { email: string; role: string }) =>
-      api<Member>(`/programs/${id}/members`, { method: "POST", body: JSON.stringify(body) }),
-    onSuccess: (m) => { refresh(); toast(`${m.email} added as ${label(m.role)}`); },
-    onError: (e) => toast(e.message, "err"),
-  });
-  const remove = useMutation({
-    mutationFn: (uid: string) => api(`/programs/${id}/members/${uid}`, { method: "DELETE" }),
-    onSuccess: () => { refresh(); toast("Member removed"); },
-    onError: (e) => toast(e.message, "err"),
-  });
-
-  function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    add.mutate({ email: String(f.get("email")), role: String(f.get("role")) });
-    e.currentTarget.reset();
-  }
-
-  if (program.error) return <div className="glass card empty"><h2>Program not found</h2><p className="muted">It doesn't exist or you don't have access. <a href="#/programs">All programs</a></p></div>;
-  return (
-    <>
-      <div className="crumbs muted small"><a href="#/programs">Programs</a> / <span>{program.data?.name}</span></div>
-      <header className="page-head">
-        <h2>{program.data?.name}</h2>
-        {program.data?.my_role && <span className="pill">{label(program.data.my_role)}</span>}
-      </header>
-      {program.data?.description && <p className="muted">{program.data.description}</p>}
-      <RunsSection programId={id} canWrite={isAdmin || ["program_lead", "test_engineer"].includes(program.data?.my_role ?? "")} />
-      <section className="glass card">
-        <h3>Members</h3>
-        {canManage && (
-          <form className="row" onSubmit={submit}>
-            <input name="email" type="email" placeholder="colleague@org.in" required />
-            <select name="role" defaultValue="analyst">
-              {MEMBER_ROLES.map((r) => <option key={r} value={r}>{label(r)}</option>)}
-            </select>
-            <button className="btn primary" disabled={add.isPending}>Add member</button>
-          </form>
-        )}
-        <table>
-          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th /></tr></thead>
-          <tbody>
-            {members.data?.map((m) => (
-              <tr key={m.user_id}>
-                <td>{m.name}</td>
-                <td className="mono">{m.email}</td>
-                <td><span className="pill">{label(m.role)}</span></td>
-                <td className="right">
-                  {canManage && <button className="btn ghost small" onClick={() => remove.mutate(m.user_id)}>Remove</button>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
     </>
   );
 }

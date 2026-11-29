@@ -1,4 +1,5 @@
-"""Generate synthetic but spec-valid test files: flight.ulg (PX4 ULog v1) and flight.csv.
+"""UNIT-TEST FIXTURES ONLY (never product/demo data): spec-valid synthetic files with known values, so parser
+and check math can be asserted exactly. Real data lives in testdata/real/.
 
     python testdata/make_testdata.py [seconds]     # default 60 s; use e.g. 3600 for a big ULog
 """
