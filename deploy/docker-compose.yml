@@ -1,0 +1,97 @@
+# Single-node / air-gapped dev stack. Run from repo root:
+#   cp deploy/.env.example deploy/.env  (edit secrets)
+#   docker compose -f deploy/docker-compose.yml up --build
+# ponytail: plain HTTP for local dev; TLS termination + Keycloak prod mode land in P11 hardening.
+name: pariksha
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: pariksha
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in deploy/.env}
+      POSTGRES_DB: pariksha
+    volumes:
+      - pg:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "pariksha"]
+      interval: 5s
+      retries: 20
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: pariksha
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set in deploy/.env}
+      KC_HOSTNAME: http://localhost:8080
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
+    ports: ["8080:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    environment:
+      CLICKHOUSE_USER: pariksha
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set in deploy/.env}
+    volumes: [ch:/var/lib/clickhouse]
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8123/ping"]
+      interval: 5s
+      retries: 20
+
+  minio:
+    image: minio/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set in deploy/.env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set in deploy/.env}
+    volumes: [minio:/data]
+    ports: ["9001:9001"]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7
+    volumes: [redis:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  api:
+    build: ../api
+    environment:
+      DATABASE_URL: postgresql+psycopg://pariksha:${POSTGRES_PASSWORD}@postgres:5432/pariksha
+      OIDC_ISSUER: http://localhost:8080/realms/pariksha
+      OIDC_JWKS_URL: http://keycloak:8080/realms/pariksha/protocol/openid-connect/certs
+      OIDC_AUDIENCE: pariksha-api
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/health/ready')"]
+      interval: 5s
+      retries: 20
+
+  web:
+    build: ../web
+    ports: ["3000:80"]
+    depends_on: [api]
+
+volumes:
+  pg:
+  ch:
+  minio:
+  redis:

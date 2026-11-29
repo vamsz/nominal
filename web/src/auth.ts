@@ -1,0 +1,25 @@
+import { UserManager, WebStorageStateStore } from "oidc-client-ts";
+
+export const oidc = new UserManager({
+  authority: import.meta.env.VITE_OIDC_AUTHORITY ?? "http://localhost:8080/realms/pariksha",
+  client_id: "pariksha-web",
+  redirect_uri: window.location.origin + "/",
+  post_logout_redirect_uri: window.location.origin + "/",
+  response_type: "code",
+  scope: "openid profile email",
+  userStore: new WebStorageStateStore({ store: window.sessionStorage }),
+  automaticSilentRenew: true,
+});
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const user = await oidc.getUser();
+  const res = await fetch("/api" + path, {
+    ...init,
+    headers: { "content-type": "application/json", authorization: `Bearer ${user?.access_token}`, ...init.headers },
+  });
+  if (res.status === 401) {
+    await oidc.signinRedirect();
+  }
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? res.statusText);
+  return res.status === 204 ? (undefined as T) : res.json();
+}
