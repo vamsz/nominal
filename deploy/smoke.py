@@ -1,7 +1,7 @@
 """Real browser-style PKCE login against Keycloak, then drive the API through the web proxy."""
 import base64, hashlib, html, http.cookiejar, json, re, secrets, sys, urllib.parse, urllib.request
 
-KC = "http://localhost:8080/realms/pariksha/protocol/openid-connect"
+KC = "http://localhost:8080/realms/redline/protocol/openid-connect"
 APP = "http://localhost:3000"
 
 
@@ -15,7 +15,7 @@ def login(user, pw, new_pw=None):
     op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), NoRedirect)
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-    q = urllib.parse.urlencode({"client_id": "pariksha-web", "redirect_uri": APP + "/", "response_type": "code",
+    q = urllib.parse.urlencode({"client_id": "redline-web", "redirect_uri": APP + "/", "response_type": "code",
                                 "scope": "openid profile email", "code_challenge": challenge,
                                 "code_challenge_method": "S256", "state": "x"})
     page = op.open(f"{KC}/auth?{q}").read().decode()
@@ -36,7 +36,7 @@ def login(user, pw, new_pw=None):
         form = {"password-new": new_pw, "password-confirm": new_pw}
     code = urllib.parse.parse_qs(urllib.parse.urlparse(loc).query)["code"][0]
     tok = json.load(op.open(f"{KC}/token", urllib.parse.urlencode({
-        "grant_type": "authorization_code", "client_id": "pariksha-web", "code": code,
+        "grant_type": "authorization_code", "client_id": "redline-web", "code": code,
         "redirect_uri": APP + "/", "code_verifier": verifier}).encode()))
     return tok["access_token"]
 

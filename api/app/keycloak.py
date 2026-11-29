@@ -1,4 +1,4 @@
-"""Keycloak Admin REST calls (invite-only accounts). Uses the confidential `pariksha-api` service account."""
+"""Keycloak Admin REST calls (invite-only accounts). Uses the confidential `redline-api` service account."""
 
 import json
 import os
@@ -8,7 +8,7 @@ import urllib.parse
 import urllib.request
 
 BASE = os.environ.get("KEYCLOAK_URL", "http://localhost:8080")
-REALM = os.environ.get("KEYCLOAK_REALM", "pariksha")
+REALM = os.environ.get("KEYCLOAK_REALM", "redline")
 SECRET = os.environ.get("KEYCLOAK_API_CLIENT_SECRET", "")
 
 
@@ -29,7 +29,7 @@ def _req(method, path, body=None, token=None, form=None):
 def invite(email: str, first: str, last: str, role: str, org_slug: str) -> tuple[str, str | None]:
     """Create user in the org group with a realm role. Returns (keycloak_user_id, temp_password or None if emailed)."""
     _, tok = _req("POST", f"/realms/{REALM}/protocol/openid-connect/token",
-                  form={"grant_type": "client_credentials", "client_id": "pariksha-api", "client_secret": SECRET})
+                  form={"grant_type": "client_credentials", "client_id": "redline-api", "client_secret": SECRET})
     t, a = tok["access_token"], f"/admin/realms/{REALM}"
     try:
         h, _ = _req("POST", f"{a}/users", {"username": email, "email": email, "firstName": first, "lastName": last,

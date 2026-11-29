@@ -1,4 +1,4 @@
-# Pariksha
+# REDline
 
 Sovereign, air-gapped test & telemetry data platform for defense hardware teams.
 
@@ -12,10 +12,19 @@ Sovereign, air-gapped test & telemetry data platform for defense hardware teams.
 cp deploy/.env.example deploy/.env    # edit secrets
 docker compose -f deploy/docker-compose.yml up --build
 ```
-- App: http://localhost:3000
-- Keycloak admin: http://localhost:8080 (admin / `KEYCLOAK_ADMIN_PASSWORD`)
-- Smoke test (stack running): `python deploy/smoke.py`
-- Demo users (dev realm only): `admin/demo-admin`, `lead/demo-lead`, `engineer/demo-engineer`, `analyst/demo-analyst`
+Smoke test (stack running): `python deploy/smoke.py`
+
+## Where everything runs
+| What | URL | Login |
+|---|---|---|
+| REDline app | http://localhost:3000 | Keycloak users below |
+| System status (live connections) | app → **System** (org admin) | — |
+| API docs (OpenAPI) | http://localhost:3000/api/docs | bearer token |
+| Keycloak admin | http://localhost:8080/admin | `admin` / `KEYCLOAK_ADMIN_PASSWORD` |
+| MinIO console | http://localhost:9001 | `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` |
+| Postgres, ClickHouse, Redis | internal Docker network only | `.env` |
+
+Demo users (dev realm only): `admin/demo-admin`, `lead/demo-lead`, `engineer/demo-engineer`, `analyst/demo-analyst`
 
 ## Dev loop
 ```sh

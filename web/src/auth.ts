@@ -1,8 +1,8 @@
 import { UserManager, WebStorageStateStore } from "oidc-client-ts";
 
 export const oidc = new UserManager({
-  authority: import.meta.env.VITE_OIDC_AUTHORITY ?? "http://localhost:8080/realms/pariksha",
-  client_id: "pariksha-web",
+  authority: import.meta.env.VITE_OIDC_AUTHORITY ?? "http://localhost:8080/realms/redline",
+  client_id: "redline-web",
   redirect_uri: window.location.origin + "/",
   post_logout_redirect_uri: window.location.origin + "/",
   response_type: "code",

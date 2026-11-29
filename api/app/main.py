@@ -1,6 +1,11 @@
 import csv
 import io
+import os
+import socket
+import time
+import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Response
@@ -14,7 +19,11 @@ from .auth import Ctx, ctx
 from .db import get_db
 from .models import AuditLog, Program, ProgramMember, User
 
-app = FastAPI(title="Pariksha API", version="0.1.0")
+app = FastAPI(title="REDline API", version="0.1.0")
+
+CLICKHOUSE_URL = os.environ.get("CLICKHOUSE_URL", "http://localhost:8123")
+MINIO_URL = os.environ.get("MINIO_URL", "http://localhost:9000")
+REDIS_HOST = os.environ.get("REDIS_HOST", "localhost")
 
 MemberRole = Literal["program_lead", "test_engineer", "analyst", "external_viewer"]
 
@@ -47,6 +56,54 @@ def health():
 def ready(db: Session = Depends(get_db)):
     db.execute(text("select 1"))
     return {"status": "ready"}
+
+
+def _probe(name: str, target: str, check) -> dict:
+    t0 = time.perf_counter()
+    try:
+        detail = check() or "ok"
+        ok = True
+    except Exception as e:  # report, never raise: this is a status page
+        detail, ok = f"{type(e).__name__}: {e}"[:200], False
+    return {"name": name, "target": target, "ok": ok, "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+            "detail": detail}
+
+
+def _http(url: str, expect: str = ""):
+    with urllib.request.urlopen(url, timeout=2) as r:
+        body = r.read(200).decode(errors="replace").strip()
+    if expect and expect not in body:
+        raise RuntimeError(f"unexpected response: {body[:60]}")
+    return f"HTTP {r.status}"
+
+
+def _redis_ping():
+    with socket.create_connection((REDIS_HOST, 6379), timeout=2) as s:
+        s.sendall(b"PING\r\n")
+        reply = s.recv(64)
+    if not reply.startswith(b"+PONG"):
+        raise RuntimeError(reply[:60].decode(errors="replace"))
+    return "PONG"
+
+
+@app.get("/system/status")
+def system_status(c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    """Live connectivity of every backing service, as seen from the API container."""
+    c.require("org_admin")
+    def pg_check():
+        db.execute(text("select 1"))
+        return f"{db.bind.dialect.name} {'.'.join(map(str, db.bind.dialect.server_version_info or ()))}"
+
+    pg = _probe("PostgreSQL", "metadata DB", pg_check)
+    checks = [
+        ("Keycloak", keycloak.BASE, lambda: _http(f"{keycloak.BASE}/realms/{keycloak.REALM}", '"realm"')),
+        ("ClickHouse", CLICKHOUSE_URL, lambda: _http(f"{CLICKHOUSE_URL}/ping", "Ok")),
+        ("MinIO", MINIO_URL, lambda: _http(f"{MINIO_URL}/minio/health/live")),
+        ("Redis", f"{REDIS_HOST}:6379", _redis_ping),
+    ]
+    with ThreadPoolExecutor(len(checks)) as ex:
+        rest = list(ex.map(lambda a: _probe(*a), checks))
+    return {"api": {"version": app.version, "ok": True}, "services": [pg, *rest]}
 
 
 # ---------- me ----------

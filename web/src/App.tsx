@@ -9,7 +9,8 @@ type Member = { user_id: string; email: string; name: string; role: string };
 type Audit = { id: number; at: string; actor_email: string; action: string; target_type: string; target_id: string; ip: string; detail: object };
 type OrgUser = { id: string; email: string; name: string; created_at: string };
 type Invited = OrgUser & { role: string; temporary_password: string | null };
-type View = { page: "programs" } | { page: "program"; id: string } | { page: "people" } | { page: "audit" };
+type Svc = { name: string; target: string; ok: boolean; latency_ms: number; detail: string };
+type View = { page: "programs" } | { page: "program"; id: string } | { page: "people" } | { page: "audit" } | { page: "system" };
 
 const MEMBER_ROLES = ["program_lead", "test_engineer", "analyst", "external_viewer"];
 const ORG_ROLES = ["analyst", "test_engineer", "program_lead", "external_viewer", "org_admin"];
@@ -37,7 +38,7 @@ function Logo() {
   return (
     <div className="logo">
       <span className="logo-mark" />
-      <span>Pariksha</span>
+      <span><b>RED</b>line</span>
     </div>
   );
 }
@@ -55,6 +56,7 @@ function Shell() {
           <a className={view.page === "programs" || view.page === "program" ? "active" : ""} onClick={() => setView({ page: "programs" })}>Programs</a>
           {isAdmin && <a className={view.page === "people" ? "active" : ""} onClick={() => setView({ page: "people" })}>People</a>}
           {isAdmin && <a className={view.page === "audit" ? "active" : ""} onClick={() => setView({ page: "audit" })}>Audit log</a>}
+          {isAdmin && <a className={view.page === "system" ? "active" : ""} onClick={() => setView({ page: "system" })}>System</a>}
         </nav>
         <div className="me">
           <div>{me.data?.name || me.data?.email}</div>
@@ -67,6 +69,7 @@ function Shell() {
         {view.page === "program" && <ProgramDetail id={view.id} back={() => setView({ page: "programs" })} />}
         {view.page === "people" && <People />}
         {view.page === "audit" && <AuditLog />}
+        {view.page === "system" && <System />}
       </main>
     </div>
   );
@@ -240,6 +243,64 @@ function People() {
                 <td>{u.name}</td>
                 <td className="mono">{u.email}</td>
                 <td className="mono small">{new Date(u.created_at).toLocaleDateString()}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    </>
+  );
+}
+
+// Browser-facing endpoints of the local stack (see deploy/docker-compose.yml).
+const CONSOLES = [
+  { name: "REDline app", url: "http://localhost:3000", note: "this UI (nginx → API)" },
+  { name: "API docs (OpenAPI)", url: "http://localhost:3000/api/docs", note: "every endpoint, try-it-out" },
+  { name: "Keycloak admin", url: "http://localhost:8080/admin/master/console/#/redline", note: "users, roles, SSO, MFA · admin / KEYCLOAK_ADMIN_PASSWORD" },
+  { name: "MinIO console", url: "http://localhost:9001", note: "raw file storage · MINIO_ROOT_USER / PASSWORD" },
+];
+
+function System() {
+  const status = useQuery({
+    queryKey: ["system"],
+    queryFn: () => api<{ api: { version: string }; services: Svc[] }>("/system/status"),
+    refetchInterval: 10_000,
+  });
+  const svcs = status.data?.services ?? [];
+  const up = svcs.filter((s) => s.ok).length;
+
+  return (
+    <>
+      <header className="page-head">
+        <h2>System</h2>
+        <span className="muted">{status.data ? `${up}/${svcs.length} services up · API v${status.data.api.version}` : "checking…"}</span>
+        <button className="btn ghost" onClick={() => status.refetch()}>Refresh</button>
+      </header>
+      <section className="glass card">
+        <h3>Connections · live from the API</h3>
+        <table>
+          <thead><tr><th>Service</th><th>Endpoint</th><th>Status</th><th className="right">Latency</th></tr></thead>
+          <tbody>
+            {svcs.map((s) => (
+              <tr key={s.name}>
+                <td><span className={`dot ${s.ok ? "ok" : "bad"}`} />{s.name}</td>
+                <td className="mono small muted">{s.target}</td>
+                <td className={s.ok ? "mono small" : "mono small error"}>{s.detail}</td>
+                <td className="mono small right">{s.latency_ms} ms</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+      <section className="glass card">
+        <h3>Consoles</h3>
+        <table>
+          <tbody>
+            {CONSOLES.map((c) => (
+              <tr key={c.name}>
+                <td>{c.name}</td>
+                <td className="mono small"><a href={c.url} target="_blank" rel="noreferrer">{c.url}</a></td>
+                <td className="muted small">{c.note}</td>
               </tr>
             ))}
           </tbody>

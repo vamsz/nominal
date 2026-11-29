@@ -2,20 +2,20 @@
 #   cp deploy/.env.example deploy/.env  (edit secrets)
 #   docker compose -f deploy/docker-compose.yml up --build
 # ponytail: plain HTTP for local dev; TLS termination + Keycloak prod mode land in P11 hardening.
-name: pariksha
+name: redline
 
 services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_USER: pariksha
+      POSTGRES_USER: redline
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in deploy/.env}
-      POSTGRES_DB: pariksha
+      POSTGRES_DB: redline
     volumes:
       - pg:/var/lib/postgresql/data
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "pariksha"]
+      test: ["CMD", "pg_isready", "-U", "redline"]
       interval: 5s
       retries: 20
 
@@ -25,7 +25,7 @@ services:
     environment:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
-      KC_DB_USERNAME: pariksha
+      KC_DB_USERNAME: redline
       KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set in deploy/.env}
@@ -41,7 +41,7 @@ services:
   clickhouse:
     image: clickhouse/clickhouse-server:24.8
     environment:
-      CLICKHOUSE_USER: pariksha
+      CLICKHOUSE_USER: redline
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set in deploy/.env}
     volumes: [ch:/var/lib/clickhouse]
     ulimits:
@@ -73,12 +73,15 @@ services:
   api:
     build: ../api
     environment:
-      DATABASE_URL: postgresql+psycopg://pariksha:${POSTGRES_PASSWORD}@postgres:5432/pariksha
-      OIDC_ISSUER: http://localhost:8080/realms/pariksha
-      OIDC_JWKS_URL: http://keycloak:8080/realms/pariksha/protocol/openid-connect/certs
-      OIDC_AUDIENCE: pariksha-api
+      DATABASE_URL: postgresql+psycopg://redline:${POSTGRES_PASSWORD}@postgres:5432/redline
+      OIDC_ISSUER: http://localhost:8080/realms/redline
+      OIDC_JWKS_URL: http://keycloak:8080/realms/redline/protocol/openid-connect/certs
+      OIDC_AUDIENCE: redline-api
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_API_CLIENT_SECRET: ${KEYCLOAK_API_CLIENT_SECRET}
+      CLICKHOUSE_URL: http://clickhouse:8123
+      MINIO_URL: http://minio:9000
+      REDIS_HOST: redis
     depends_on:
       postgres: { condition: service_healthy }
     healthcheck:

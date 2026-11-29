@@ -11,8 +11,8 @@ from sqlalchemy.orm import Session
 from .db import get_db
 from .models import AuditLog, Org, User
 
-ISSUER = os.environ.get("OIDC_ISSUER", "http://localhost:8080/realms/pariksha")
-AUDIENCE = os.environ.get("OIDC_AUDIENCE", "pariksha-api")
+ISSUER = os.environ.get("OIDC_ISSUER", "http://localhost:8080/realms/redline")
+AUDIENCE = os.environ.get("OIDC_AUDIENCE", "redline-api")
 # The API reaches Keycloak on the internal network; the token's issuer is the browser-facing URL.
 JWKS_URL = os.environ.get("OIDC_JWKS_URL", f"{ISSUER}/protocol/openid-connect/certs")
 

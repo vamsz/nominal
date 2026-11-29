@@ -129,3 +129,13 @@ def test_invite_only_accounts(client, as_user, org, monkeypatch):
     assert client.post("/users/invite", json={**body, "role": "superuser"}, headers=admin).status_code == 422
     audit = client.get("/audit", headers=admin).json()
     assert any(a["action"] == "user.invite" and a["detail"]["email"] == "new.person@x.in" for a in audit)
+
+
+def test_system_status_reports_every_service_and_is_admin_only(client, as_user, org):
+    admin = as_user(org, "admin", "org_admin")
+    assert client.get("/system/status", headers=as_user(org, "ana", "analyst")).status_code == 403
+    r = client.get("/system/status", headers=admin)
+    assert r.status_code == 200
+    svcs = {s["name"]: s for s in r.json()["services"]}
+    assert set(svcs) == {"PostgreSQL", "Keycloak", "ClickHouse", "MinIO", "Redis"}
+    assert svcs["PostgreSQL"]["ok"] is True  # others may be down in unit tests; they must report, not crash

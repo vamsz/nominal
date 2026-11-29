@@ -1,5 +1,7 @@
 {
-  "realm": "pariksha",
+  "realm": "redline",
+  "displayName": "REDline",
+  "displayNameHtml": "<b style=\"color:#ff3b30\">RED</b>line",
   "enabled": true,
   "sslRequired": "external",
   "registrationAllowed": false,
@@ -20,8 +22,8 @@
   ],
   "clients": [
     {
-      "clientId": "pariksha-api",
-      "name": "Pariksha API (service account: invites)",
+      "clientId": "redline-api",
+      "name": "REDline API (service account: invites)",
       "publicClient": false,
       "secret": "${KEYCLOAK_API_CLIENT_SECRET}",
       "serviceAccountsEnabled": true,
@@ -29,8 +31,8 @@
       "directAccessGrantsEnabled": false
     },
     {
-      "clientId": "pariksha-web",
-      "name": "Pariksha Web",
+      "clientId": "redline-web",
+      "name": "REDline Web",
       "publicClient": true,
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
@@ -48,7 +50,7 @@
           "name": "api-audience",
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
-          "config": { "included.custom.audience": "pariksha-api", "access.token.claim": "true" }
+          "config": { "included.custom.audience": "redline-api", "access.token.claim": "true" }
         },
         {
           "name": "realm-roles",
@@ -61,7 +63,7 @@
   ],
   "users": [
     {
-      "username": "service-account-pariksha-api", "enabled": true, "serviceAccountClientId": "pariksha-api",
+      "username": "service-account-redline-api", "enabled": true, "serviceAccountClientId": "redline-api",
       "clientRoles": { "realm-management": ["manage-users", "view-users", "query-groups", "view-realm"] }
     },
     {
