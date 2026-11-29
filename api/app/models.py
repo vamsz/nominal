@@ -62,3 +62,38 @@ class AuditLog(Base):
     target_id: Mapped[str] = mapped_column(String(64), default="")
     ip: Mapped[str] = mapped_column(String(64), default="")
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class Run(Base):
+    """One uploaded source file → one run. Raw file in MinIO is the source of truth; samples are derived."""
+
+    __tablename__ = "runs"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    program_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("programs.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(16), default="queued")  # queued|parsing|ready|failed
+    error: Mapped[str] = mapped_column(Text, default="")
+    filename: Mapped[str] = mapped_column(String(255))
+    format: Mapped[str] = mapped_column(String(16))
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    object_key: Mapped[str] = mapped_column(String(512))
+    t_start_ns: Mapped[int | None] = mapped_column(BigInteger)
+    t_end_ns: Mapped[int | None] = mapped_column(BigInteger)
+    sample_count: Mapped[int] = mapped_column(BigInteger, default=0)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("program_id", "sha256"),)  # same file twice = same run (idempotent)
+
+
+class Channel(Base):
+    __tablename__ = "channels"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(255))
+    unit: Mapped[str] = mapped_column(String(32), default="")
+    sample_count: Mapped[int] = mapped_column(BigInteger)
+    v_min: Mapped[float] = mapped_column()
+    v_max: Mapped[float] = mapped_column()
+    __table_args__ = (UniqueConstraint("run_id", "name"),)

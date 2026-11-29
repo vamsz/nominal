@@ -44,6 +44,7 @@ services:
       CLICKHOUSE_USER: redline
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set in deploy/.env}
     volumes: [ch:/var/lib/clickhouse]
+    ports: ["127.0.0.1:8123:8123"]  # dev access from host only
     ulimits:
       nofile: { soft: 262144, hard: 262144 }
     healthcheck:
@@ -60,7 +61,7 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set in deploy/.env}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set in deploy/.env}
     volumes: [minio:/data]
-    ports: ["9001:9001"]
+    ports: ["9001:9001", "127.0.0.1:9000:9000"]
 
   redis:
     image: redis:7
@@ -82,12 +83,31 @@ services:
       CLICKHOUSE_URL: http://clickhouse:8123
       MINIO_URL: http://minio:9000
       REDIS_HOST: redis
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
     depends_on:
       postgres: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/health/ready')"]
       interval: 5s
       retries: 20
+
+  worker:  # ingest jobs: MinIO raw -> parse -> ClickHouse
+    build: ../api
+    command: ["arq", "app.worker.WorkerSettings"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://redline:${POSTGRES_PASSWORD}@postgres:5432/redline
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      MINIO_URL: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      REDIS_HOST: redis
+    depends_on:
+      api: { condition: service_healthy }  # api runs migrations first
+      redis: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
 
   web:
     build: ../web

@@ -121,3 +121,26 @@ table { width: 100%; border-collapse: collapse; margin-top: 4px; }
 th { text-align: left; font-weight: 500; color: var(--ink-3); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 td { padding: 10px; border-bottom: 1px solid var(--line); }
 tr:last-child td { border-bottom: 0; }
+
+/* runs + plots */
+tr.clickable { cursor: pointer; }
+tr.clickable:hover td { background: rgba(255, 255, 255, 0.03); }
+.status-ready { background: rgba(48, 209, 88, 0.15); color: var(--ok); }
+.status-failed { background: rgba(255, 69, 58, 0.15); color: var(--err); }
+.status-queued, .status-parsing { background: rgba(255, 214, 10, 0.12); color: #ffd60a; }
+input[type="file"] { padding: 6px; }
+input[type="file"]::file-selector-button { font: inherit; color: var(--ink); background: rgba(255,255,255,0.08); border: 0; border-radius: 7px; padding: 4px 10px; margin-right: 10px; cursor: pointer; }
+.run-layout { display: grid; grid-template-columns: 280px 1fr; gap: 14px; align-items: start; }
+.chan-list { position: sticky; top: 8px; display: grid; gap: 10px; padding: 14px; max-height: calc(100vh - 120px); }
+.chan-list input:not([type]) { width: 100%; }
+.chan-scroll { overflow: auto; display: grid; gap: 1px; }
+.chan { display: flex; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 7px; cursor: pointer; color: var(--ink-2); }
+.chan:hover { background: rgba(255, 255, 255, 0.05); }
+.chan.on { color: var(--ink); background: var(--red-soft); }
+.chan input { accent-color: var(--red); margin: 0; }
+.charts { display: grid; gap: 0; min-width: 0; }
+.chart { padding: 12px 14px 6px; margin-bottom: 10px; }
+.chart-title { margin-bottom: 4px; }
+.uplot { font-family: var(--mono); }
+.u-select { background: rgba(255, 59, 48, 0.12); }
+.u-cursor-x, .u-cursor-y { border-color: rgba(255, 255, 255, 0.35) !important; }

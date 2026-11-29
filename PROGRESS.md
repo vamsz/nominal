@@ -1,6 +1,8 @@
 # Progress
 
-## Current phase: P0 — Foundation
+## Current phase: P1 — Data Core (slice 1 done)
+
+## P0 — Foundation ✅
 
 ### Done (2026-11-29)
 - Monorepo: `api/`, `web/`, `deploy/`, CI
@@ -17,12 +19,26 @@
 - Black Nominal-style UI with dark glass + red accent; System page: live status of Postgres/Keycloak/ClickHouse/MinIO/Redis + console links
 - MinIO image: Docker Hub/Quay images are gone (MinIO stopped publishing in 2025) → using `cgr.dev/chainguard/minio`
 
+## P1 — Data Core
+
+### Done (2026-11-29) — slice 1
+- Upload (`POST /programs/{id}/runs`) → SHA-256 → MinIO bucket `raw` (object lock: immutable) → arq job
+- Worker (`worker` service): parse → ClickHouse `samples(run_id, channel_id, t DateTime64(9), v)` + channel catalog in Postgres; idempotent (re-parse clears first); failures marked with error, `POST /runs/{id}/reparse`
+- Parsers: CSV (time col in s or ISO-8601, units from `name [unit]`), PX4 ULog (pyulog); synthetic test files via `testdata/make_testdata.py`
+- Same file twice in a program → same run (dedupe on sha256)
+- `GET /runs/{id}/data`: min/max downsampling per time bucket, any zoom
+- UI: runs table with live status, run view with channel search, stacked uPlot charts, synced cursor + drag-zoom across all charts
+- Access: upload = program lead / test engineer / org admin; external viewers blocked until grants (P5)
+- Measured on laptop Docker: 100 MB ULog (13.4M samples) ingested in 13.4 s; plot queries 18–69 ms at any zoom
+
 ### Next
-- Custom Keycloak login theme in the glass look (currently Keycloak default)
-- Deactivate user / change org role from People page
-- Per-dataset grants table — lands with P1 datasets/runs (nothing to grant on yet)
-- `sdk/` (Python SDK) — start in P1 once there are data endpoints; `edge/` in P7
-- P1: chunked upload → MinIO → worker → ClickHouse
+- Perf: 1 GB ULog extrapolates to ~2.5 min (budget 2 min) — UUID per-row serialization is the bottleneck; switch to Native/numpy insert or UInt64 ids
+- Chunked resumable upload (needed for multi-GB files + edge sync)
+- Parsers: MAVLink .tlog (pymavlink), CAN DBC + candump/BLF (cantools, python-can)
+- Assets (vehicles/serials), run metadata + tags, search
+- Run A vs B overlay
+- Per-dataset grants
+- Custom Keycloak login theme (glass/black)
 
 ### Blockers
 - Decide long-term object store source: Chainguard MinIO (latest-only free tier), build MinIO from source, or an S3-compatible alternative (needs your OK — stack change)

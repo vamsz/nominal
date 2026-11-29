@@ -1,0 +1,79 @@
+"""MinIO (raw files, immutable) + ClickHouse (samples, long format)."""
+
+import os
+import uuid
+from functools import cache
+
+import clickhouse_connect
+import numpy as np
+from clickhouse_connect.datatypes.format import set_write_format
+from minio import Minio
+
+MINIO_URL = os.environ.get("MINIO_URL", "http://localhost:9000")
+RAW_BUCKET = "raw"
+CLICKHOUSE_URL = os.environ.get("CLICKHOUSE_URL", "http://localhost:8123")
+
+set_write_format("DateTime64", "int")  # we hand ClickHouse raw int64 nanoseconds
+
+
+@cache
+def minio() -> Minio:
+    host = MINIO_URL.split("://", 1)[1]
+    m = Minio(host, os.environ.get("MINIO_ROOT_USER", ""), os.environ.get("MINIO_ROOT_PASSWORD", ""),
+              secure=MINIO_URL.startswith("https"))
+    if not m.bucket_exists(RAW_BUCKET):
+        m.make_bucket(RAW_BUCKET, object_lock=True)  # object lock ⇒ versioned; raw uploads can't be overwritten
+    return m
+
+
+@cache
+def ch():
+    host, port = CLICKHOUSE_URL.split("://", 1)[1].split(":")
+    c = clickhouse_connect.get_client(host=host, port=int(port), username=os.environ.get("CLICKHOUSE_USER", "redline"),
+                                      password=os.environ.get("CLICKHOUSE_PASSWORD", ""))
+    c.command("""CREATE TABLE IF NOT EXISTS samples (
+                   run_id UUID, channel_id UUID, t DateTime64(9), v Float64
+                 ) ENGINE = MergeTree ORDER BY (run_id, channel_id, t)""")
+    return c
+
+
+def put_raw(key: str, fileobj, size: int, sha256: str):
+    minio().put_object(RAW_BUCKET, key, fileobj, size, metadata={"sha256": sha256}, part_size=64 * 1024 * 1024)
+
+
+def get_raw(key: str, path: str):
+    minio().fget_object(RAW_BUCKET, key, path)
+
+
+def delete_run_samples(run_id: uuid.UUID):
+    ch().command("DELETE FROM samples WHERE run_id = {r:UUID}", parameters={"r": run_id})
+
+
+def insert_samples(run_id: uuid.UUID, channel_id: uuid.UUID, t_ns: np.ndarray, v: np.ndarray):
+    # ponytail: UUID columns serialize per row (~1.2M rows/s). If 1 GB ULog misses the 2-min budget,
+    # switch run/channel ids to UInt64 surrogates or Native-format numpy inserts.
+    step = 2_000_000  # bounded memory per insert
+    for i in range(0, len(t_ns), step):
+        t, val = t_ns[i:i + step].astype(np.int64), v[i:i + step].astype(np.float64)
+        ch().insert("samples", [[run_id] * len(t), [channel_id] * len(t), t, val],
+                    column_names=["run_id", "channel_id", "t", "v"], column_oriented=True)
+
+
+def downsample(run_id: uuid.UUID, channel_ids: list[uuid.UUID], t0_ns: int, t1_ns: int, max_points: int) -> dict:
+    """Min/max per time bucket → at most ~max_points buckets per channel, any zoom level."""
+    bucket = max(1, (t1_ns - t0_ns) // max_points)
+    rows = ch().query(
+        """SELECT channel_id, intDiv(toUnixTimestamp64Nano(t) - {t0:Int64}, {b:Int64}) AS k,
+                  min(toUnixTimestamp64Nano(t)), min(v), max(v)
+           FROM samples
+           WHERE run_id = {r:UUID} AND channel_id IN {c:Array(UUID)}
+             AND t >= fromUnixTimestamp64Nano({t0:Int64}) AND t <= fromUnixTimestamp64Nano({t1:Int64})
+           GROUP BY channel_id, k ORDER BY channel_id, k""",
+        parameters={"r": run_id, "c": channel_ids, "t0": t0_ns, "t1": t1_ns, "b": bucket}).result_rows
+    out: dict[str, dict] = {str(c): {"t_ns": [], "min": [], "max": []} for c in channel_ids}
+    for cid, _, t, lo, hi in rows:
+        d = out[str(cid)]
+        d["t_ns"].append(t)
+        d["min"].append(lo)
+        d["max"].append(hi)
+    return out

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useState } from "react";
 
 import { api, oidc } from "./auth";
+import { RunsSection, RunView } from "./Runs";
 
 type Me = { id: string; email: string; name: string; org: string; roles: string[] };
 type Program = { id: string; name: string; description: string; created_at: string; my_role: string | null };
@@ -10,7 +11,7 @@ type Audit = { id: number; at: string; actor_email: string; action: string; targ
 type OrgUser = { id: string; email: string; name: string; created_at: string };
 type Invited = OrgUser & { role: string; temporary_password: string | null };
 type Svc = { name: string; target: string; ok: boolean; latency_ms: number; detail: string };
-type View = { page: "programs" } | { page: "program"; id: string } | { page: "people" } | { page: "audit" } | { page: "system" };
+type View = { page: "programs" } | { page: "program"; id: string } | { page: "people" } | { page: "audit" } | { page: "system" } | { page: "run"; id: string; programId: string };
 
 const MEMBER_ROLES = ["program_lead", "test_engineer", "analyst", "external_viewer"];
 const ORG_ROLES = ["analyst", "test_engineer", "program_lead", "external_viewer", "org_admin"];
@@ -53,7 +54,7 @@ function Shell() {
       <aside className="glass sidebar">
         <Logo />
         <nav>
-          <a className={view.page === "programs" || view.page === "program" ? "active" : ""} onClick={() => setView({ page: "programs" })}>Programs</a>
+          <a className={view.page === "programs" || view.page === "program" || view.page === "run" ? "active" : ""} onClick={() => setView({ page: "programs" })}>Programs</a>
           {isAdmin && <a className={view.page === "people" ? "active" : ""} onClick={() => setView({ page: "people" })}>People</a>}
           {isAdmin && <a className={view.page === "audit" ? "active" : ""} onClick={() => setView({ page: "audit" })}>Audit log</a>}
           {isAdmin && <a className={view.page === "system" ? "active" : ""} onClick={() => setView({ page: "system" })}>System</a>}
@@ -66,7 +67,10 @@ function Shell() {
       </aside>
       <main>
         {view.page === "programs" && <Programs me={me.data} open={(id) => setView({ page: "program", id })} />}
-        {view.page === "program" && <ProgramDetail id={view.id} back={() => setView({ page: "programs" })} />}
+        {view.page === "program" && (
+          <ProgramDetail id={view.id} back={() => setView({ page: "programs" })} openRun={(rid) => setView({ page: "run", id: rid, programId: view.id })} />
+        )}
+        {view.page === "run" && <RunView id={view.id} back={() => setView({ page: "program", id: view.programId })} />}
         {view.page === "people" && <People />}
         {view.page === "audit" && <AuditLog />}
         {view.page === "system" && <System />}
@@ -124,7 +128,7 @@ function Programs({ me, open }: { me?: Me; open: (id: string) => void }) {
   );
 }
 
-function ProgramDetail({ id, back }: { id: string; back: () => void }) {
+function ProgramDetail({ id, back, openRun }: { id: string; back: () => void; openRun: (id: string) => void }) {
   const qc = useQueryClient();
   const program = useQuery({ queryKey: ["program", id], queryFn: () => api<Program>(`/programs/${id}`) });
   const members = useQuery({ queryKey: ["members", id], queryFn: () => api<Member[]>(`/programs/${id}/members`) });
@@ -155,6 +159,11 @@ function ProgramDetail({ id, back }: { id: string; back: () => void }) {
         <h2>{program.data?.name}</h2>
       </header>
       {program.data?.description && <p className="muted">{program.data.description}</p>}
+      <RunsSection
+        programId={id}
+        canWrite={["program_lead", "test_engineer"].includes(program.data?.my_role ?? "") || !!me?.roles.includes("org_admin")}
+        open={openRun}
+      />
       <section className="glass card">
         <h3>Members</h3>
         {canManage && (

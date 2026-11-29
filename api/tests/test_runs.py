@@ -1,0 +1,123 @@
+"""Run upload/ingest/query. MinIO + ClickHouse are replaced by in-memory fakes here;
+the real services are exercised end-to-end by deploy/smoke.py."""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from app import storage, worker
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "testdata"))
+import make_testdata  # noqa: E402
+
+
+class FakeStores:
+    def __init__(self):
+        self.objects, self.samples, self.queued = {}, {}, []
+
+    def put_raw(self, key, f, size, sha):
+        assert key not in self.objects, "raw objects are immutable"
+        self.objects[key] = f.read()
+        assert len(self.objects[key]) == size
+
+    def get_raw(self, key, path):
+        Path(path).write_bytes(self.objects[key])
+
+    def delete_run_samples(self, run_id):
+        self.samples = {k: v for k, v in self.samples.items() if k[0] != run_id}
+
+    def insert_samples(self, run_id, channel_id, t_ns, v):
+        self.samples[(run_id, channel_id)] = (t_ns, v)
+
+    def downsample(self, run_id, ids, t0, t1, n):
+        out = {}
+        for c in ids:
+            t, v = self.samples[(run_id, c)]
+            m = (t >= t0) & (t <= t1)
+            out[str(c)] = {"t_ns": t[m][:n].tolist(), "min": v[m][:n].tolist(), "max": v[m][:n].tolist()}
+        return out
+
+
+@pytest.fixture
+def stores(monkeypatch):
+    f = FakeStores()
+    for name in ("put_raw", "get_raw", "delete_run_samples", "insert_samples", "downsample"):
+        monkeypatch.setattr(storage, name, getattr(f, name))
+    monkeypatch.setattr(worker, "enqueue", f.queued.append)
+    return f
+
+
+@pytest.fixture
+def ulog(tmp_path):
+    p = tmp_path / "flight.ulg"
+    make_testdata.make_ulog(p, 20)
+    return p.read_bytes()
+
+
+def _setup(client, as_user, org):
+    lead = as_user(org, "lead", "program_lead")
+    pid = client.post("/programs", json={"name": "UAS"}, headers=lead).json()["id"]
+    return lead, pid
+
+
+def test_upload_ingest_query_flow(client, as_user, org, stores, ulog):
+    lead, pid = _setup(client, as_user, org)
+    r = client.post(f"/programs/{pid}/runs", files={"file": ("Flight 7.ulg", ulog)}, data={"name": "Sortie 7"},
+                    headers=lead)
+    assert r.status_code == 201, r.text
+    run = r.json()
+    assert run["status"] == "queued" and run["format"] == "ulog" and len(run["sha256"]) == 64
+    assert len(stores.queued) == 1
+
+    # same bytes again → same run, nothing re-stored (idempotent)
+    again = client.post(f"/programs/{pid}/runs", files={"file": ("copy.ulg", ulog)}, headers=lead)
+    assert again.status_code == 200 and again.json()["id"] == run["id"] and again.json()["duplicate"]
+    assert len(stores.objects) == 1
+
+    assert client.get(f"/runs/{run['id']}/data?channels=x", headers=lead).status_code == 409  # not ready yet
+    worker.ingest(stores.queued[0])
+    worker.ingest(stores.queued[0])  # retry is idempotent
+    detail = client.get(f"/runs/{run['id']}", headers=lead).json()
+    assert detail["status"] == "ready", detail["error"]
+    assert detail["duration_s"] == pytest.approx(19.99, abs=0.02)
+    names = {c["name"]: c for c in detail["channels"]}
+    assert len(names) == 6 and len(stores.samples) == 6
+    z = names["vehicle_local_position.z"]
+    assert z["sample_count"] == 2000 and z["v_min"] == pytest.approx(-39.98)  # last sample at 19.99 s
+
+    d = client.get(f"/runs/{run['id']}/data", params={"channels": z["id"], "t0": 1, "t1": 2}, headers=lead).json()
+    t = d["channels"][z["id"]]["t"]
+    assert t[0] == pytest.approx(1.0) and t[-1] == pytest.approx(2.0)  # relative seconds
+
+    audit = [a["action"] for a in client.get("/audit", headers=as_user(org, "admin", "org_admin")).json()]
+    assert "run.upload" in audit and "run.ingested" in audit
+
+
+def test_bad_file_marks_run_failed(client, as_user, org, stores):
+    lead, pid = _setup(client, as_user, org)
+    run = client.post(f"/programs/{pid}/runs", files={"file": ("x.csv", b"t,a\n0,1\nbanana,2\n")}, headers=lead).json()
+    worker.ingest(stores.queued[0])
+    r = client.get(f"/runs/{run['id']}", headers=lead).json()
+    assert r["status"] == "failed" and "line 3" in r["error"]
+
+
+def test_run_access_control(client, as_user, org, stores, ulog):
+    lead, pid = _setup(client, as_user, org)
+    assert client.post(f"/programs/{pid}/runs", files={"file": ("a.mp4", b"x")}, headers=lead).status_code == 415
+    run = client.post(f"/programs/{pid}/runs", files={"file": ("f.ulg", ulog)}, headers=lead).json()
+
+    analyst = as_user(org, "ana", "analyst")
+    ext = as_user(org, "ext", "external_viewer")
+    for email, role in ((f"ana@{org}.in", "analyst"), (f"ext@{org}.in", "external_viewer")):
+        client.post(f"/programs/{pid}/members", json={"email": email, "role": role}, headers=lead)
+    assert client.get(f"/runs/{run['id']}", headers=analyst).status_code == 200
+    assert client.post(f"/programs/{pid}/runs", files={"file": ("g.ulg", ulog + b"x")},
+                       headers=analyst).status_code == 403
+    assert client.post(f"/runs/{run['id']}/reparse", headers=analyst).status_code == 403
+    assert client.get(f"/runs/{run['id']}", headers=ext).status_code == 403
+    assert client.get(f"/programs/{pid}/runs", headers=ext).status_code == 403
+
+    outsider = as_user(org + "-other", "admin", "org_admin")
+    assert client.get(f"/runs/{run['id']}", headers=outsider).status_code == 404
+    assert client.get(f"/programs/{pid}/runs", headers=outsider).status_code == 404
