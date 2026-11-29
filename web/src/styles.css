@@ -405,3 +405,14 @@ a.stat:hover { background: var(--glass-hover); }
 .help { min-width: 360px; display: grid; gap: 8px; }
 .help-row { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 12px; }
 .help-row kbd, .search-btn kbd { font: 12px var(--mono); padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--glass); }
+
+/* ---------- import ---------- */
+.dropzone.big { text-align: center; padding: 34px 20px; border: 1.5px dashed var(--line-2); }
+.dropzone.big.drag { border-color: #338ced; background: rgba(51, 140, 237, 0.08); }
+.drop-title { font-size: 18px; font-weight: 600; margin-bottom: 6px; }
+.bar { position: relative; height: 18px; border-radius: 6px; background: var(--glass); overflow: hidden; min-width: 160px; }
+.bar > div { position: absolute; inset: 0 auto 0 0; background: rgba(51, 140, 237, 0.45); }
+.bar > span { position: relative; font: 11px/18px var(--mono); padding-left: 8px; }
+.outcome { font-size: 13px; display: inline-flex; gap: 6px; align-items: center; min-width: 0; }
+.s-good-text { color: #0aac23; } .s-critical-text { color: #eb6263; } .s-warning-text { color: #fbb315; }
+table.queue td { vertical-align: middle; }

@@ -26,6 +26,9 @@ def store_run(db: Session, *, org_id: uuid.UUID, program_id: uuid.UUID, user_id:
     head = fileobj.read(4096)
     fileobj.seek(0)
     fmt = parsers.detect(filename, head)
+    if fmt == "ch10":
+        raise IngestError(415, "IRIG 106 Chapter 10 recognised (sync 0xEB25); its 1553 / ARINC 429 decoder "
+                               "is on the roadmap")
     if fmt is None:
         raise IngestError(415, f"unsupported file type; supported: {', '.join(sorted(parsers.FORMATS))}")
     if fmt in parsers.NEEDS_DBC and not dbc_bytes:

@@ -23,6 +23,30 @@ REDIS = RedisSettings(host=os.environ.get("REDIS_HOST", "localhost"))
 APP_URL = os.environ.get("APP_URL", "http://localhost:3000")
 
 
+ASSET_IDS = ("sys_uuid",)  # board-unique IDs logged by the autopilot (PX4: MCU UUID); model names are not unique
+
+
+def detect_asset(db, run: Run) -> None:
+    """Link the run to the asset whose serial is the hardware ID inside the file (unless a user already chose one)."""
+    from sqlalchemy import func as f
+    from sqlalchemy import select
+
+    from .models import Asset
+
+    if run.asset_id:
+        return
+    info = (run.meta or {}).get("info", {})
+    for key in ASSET_IDS:
+        val = str(info.get(key) or "").strip()
+        if not val:
+            continue
+        a = db.scalar(select(Asset).where(Asset.org_id == run.org_id, f.lower(Asset.serial) == val.lower()))
+        if a:
+            run.asset_id = a.id
+            run.meta = {**run.meta, "asset_detected": {"by": key, "value": val, "asset": a.name}}
+            return
+
+
 def ingest(run_id: uuid.UUID) -> None:
     started = time.perf_counter()
     with SessionLocal() as db:
@@ -61,6 +85,7 @@ def ingest(run_id: uuid.UUID) -> None:
                     total += len(v)
                 storage.insert_many(run.id, batch)
                 run.meta = {**(run.meta or {}), **parsers.metadata(path, run.format)}  # keep provenance
+                detect_asset(db, run)
             if not seen:
                 raise ValueError("no numeric channels found in file")
             run.t_start_ns, run.t_end_ns, run.sample_count, run.status = t0, t1, total, "ready"

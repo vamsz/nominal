@@ -22,15 +22,39 @@ NEEDS_DBC = {"candump", "blf"}
 _UNIT = re.compile(r"^\s*(.*?)\s*[\[(]\s*([^\])]*)\s*[\])]\s*$")  # "alt [m]" or "alt (m)"
 
 
+def sniff(head: bytes) -> str | None:
+    """Format from the first bytes: ULog magic, MAVLink tlog (8-byte µs timestamp then 0xFE/0xFD), IRIG 106 Ch10
+    sync 0xEB25, NMEA 0183 ($/!…*hh), CSV (text header with commas)."""
+    from .nmea import looks_like_nmea
+
+    if head.startswith(b"ULog\x01\x12\x35"):
+        return "ulog"
+    if len(head) > 9 and head[0] == 0 and head[8] in (0xFE, 0xFD):
+        return "tlog"
+    if head[:2] == b"\x25\xeb":  # Ch10 packet sync 0xEB25, little-endian
+        return "ch10"
+    if looks_like_nmea(head):
+        return "nmea"
+    try:
+        first = head.split(b"\n", 1)[0].decode("utf-8")  # real headers carry units like "m/s²"
+    except UnicodeDecodeError:
+        return None
+    if "," in first and all(ch.isprintable() or ch in "\t\r" for ch in first):
+        return "csv"
+    return None
+
+
 def detect(filename: str, head: bytes = b"") -> str | None:
-    """By extension; .log / .txt are sniffed: NMEA 0183 text vs a candump log."""
+    """Extension first; .log/.txt and unknown extensions are decided by the first bytes."""
     ext = filename[filename.rfind("."):].lower() if "." in filename else ""
     fmt = FORMATS.get(ext)
     if ext in (".log", ".txt") and head:
-        from .nmea import looks_like_nmea
-        if looks_like_nmea(head):
+        s = sniff(head)
+        if s == "nmea":
             return "nmea"
-        return "candump" if ext == ".log" else None
+        return "candump" if ext == ".log" else s
+    if fmt is None and head:
+        return sniff(head)
     return fmt
 
 

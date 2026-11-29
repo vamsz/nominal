@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { Assets } from "./Assets";
 import { api, oidc } from "./auth";
 import { Home } from "./Home";
+import { Import } from "./Import";
 import { LiveOps, LiveView } from "./Live";
 import { ago, go, label, Me, toast, useRoute, useToasts } from "./lib";
 import { Analyst } from "./Analyst";
@@ -111,6 +112,7 @@ function Shell() {
         <nav>
           <div className="nav-label">Workspace</div>
           <NavLink to="">Home</NavLink>
+          <NavLink to="import">Import</NavLink>
           <NavLink to="live">Live</NavLink>
           <NavLink to="programs">Programs</NavLink>
           <NavLink to="assets">Assets & fleet</NavLink>
@@ -145,12 +147,13 @@ function Shell() {
         {page === "plans" && id && <PlanView id={id} me={me.data} />}
         {page === "runs" && id && <RunView id={id} canWriteFor={canWriteFor} />}
         {page === "assets" && <Assets me={me.data} />}
+        {page === "import" && <Import />}
         {page === "live" && !id && <LiveOps />}
         {page === "live" && id && <LiveView id={id} />}
         {page === "people" && isAdmin && <People />}
         {page === "audit" && isAdmin && <AuditLog />}
         {page === "system" && isAdmin && <System />}
-        {page && !["live", "programs", "runs", "plans", "assets", "people", "audit", "system"].includes(page) && (
+        {page && !["import", "live", "programs", "runs", "plans", "assets", "people", "audit", "system"].includes(page) && (
           <div className="empty glass card"><h2>Not found</h2><p className="muted">No page at #/{route.join("/")}. <a href="#/">Go home</a></p></div>
         )}
       </main>

@@ -21,7 +21,7 @@ from . import ingest, keycloak, storage, worker
 from .access import _can_write, _deny_external, _program, _readable_programs, _run, _run_out
 from .auth import Ctx, ctx
 from .db import get_db
-from .models import Asset, AuditLog, Channel, Program, ProgramMember, Run, User
+from .models import Asset, AuditLog, Channel, CheckResult, Program, ProgramMember, Run, User
 
 app = FastAPI(title="REDline API", version="0.2.0")
 
@@ -327,6 +327,24 @@ def list_runs(program_id: uuid.UUID, c: Ctx = Depends(ctx), db: Session = Depend
     p, role = _program(db, c, program_id)
     _deny_external(c, role)
     return [_run_out(r) for r in db.scalars(select(Run).where(Run.program_id == p.id).order_by(Run.created_at.desc()))]
+
+
+@app.get("/runs/recent")
+def recent_runs(limit: int = Query(50, ge=1, le=200), c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    """The import queue: newest runs across every program the caller can read, with asset and failed checks."""
+    progs = _readable_programs(db, c)
+    runs = list(db.scalars(select(Run).where(Run.program_id.in_(progs), Run.format != "live")
+                           .order_by(Run.created_at.desc()).limit(limit)))
+    ids = [r.id for r in runs]
+    failed = dict(db.execute(select(CheckResult.run_id, func.count()).where(CheckResult.run_id.in_(ids),
+                             CheckResult.passed.is_(False)).group_by(CheckResult.run_id)).all())
+    total = dict(db.execute(select(CheckResult.run_id, func.count()).where(CheckResult.run_id.in_(ids),
+                            CheckResult.passed.is_not(None)).group_by(CheckResult.run_id)).all())
+    assets = dict(db.execute(select(Asset.id, Asset.name).where(Asset.org_id == c.org.id)).all())
+    names = dict(db.execute(select(Program.id, Program.name).where(Program.id.in_(progs))).all())
+    return [{**_run_out(r), "program_name": names.get(r.program_id, ""), "asset_name": assets.get(r.asset_id),
+             "asset_detected": (r.meta or {}).get("asset_detected"), "checks_failed": failed.get(r.id, 0),
+             "checks_total": total.get(r.id, 0)} for r in runs]
 
 
 @app.get("/runs/{run_id}")

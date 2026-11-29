@@ -35,7 +35,7 @@ function defaultChannels(chans: Chan[]): string[] {
 const isCan = (name: string) => /\.(log|blf)$/i.test(name);
 
 /** XHR (not fetch) so we get upload progress for multi-GB files. */
-async function uploadRun(programId: string, file: File, dbc: File | null, onProgress: (pct: number) => void): Promise<Run> {
+export async function uploadRun(programId: string, file: File, dbc: File | null, onProgress: (pct: number) => void): Promise<Run> {
   const user = await oidc.getUser();
   const body = new FormData();
   body.append("file", file);
