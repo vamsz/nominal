@@ -14,6 +14,7 @@ docker compose -f deploy/docker-compose.yml up --build
 ```
 - App: http://localhost:3000
 - Keycloak admin: http://localhost:8080 (admin / `KEYCLOAK_ADMIN_PASSWORD`)
+- Smoke test (stack running): `python deploy/smoke.py`
 - Demo users (dev realm only): `admin/demo-admin`, `lead/demo-lead`, `engineer/demo-engineer`, `analyst/demo-analyst`
 
 ## Dev loop
