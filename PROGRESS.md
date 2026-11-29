@@ -126,6 +126,15 @@
 - Fixed: programs created after login looked read-only until reload (shell now refetches unknown programs)
 - Tests: 90 API · Playwright 5 suites (journey, tour, live, map, procedures) — all on real recordings
 
+### Done (2026-11-30, later) — Maritime core · shell · Import · Config Tracker (roadmap v2 in docs/ROADMAP.md)
+- **Maritime**: NMEA 0183 + AIS decoder (stdlib), files + live UDP 10110-10119, live AIS ships (Digitraffic),
+  named vessels on the map, marine panels/tiles. Tested on gpsd's real receiver captures + reference AIS decodes
+- **Shell**: classification banner (CLASSIFICATION env), top bar (program switcher, search), shortcuts
+- **Import**: files/folders drop, format from first bytes, DBC pairing, asset from PX4 sys_uuid, queue + outcomes
+- **Config Tracker**: all parameters + in-flight changes per run, diff vs any run / previous on the vehicle
+- Fixed: map crash when feeds span continents; route shadowing (/runs/recent); CSV sniff with UTF-8 units
+- Tests: 106 API · Playwright 7 suites — real data only
+
 ### Next
 1. Real CAN / MAVLink / static-fire logs from your vehicles (needed to validate those decoders on real data)
 2. Level 3: procedures (step-by-step test execution linked to time windows) + live ops (MAVLink UDP → live plots/redlines)
