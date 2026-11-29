@@ -16,6 +16,18 @@ type Workbook = { id: string; name: string; channels: string[] };
 type DataResp = { t0: number; t1: number; channels: Record<string, Series> };
 
 const ACCEPT = ".csv,.ulg,.tlog,.log,.blf";
+// What engineers open first, per domain (PX4/MAVLink flight, CAN motor). Falls back to the most active signals.
+const PREFERRED = [
+  "vehicle_local_position.z", "vehicle_local_position.vz", "battery_status.voltage_v", "battery_status.current_a",
+  "sensor_combined.accelerometer_m_s2[2]", "GLOBAL_POSITION_INT.relative_alt", "VFR_HUD.alt", "SYS_STATUS.voltage_battery",
+  "MotorStatus.Thrust", "MotorStatus.ChamberPressure",
+];
+function defaultChannels(chans: Chan[]): string[] {
+  const byName = new Map(chans.map((c) => [c.name, c]));
+  const picked = PREFERRED.map((n) => byName.get(n)).filter((c): c is Chan => !!c && c.v_min !== c.v_max).slice(0, 3);
+  if (picked.length) return picked.map((c) => c.id);
+  return chans.filter((c) => c.v_min !== c.v_max && !c.formula).sort((a, b) => b.sample_count - a.sample_count).slice(0, 3).map((c) => c.id);
+}
 const isCan = (name: string) => /\.(log|blf)$/i.test(name);
 
 /** XHR (not fetch) so we get upload progress for multi-GB files. */
@@ -167,7 +179,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
   useEffect(() => { // ?ch=<id> from search, else first two channels
     if (!chans.length || selected.length) return;
     const ch = new URLSearchParams(window.location.hash.split("?")[1]).get("ch");
-    setSelected(ch && byId[ch] ? [ch] : chans.slice(0, 2).map((c) => c.id));
+    setSelected(ch && byId[ch] ? [ch] : defaultChannels(chans));
   }, [chans]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Compare: match channels by name in run B.
@@ -178,7 +190,8 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
   const a = useRunData(id, selected, range);
   const b = useRunData(compareId || undefined, bIds, range);
   const toggle = (cid: string) => setSelected((s) => (s.includes(cid) ? s.filter((x) => x !== cid) : [...s, cid].slice(-8)));
-  const shown = chans.filter((c) => c.name.toLowerCase().includes(filter.toLowerCase()));
+  const shown = chans.filter((c) => c.name.toLowerCase().includes(filter.toLowerCase()))
+    .sort((a, b) => Number(selected.includes(b.id)) - Number(selected.includes(a.id)));  // selected pinned on top
   const r = run.data;
 
   return (
@@ -202,14 +215,15 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
           {range && <button className="btn ghost small" onClick={() => setRange(null)}>Reset zoom</button>}
         </div>
       </header>
-      {r && Object.keys(r.info ?? {}).length > 0 && (
-        <div className="info-chips">
-          {Object.entries(r.info).map(([k, v]) => <span key={k} className="chip"><span className="muted">{k.replace(/^(sys_|ver_)/, "")}</span> <span className="mono">{v.length > 14 ? v.slice(0, 12) + "…" : v}</span></span>)}
+      {r && (Object.keys(r.info ?? {}).length > 0 || r.started_at_utc) && (
+        <div className="info-chips" title={Object.entries(r.info ?? {}).map(([k, v]) => `${k}: ${v}`).join("\n")}>
+          {r.info?.ver_hw && <span className="chip"><span className="muted">hardware</span> <span className="mono">{r.info.ver_hw}</span></span>}
+          {(r.info?.ver_sw_release || r.info?.ver_sw) && <span className="chip"><span className="muted">firmware</span> <span className="mono">{(r.info.ver_sw_release || r.info.ver_sw).slice(0, 12)}</span></span>}
+          {r.info?.sys_os_name && <span className="chip"><span className="muted">os</span> <span className="mono">{r.info.sys_os_name}</span></span>}
           {r.started_at_utc && <span className="chip"><span className="muted">started</span> <span className="mono">{new Date(r.started_at_utc).toLocaleString()}</span></span>}
+          <span className="chip muted">{Object.keys(r.info ?? {}).length} fields · hover for all</span>
         </div>
       )}
-      {r && <RunMeta run={r} canWrite={canWriteFor(r.program_id)} />}
-      {r && <ChecksAndEvents run={r} canWrite={canWriteFor(r.program_id)} onFocus={focus} />}
       <div className="run-layout">
         <aside className="glass card chan-list">
           <input placeholder={`Search ${chans.length} channels`} value={filter} onChange={(e) => setFilter(e.target.value)} />
@@ -236,6 +250,8 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
           })}
         </div>
       </div>
+      {r && <ChecksAndEvents run={r} canWrite={canWriteFor(r.program_id)} onFocus={focus} />}
+      {r && <RunMeta run={r} canWrite={canWriteFor(r.program_id)} />}
     </>
   );
 }
@@ -294,18 +310,18 @@ function Chart({ title, unit, s, sB, x, onZoom }: { title: string; unit: string;
   const compare = !!sB;
 
   useEffect(() => {
-    const axis = { stroke: "#8b919a", grid: { stroke: "rgba(255,255,255,0.06)" }, ticks: { stroke: "rgba(255,255,255,0.08)" }, font: "11px JetBrains Mono" };
+    const axis = { stroke: "#6e6e73", grid: { stroke: "rgba(255,255,255,0.05)" }, ticks: { stroke: "rgba(255,255,255,0.08)" }, font: "11px Geist Mono Variable" };
     const fmt = (_u: uPlot, v: number | null) => (v == null ? "—" : v.toPrecision(6));
     const series: uPlot.Series[] = [
       { label: "t [s]", value: (_u, v) => (v == null ? "—" : v.toFixed(3)) },
-      { label: "min", stroke: "#ff3b30", width: 1.25, value: fmt },
-      { label: "max", stroke: "#ff3b30", width: 1.25, value: fmt },
+      { label: "min", stroke: "#f5f5f7", width: 1.25, value: fmt },
+      { label: "max", stroke: "#f5f5f7", width: 1.25, value: fmt },
     ];
-    const bands: uPlot.Band[] = [{ series: [2, 1], fill: "rgba(255,59,48,0.18)" }];
+    const bands: uPlot.Band[] = [{ series: [2, 1], fill: "rgba(245,245,247,0.16)" }];
     if (compare) {
-      series.push({ label: "B min", stroke: "#0a84ff", width: 1.25, value: fmt, spanGaps: true }, { label: "B max", stroke: "#0a84ff", width: 1.25, value: fmt, spanGaps: true });
+      series.push({ label: "B min", stroke: "#8e8e93", width: 1.25, value: fmt, spanGaps: true, dash: [4, 3] }, { label: "B max", stroke: "#8e8e93", width: 1.25, value: fmt, spanGaps: true, dash: [4, 3] });
       series[1].spanGaps = series[2].spanGaps = true;
-      bands.push({ series: [4, 3], fill: "rgba(10,132,255,0.18)" });
+      bands.push({ series: [4, 3], fill: "rgba(142,142,147,0.14)" });
     }
     plot.current = new uPlot({
       width: el.current!.clientWidth, height: 200,

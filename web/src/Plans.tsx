@@ -67,7 +67,7 @@ export function PlanView({ id, me }: { id: string; me?: Me }) {
 
       <section className="glass card">
         <h3>Verdicts: test points × runs</h3>
-        <div className="matrix-wrap">
+        <div className="table-wrap">
           <table className="matrix">
             <thead>
               <tr>

@@ -1,6 +1,6 @@
 # Progress
 
-## Current phase: P2 done → next: workflow (Level 3)
+## Current phase: connections done → next: workflow (Level 3)
 
 ## P0 — Foundation ✅
 
@@ -61,6 +61,28 @@
   files removed (synthetic generator kept for unit tests only)
 - Perf on real logs: 2,055-channel PX4 log 6.9 s → 0.7 s (multi-channel batched inserts)
 - Tenancy: your org `redline` (real work) vs `demo` (automated smoke test only)
+
+### Done (2026-11-29) — Connections + enterprise foundations + UI redesign + browser tests
+- **Connections tab** per program (how other systems plug in):
+  - API keys = program-scoped service accounts (hash-only storage, prefix lookup, expiry, revoke, last-used, audited);
+    existing RBAC applies unchanged; curl + SDK snippets shown once
+  - Webhooks: transactional outbox → worker delivery, HMAC-SHA256 signature, exponential backoff (6 tries),
+    delivery log, JSON or Slack format; events run.ready / run.failed / checks.failed / finding.created /
+    testpoint.closed / import.done
+  - Data sources: PX4 Flight Review search + one-click import (real public flights), import from any http(s) URL;
+    SSRF guard (blocks loopback/link-local/metadata, re-checked on every redirect), size cap, provenance on the run,
+    in-flight dedupe, retry endpoint; `CONNECTORS_INTERNET=0` disables internet sources on air-gapped installs
+- Shared ingest path for upload / API key / SDK / connectors (checksum → dedupe → immutable raw); savepoint makes
+  concurrent identical uploads race-safe
+- Prometheus `/metrics` (requests, latency histogram, runs by status, webhook deliveries), not exposed via nginx
+- SQLite tests now enforce foreign keys like Postgres (caught a real ordering bug)
+- **Real data**: real PX4 flights imported from review.px4.io (CubeOrange+ hexa 1,653 ch; CUAV X7 Pro hexa 65 MB,
+  2,615 ch, 31 vehicle events)
+- **UI**: monochrome Apple-style glass design system, Geist + Geist Mono, white accent / red only for failures,
+  no horizontal overflow anywhere, plot-first run page with smart default channels, compact vehicle info
+- **Browser tests (Playwright)**: `journey` (login → program → real upload → plot → limits/verdict → finding →
+  API key used externally → search → AI) and `tour` (every screen, no horizontal scroll, screenshots)
+  → `cd web && npx playwright test` against the running stack
 
 ### Next
 1. Real CAN / MAVLink / static-fire logs from your vehicles (needed to validate those decoders on real data)

@@ -1,10 +1,9 @@
+import collections
 import csv
-import hashlib
 import io
 import json
 import logging
 import os
-import re
 import socket
 import time
 import urllib.request
@@ -18,7 +17,7 @@ from sqlalchemy import String, cast, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import keycloak, parsers, storage, worker
+from . import ingest, keycloak, storage, worker
 from .access import _can_write, _deny_external, _program, _readable_programs, _run, _run_out
 from .auth import Ctx, ctx
 from .db import get_db
@@ -28,6 +27,20 @@ app = FastAPI(title="REDline API", version="0.2.0")
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger("redline.access")
+
+
+# ---------- Prometheus metrics (no client library: plain text exposition format) ----------
+_BUCKETS = (0.01, 0.05, 0.1, 0.3, 1, 3, 10)
+_REQS: collections.Counter = collections.Counter()
+_HIST = [0] * (len(_BUCKETS) + 1)
+_LAT = {"sum": 0.0, "count": 0}
+
+
+def _observe(method: str, status: int, seconds: float):
+    _REQS[(method, status)] += 1
+    _HIST[next((i for i, b in enumerate(_BUCKETS) if seconds <= b), len(_BUCKETS))] += 1
+    _LAT["sum"] += seconds
+    _LAT["count"] += 1
 
 
 @app.middleware("http")
@@ -42,6 +55,7 @@ async def access_log(request: Request, call_next):
         response.headers["x-request-id"] = rid
         return response
     finally:
+        _observe(request.method, status, time.perf_counter() - t0)
         log.info(json.dumps({"ts": time.time(), "rid": rid, "method": request.method, "path": request.url.path,
                              "status": status, "ms": round((time.perf_counter() - t0) * 1000, 1),
                              "ip": request.client.host if request.client else ""}))
@@ -291,32 +305,17 @@ def upload_run(program_id: uuid.UUID, response: Response, file: UploadFile = Fil
     p, role = _program(db, c, program_id)
     _can_write(c, role)
     filename = os.path.basename(file.filename or "upload")
-    fmt = parsers.detect(filename)
-    if fmt is None:
-        raise HTTPException(415, f"unsupported file type; supported: {', '.join(sorted(parsers.FORMATS))}")
-    if fmt in parsers.NEEDS_DBC and not (dbc and dbc.filename):
-        raise HTTPException(422, "CAN logs (.log/.blf) need a DBC file to decode signals")
-    h, size = hashlib.sha256(), 0
-    while chunk := file.file.read(8 * 1024 * 1024):
-        h.update(chunk)
-        size += len(chunk)
-    sha = h.hexdigest()
-    existing = db.scalar(select(Run).where(Run.program_id == p.id, Run.sha256 == sha))
-    if existing:  # idempotent: same bytes in same program → same run
+    try:
+        run, dup = ingest.store_run(db, org_id=c.org.id, program_id=p.id, user_id=c.user.id, filename=filename,
+                                    fileobj=file.file, name=name,
+                                    dbc_bytes=dbc.file.read() if dbc and dbc.filename else None)
+    except ingest.IngestError as e:
+        raise HTTPException(e.status, e.detail) from None
+    if dup:
         response.status_code = 200
-        return _run_out(existing, duplicate=True)
-    file.file.seek(0)
-    run = Run(id=uuid.uuid4(), org_id=c.org.id, program_id=p.id, name=name or filename.rsplit(".", 1)[0],
-              filename=filename, format=fmt, sha256=sha, size_bytes=size, status="queued", error="",
-              sample_count=0, created_by=c.user.id)
-    run.object_key = f"{c.org.id}/{p.id}/{run.id}/{re.sub(r'[^A-Za-z0-9._-]', '_', filename)}"
-    storage.put_raw(run.object_key, file.file, size, sha)
-    if fmt in parsers.NEEDS_DBC:
-        raw = dbc.file.read()
-        run.dbc_key = f"{c.org.id}/{p.id}/{run.id}/decode.dbc"
-        storage.put_raw(run.dbc_key, io.BytesIO(raw), len(raw), hashlib.sha256(raw).hexdigest())
-    db.add(run)
-    c.audit(db, "run.upload", "run", run.id, program=str(p.id), filename=filename, sha256=sha, size=size)
+        return _run_out(run, duplicate=True)
+    c.audit(db, "run.upload", "run", run.id, program=str(p.id), filename=filename, sha256=run.sha256,
+            size=run.size_bytes)
     db.commit()
     worker.enqueue(run.id)
     return _run_out(run)
@@ -493,8 +492,33 @@ def fleet_trend(channel: str = Query(min_length=1, max_length=255), asset_id: uu
             for i, n, at, a, lo, mn, hi, u in db.execute(q)]
 
 
-from . import analysis, analyst, rangetest  # noqa: E402
+from . import analysis, analyst, connections, rangetest  # noqa: E402
 
 app.include_router(rangetest.router)
 app.include_router(analysis.router)
 app.include_router(analyst.router)
+app.include_router(connections.router)
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics(db: Session = Depends(get_db)):
+    """Scraped by Prometheus on the internal network (nginx does not expose it)."""
+    from .models import WebhookDelivery
+
+    out = ["# TYPE redline_http_requests_total counter"]
+    out += [f'redline_http_requests_total{{method="{m}",status="{st}"}} {n}' for (m, st), n in sorted(_REQS.items())]
+    out.append("# TYPE redline_http_request_duration_seconds histogram")
+    cum = 0
+    for b, n in zip(_BUCKETS, _HIST, strict=False):
+        cum += n
+        out.append(f'redline_http_request_duration_seconds_bucket{{le="{b}"}} {cum}')
+    out.append(f'redline_http_request_duration_seconds_bucket{{le="+Inf"}} {_LAT["count"]}')
+    out.append(f"redline_http_request_duration_seconds_sum {_LAT['sum']:.6f}")
+    out.append(f"redline_http_request_duration_seconds_count {_LAT['count']}")
+    out.append("# TYPE redline_runs gauge")
+    for st, n in db.execute(select(Run.status, func.count()).group_by(Run.status)):
+        out.append(f'redline_runs{{status="{st}"}} {n}')
+    out.append("# TYPE redline_webhook_deliveries gauge")
+    for st, n in db.execute(select(WebhookDelivery.status, func.count()).group_by(WebhookDelivery.status)):
+        out.append(f'redline_webhook_deliveries{{status="{st}"}} {n}')
+    return Response("\n".join(out) + "\n", media_type="text/plain; version=0.0.4")

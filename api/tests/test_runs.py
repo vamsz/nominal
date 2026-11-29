@@ -2,6 +2,7 @@
 the real services are exercised end-to-end by deploy/smoke.py."""
 
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -208,3 +209,30 @@ def test_connected_data_assets_tags_search_fleet(client, as_user, org, stores, t
     assert client.patch(f"/runs/{runs[0]}", json={"notes": "x"}, headers=analyst).status_code == 403
     assert client.patch(f"/runs/{runs[0]}", json={"asset_id": "00000000-0000-0000-0000-000000000000"},
                         headers=lead).status_code == 404
+
+
+
+def test_concurrent_same_file_race_returns_existing_run(client, as_user, org, stores, ulog):
+    """Two imports of identical bytes racing past the dedupe check: the loser gets the winner's run."""
+    import io
+
+    from app import ingest
+    from app.db import SessionLocal
+    from app.models import Run
+
+    lead, pid = _setup(client, as_user, org)
+    first = client.post(f"/programs/{pid}/runs", files={"file": ("a.ulg", ulog)}, headers=lead).json()
+    real_scalar = SessionLocal.class_.scalar
+    calls = {"n": 0}
+
+    def blind_first_lookup(self, stmt, *a, **k):  # simulate losing the race: dedupe lookup sees nothing once
+        calls["n"] += 1
+        return None if calls["n"] == 1 else real_scalar(self, stmt, *a, **k)
+
+    with SessionLocal() as db:
+        from unittest.mock import patch
+        with patch.object(SessionLocal.class_, "scalar", blind_first_lookup):
+            orig = db.get(Run, uuid.UUID(first["id"]))
+            run, dup = ingest.store_run(db, org_id=orig.org_id, program_id=uuid.UUID(pid), user_id=orig.created_by,
+                                        filename="b.ulg", fileobj=io.BytesIO(ulog))
+        assert dup is True and str(run.id) == first["id"]

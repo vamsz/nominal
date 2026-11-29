@@ -88,18 +88,18 @@ export function Assets({ me }: { me?: Me }) {
 function TrendChart({ pts, title }: { pts: TrendPt[]; title: string }) {
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const axis = { stroke: "#8b919a", grid: { stroke: "rgba(255,255,255,0.06)" }, ticks: { stroke: "rgba(255,255,255,0.08)" }, font: "11px JetBrains Mono" };
+    const axis = { stroke: "#6e6e73", grid: { stroke: "rgba(255,255,255,0.05)" }, ticks: { stroke: "rgba(255,255,255,0.08)" }, font: "11px Geist Mono Variable" };
     const u = new uPlot({
       width: el.current!.clientWidth, height: 240,
       scales: { x: { time: true } },
       axes: [axis, { ...axis, size: 60 }],
       series: [
         { value: (_u, v) => (v == null ? "—" : new Date(v * 1000).toLocaleString()) },
-        { label: "min", stroke: "rgba(255,59,48,0.6)", width: 1, points: { show: true, size: 4 } },
+        { label: "min", stroke: "#6e6e73", width: 1, points: { show: true, size: 4 } },
         { label: "mean", stroke: "#f2f3f5", width: 2, points: { show: true, size: 6 } },
-        { label: "max", stroke: "rgba(255,59,48,0.6)", width: 1, points: { show: true, size: 4 } },
+        { label: "max", stroke: "#6e6e73", width: 1, points: { show: true, size: 4 } },
       ],
-      bands: [{ series: [3, 1], fill: "rgba(255,59,48,0.12)" }],
+      bands: [{ series: [3, 1], fill: "rgba(255,255,255,0.08)" }],
     }, [pts.map((p) => new Date(p.at).getTime() / 1000), pts.map((p) => p.min), pts.map((p) => p.mean), pts.map((p) => p.max)], el.current!);
     return () => u.destroy();
   }, [pts]);

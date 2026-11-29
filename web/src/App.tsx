@@ -19,6 +19,9 @@ type Svc = { name: string; target: string; ok: boolean; latency_ms: number; deta
 
 const ORG_ROLES = ["analyst", "test_engineer", "program_lead", "external_viewer", "org_admin"];
 
+const ROLE_ORDER = ["org_admin", "program_lead", "test_engineer", "analyst", "external_viewer"];
+const primaryRole = (roles: string[]) => ROLE_ORDER.find((r) => roles.includes(r)) ?? "member";
+
 export function App({ signedIn }: { signedIn: boolean }) {
   if (!signedIn) return <SignIn />;
   return <Shell />;
@@ -84,8 +87,8 @@ function Shell() {
           </>}
         </nav>
         <div className="me">
-          <div>{me.data?.name || me.data?.email}</div>
-          <div className="muted mono small">{me.data?.org} · {me.data?.roles.map(label).join(", ")}</div>
+          <div className="who">{me.data?.name || me.data?.email}</div>
+          <div className="role">{me.data?.org} · {label(primaryRole(me.data?.roles ?? []))}</div>
           <button className="btn ghost small" onClick={() => oidc.signoutRedirect()}>Sign out</button>
         </div>
       </aside>

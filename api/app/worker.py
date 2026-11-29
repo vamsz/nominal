@@ -11,15 +11,16 @@ import time
 import uuid
 
 import numpy as np
-from arq import create_pool
+from arq import Retry, create_pool
 from arq.connections import RedisSettings
-from sqlalchemy import delete
+from sqlalchemy import delete, func
 
 from . import parsers, pipeline, storage
 from .db import SessionLocal
 from .models import AuditLog, Channel, Run
 
 REDIS = RedisSettings(host=os.environ.get("REDIS_HOST", "localhost"))
+APP_URL = os.environ.get("APP_URL", "http://localhost:3000")
 
 
 def ingest(run_id: uuid.UUID) -> None:
@@ -59,7 +60,7 @@ def ingest(run_id: uuid.UUID) -> None:
                     t1 = int(t_ns.max()) if t1 is None else max(t1, int(t_ns.max()))
                     total += len(v)
                 storage.insert_many(run.id, batch)
-                run.meta = parsers.metadata(path, run.format)
+                run.meta = {**(run.meta or {}), **parsers.metadata(path, run.format)}  # keep provenance
             if not seen:
                 raise ValueError("no numeric channels found in file")
             run.t_start_ns, run.t_end_ns, run.sample_count, run.status = t0, t1, total, "ready"
@@ -72,7 +73,12 @@ def ingest(run_id: uuid.UUID) -> None:
             db.rollback()
             run = db.get(Run, run_id)
             run.status, run.error = "failed", f"{type(e).__name__}: {e}"[:2000]
+            from .connections import emit, enqueue_deliveries
+
+            ids = emit(db, run.program_id, "run.failed", {"run_id": str(run.id), "run_name": run.name,
+                                                          "error": run.error})
             db.commit()
+            enqueue_deliveries(ids)
             return
     refresh(run_id)
 
@@ -88,12 +94,38 @@ def refresh(run_id: uuid.UUID) -> None:
             run.error = "; ".join(f"formula {k}: {v}" for k, v in summary["formula_errors"].items())[:2000]
             db.add(AuditLog(org_id=run.org_id, actor_sub="system:worker", action="run.checked", target_type="run",
                             target_id=str(run.id), detail={k: v for k, v in summary.items() if k != "formula_errors"}))
+            ids = _emit_run_events(db, run, summary)
             db.commit()
+            from .connections import enqueue_deliveries
+
+            enqueue_deliveries(ids)
         except Exception as e:  # noqa: BLE001
             db.rollback()
             run = db.get(Run, run_id)
             run.error = f"post-processing failed: {type(e).__name__}: {e}"[:2000]
             db.commit()
+
+
+def _emit_run_events(db, run: Run, summary: dict) -> list:
+    from sqlalchemy import select
+
+    from .connections import emit
+    from .models import CheckResult, Limit, TestPoint
+
+    base = {"run_id": str(run.id), "run_name": run.name, "program_id": str(run.program_id),
+            "url": f"{APP_URL}/#/runs/{run.id}"}
+    n_ch = db.scalar(select(func.count()).select_from(Channel).where(Channel.run_id == run.id))
+    ids = emit(db, run.program_id, "run.ready", {**base, "channels": n_ch, "samples": run.sample_count,
+                                                  "checks_total": summary["checks"],
+                                                  "checks_failed": summary["failed"]})
+    if summary["failed"]:
+        rows = db.execute(select(CheckResult, Limit, TestPoint).join(Limit, Limit.id == CheckResult.limit_id)
+                          .join(TestPoint, TestPoint.id == CheckResult.test_point_id)
+                          .where(CheckResult.run_id == run.id, CheckResult.passed.is_(False))).all()
+        ids += emit(db, run.program_id, "checks.failed", {**base, "failures": [
+            {"test_point": tp.code, "channel": lim.channel, "kind": lim.kind, "detail": cr.detail, "t0": cr.t0,
+             "t1": cr.t1} for cr, lim, tp in rows]})
+    return ids
 
 
 async def parse_run(ctx, run_id: str):
@@ -102,6 +134,19 @@ async def parse_run(ctx, run_id: str):
 
 async def refresh_run(ctx, run_id: str):
     await asyncio.to_thread(refresh, uuid.UUID(run_id))
+
+
+async def deliver_webhook(ctx, delivery_id: str):
+    from .connections import deliver_once
+
+    if not await asyncio.to_thread(deliver_once, uuid.UUID(delivery_id)):
+        raise Retry(defer=min(600, 5 * 2 ** ctx["job_try"]))  # 10 s, 20 s, 40 s … exponential backoff
+
+
+async def run_import(ctx, import_id: str):
+    from .connections import run_import as go
+
+    await asyncio.to_thread(go, uuid.UUID(import_id))
 
 
 def enqueue(run_id: uuid.UUID, job: str = "parse_run"):
@@ -117,7 +162,8 @@ def enqueue(run_id: uuid.UUID, job: str = "parse_run"):
 
 
 class WorkerSettings:
-    functions = [parse_run, refresh_run]
+    functions = [parse_run, refresh_run, deliver_webhook, run_import]
+    max_tries = 7
     redis_settings = REDIS
     job_timeout = 3600
     max_jobs = 4

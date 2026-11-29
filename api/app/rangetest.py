@@ -33,6 +33,18 @@ from .models import (
 )
 from .pipeline import verdict
 
+
+def emit(*a, **k):
+    from .connections import emit as _e
+
+    return _e(*a, **k)
+
+
+def enqueue_deliveries(ids):
+    from .connections import enqueue_deliveries as _q
+
+    _q(ids)
+
 router = APIRouter()
 PLAN_ROLES = {"program_lead"}
 
@@ -296,7 +308,10 @@ def close_point(point_id: uuid.UUID, body: CloseIn, c: Ctx = Depends(ctx), db: S
     tp.closure_run_id, tp.closure_note = run.id, body.note
     c.audit(db, "testpoint.close", "test_point", tp.id, code=tp.code, run=str(run.id), sha256=run.sha256,
             note=body.note)
+    ids = emit(db, plan.program_id, "testpoint.closed", {"test_point": tp.code, "title": tp.title, "plan": plan.name,
+                                                         "run_id": str(run.id), "signed_by": c.user.email})
     db.commit()
+    enqueue_deliveries(ids)
     return {"id": tp.id, "status": tp.status}
 
 
@@ -368,7 +383,10 @@ def create_finding(program_id: uuid.UUID, body: FindingIn, c: Ctx = Depends(ctx)
     db.add(f)
     db.flush()
     c.audit(db, "finding.create", "finding", f.id, title=f.title, severity=f.severity)
+    ids = emit(db, p.id, "finding.created", {"finding_id": str(f.id), "title": f.title, "severity": f.severity,
+                                             "run_id": str(f.run_id) if f.run_id else None, "by": c.user.email})
     db.commit()
+    enqueue_deliveries(ids)
     return _finding_out(f, _names(db))
 
 

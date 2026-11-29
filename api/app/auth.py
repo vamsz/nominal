@@ -50,13 +50,22 @@ def _claims(request: Request) -> dict:
 
 
 def ctx(request: Request, db: Session = Depends(get_db)) -> Ctx:
+    hdr = request.headers.get("authorization", "")
+    ip = request.client.host if request.client else ""
+    if hdr[:11].lower() == "bearer rlk_":
+        from .connections import resolve_api_key  # lazy: connections imports this module
+
+        found = resolve_api_key(db, hdr[7:].strip())
+        if found is None:
+            raise HTTPException(401, "invalid, expired or revoked API key")
+        key, svc = found
+        return Ctx(user=svc, org=db.get(Org, key.org_id), roles={key.role}, ip=ip)
     c = _claims(request)
     # Org = Keycloak group /orgs/<slug>. Exactly one, or no access.
     orgs = {g.split("/")[2] for g in c.get("groups", []) if g.startswith("/orgs/") and g.count("/") == 2}
     if len(orgs) != 1:
         raise HTTPException(403, "user must belong to exactly one org group (/orgs/<slug>)")
     slug = orgs.pop()
-    ip = request.client.host if request.client else ""
 
     org = db.scalar(select(Org).where(Org.slug == slug))
     if org is None:  # JIT provisioning: only a Keycloak admin can put a user in an org group

@@ -12,6 +12,13 @@ _kw = {"connect_args": {"check_same_thread": False}, "poolclass": StaticPool} if
 engine = create_engine(DATABASE_URL, pool_pre_ping=True, **_kw)
 SessionLocal = sessionmaker(engine, expire_on_commit=False)
 
+if _sqlite:  # make SQLite enforce foreign keys like Postgres, so tests catch ordering/FK bugs
+    from sqlalchemy import event
+
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_conn, _):
+        dbapi_conn.execute("PRAGMA foreign_keys=ON")
+
 
 class Base(DeclarativeBase):
     pass

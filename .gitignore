@@ -8,3 +8,7 @@ dist/
 .env
 deploy/.env
 .claude/settings.local.json
+web/e2e-results/
+web/e2e-shots/
+web/test-results/
+web/playwright-report/

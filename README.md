@@ -63,3 +63,12 @@ The model only sees what the asking user can see; every question is in the audit
 
 ## Real test data
 `testdata/real/`: genuine PX4 flight logs (see its README). Upload them in the app to try every feature on real data.
+
+## Tests
+- API (unit + integration, real PX4 logs): `cd api && .venv/Scripts/pytest -q`
+- Browser end-to-end (stack running): `cd web && npx playwright test` (set `E2E_USER/E2E_PASS` to use another account)
+- Full-stack smoke: `api/.venv/Scripts/python deploy/smoke.py`
+
+## Connecting other systems
+Program → **Connections**: API keys for rigs/CI/scripts, signed webhooks (Slack, Jira, n8n), PX4 Flight Review and
+URL imports. Receivers verify `X-Redline-Signature: sha256=HMAC(secret, body)`.

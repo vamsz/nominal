@@ -144,3 +144,24 @@ def test_system_status_reports_every_service_and_is_admin_only(client, as_user, 
 def test_request_id_echoed(client):
     assert len(client.get("/health").headers["x-request-id"]) == 32
     assert client.get("/health", headers={"x-request-id": "abc"}).headers["x-request-id"] == "abc"
+
+
+def test_metrics_exposition(client):
+    client.get("/health")
+    body = client.get("/metrics").text
+    assert 'redline_http_requests_total{method="GET",status="200"}' in body
+    assert "redline_http_request_duration_seconds_count" in body
+
+
+def test_foreign_keys_enforced_in_tests_too():
+    import uuid
+
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+
+    from app.db import SessionLocal
+    from app.models import ProgramMember
+
+    with SessionLocal() as db, pytest.raises(IntegrityError):
+        db.add(ProgramMember(program_id=uuid.uuid4(), user_id=uuid.uuid4(), role="analyst"))
+        db.commit()
