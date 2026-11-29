@@ -99,6 +99,105 @@ def mavlink_udp(feed: Feed):
         m.close()
 
 
+def _save_vessels(run_id: uuid.UUID, vessels: dict):
+    """AIS static data (names, call signs) on the run, so maps and exports show ship names, not just MMSIs."""
+    if not vessels:
+        return
+    with SessionLocal() as db:
+        run = db.get(Run, run_id)
+        if run is not None:
+            meta = dict(run.meta or {})
+            known = dict(meta.get("vessels", {}))
+            known.update({str(k): {**known.get(str(k), {}), **v} for k, v in vessels.items()})
+            meta["vessels"] = known
+            run.meta = meta
+            db.commit()
+
+
+def nmea_udp(feed: Feed):
+    """A vessel's NMEA 0183 network: multiplexer, OpenCPN / Signal K forward, AIS receiver (rtl-ais, dAISy…)."""
+    import socket
+
+    from .nmea import Parser
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("0.0.0.0", feed.source["port"]))
+    sock.settimeout(0.2)
+    p, sent = Parser(), 0
+    try:
+        while not feed.stop.is_set():
+            try:
+                data = sock.recv(65535)
+            except TimeoutError:
+                data = b""
+            for line in data.decode("ascii", "replace").splitlines():
+                for name, unit, t, v in p.feed(line, now_ns=time.time_ns()):  # arrival time unless a tag block
+                    feed.add(name, unit, t, v)
+            if len(p.vessels) != sent:
+                _save_vessels(feed.run_id, p.vessels)
+                sent = len(p.vessels)
+            feed.maybe_flush()
+    finally:
+        sock.close()
+
+
+DIGITRAFFIC = "https://meri.digitraffic.fi/api/ais/v1"
+DIGITRAFFIC_POLL_S = 30
+
+
+def digitraffic_samples(doc: dict, bbox: list[float], seen: dict[int, int]) -> list[tuple[str, str, int, float]]:
+    """Digitraffic /locations (GeoJSON) → ais.<mmsi>.* samples inside bbox, each at the vessel's own report time."""
+    a, b, c, d = bbox
+    out = []
+    for f in doc.get("features") or []:
+        lon, lat = f["geometry"]["coordinates"]
+        pr = f["properties"]
+        if not (a <= lat <= c and b <= lon <= d):
+            continue
+        mmsi, t = pr["mmsi"], int(pr["timestampExternal"]) * 1_000_000
+        if seen.get(mmsi, 0) >= t:
+            continue
+        seen[mmsi] = t
+        vals = {"lat": (lat, "deg"), "lon": (lon, "deg"), "sog_kn": (pr.get("sog"), "kn"),
+                "cog_deg": (pr.get("cog"), "deg"), "nav_status": (pr.get("navStat"), ""),
+                "heading_deg": (None if pr.get("heading") in (None, 511) else pr["heading"], "deg")}
+        out += [(f"ais.{mmsi}.{k}", u, t, float(v)) for k, (v, u) in vals.items() if v is not None]
+    return out
+
+
+def ais_digitraffic(feed: Feed):
+    """Live AIS ship traffic (Finnish/Baltic waters) from Fintraffic Digitraffic, open data CC BY 4.0."""
+    import gzip
+
+    from .connections import _opener
+
+    hdr = {"User-Agent": "REDline-connector", "Digitraffic-User": "REDline", "Accept-Encoding": "gzip"}
+
+    def get(path: str):
+        with _opener.open(urllib.request.Request(f"{DIGITRAFFIC}/{path}", headers=hdr), timeout=30) as r:
+            body = r.read()
+            return json.loads(gzip.decompress(body) if r.headers.get("Content-Encoding") == "gzip" else body)
+
+    seen: dict[int, int] = {}
+    names_at = 0.0
+    while not feed.stop.is_set():
+        try:
+            for name, unit, t, v in digitraffic_samples(get("locations"), feed.source["bbox"], seen):
+                feed.add(name, unit, t, v)
+            if time.monotonic() - names_at > 600 and seen:  # ship names / types, refreshed every 10 min
+                names_at = time.monotonic()
+                vessels = {v["mmsi"]: {"name": (v.get("name") or "").strip() or None, "callsign": v.get("callSign"),
+                                       "ship_type": v.get("shipType"), "destination": v.get("destination")}
+                           for v in get("vessels") if v.get("mmsi") in seen}
+                _save_vessels(feed.run_id, vessels)
+            feed.flush()
+        except Exception as e:
+            log.warning("digitraffic poll failed: %s", e)
+            msg = f"Digitraffic poll failed: {e}"[:300]
+            feed.events.append({"t_ns": time.time_ns(), "level": "WARNING", "text": msg})
+        feed.stop.wait(DIGITRAFFIC_POLL_S)
+
+
 def opensky(feed: Feed):
     """Live ADS-B over the range: every aircraft in the box becomes adsb.<callsign>.<field>."""
     from .connections import UA, _opener
@@ -187,7 +286,8 @@ def replay(feed: Feed):
         feed.stop.wait(FLUSH_S)
 
 
-SOURCES = {"mavlink_udp": mavlink_udp, "opensky": opensky, "replay": replay}
+SOURCES = {"mavlink_udp": mavlink_udp, "nmea_udp": nmea_udp, "opensky": opensky, "ais_digitraffic": ais_digitraffic,
+           "replay": replay}
 
 
 WATCH_EVERY_S, WATCH_REPEAT_S = 10, 60

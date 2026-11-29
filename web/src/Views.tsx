@@ -96,10 +96,11 @@ export function Panel({ title, unit, lines, x, bands, onZoom, live, height = 220
 // ---------- preset views: what the source software shows, resolved against the channels a run actually has ----------
 
 type PanelDef = { title: string; unit?: string; series: [string, string, ("step" | undefined)?][]; dropConstant?: boolean };
-export const GROUPS = ["Flight", "Attitude & control", "Position", "Sensors", "Power & system"] as const;
+export const GROUPS = ["Motion", "Attitude & control", "Position", "Sensors", "Environment", "Power & system"] as const;
 export type Group = (typeof GROUPS)[number];
 function groupOf(title: string): Group {
-  if (/^(Altitude|Velocity|Speed)/.test(title)) return "Flight";
+  if (/^(Altitude|Velocity|Speed|Depth|Heading)/.test(title)) return "Motion";
+  if (/^(Water temperature|Wind)/.test(title)) return "Environment";
   if (/^Local position/.test(title)) return "Position";
   if (/angle|angular rate|Manual control|Actuator|^Attitude/.test(title)) return "Attitude & control";
   if (/^(Battery|CPU)/.test(title)) return "Power & system";
@@ -128,6 +129,12 @@ export const PX4_PANELS: PanelDef[] = [
   { title: "Altitude", unit: "m", series: [["VFR_HUD.alt", "VFR HUD altitude"]] },
   { title: "Speed", unit: "m/s", series: [["VFR_HUD.groundspeed", "Ground speed"], ["VFR_HUD.airspeed", "Air speed"], ["VFR_HUD.climb", "Climb rate"]] },
   { title: "Battery (MAVLink)", unit: "mV", series: [["SYS_STATUS.voltage_battery", "Voltage"]] },
+  // Marine: NMEA 0183 (vessel instruments)
+  { title: "Speed over ground", unit: "kn", series: [["RMC.sog_kn", "SOG (RMC)"], ["VTG.sog_kn", "SOG (VTG)"], ["VHW.water_speed_kn", "Speed through water"]] },
+  { title: "Depth", unit: "m", series: [["DBT.depth_m", "Below transducer"], ["DPT.depth_m", "Depth (DPT)"]] },
+  { title: "Heading", unit: "deg", series: [["HDT.heading_deg", "True heading"], ["HDM.heading_mag_deg|HDG.heading_mag_deg", "Magnetic heading"], ["RMC.cog_deg|VTG.cog_deg", "Course over ground"]] },
+  { title: "Water temperature", unit: "°C", series: [["MTW.water_temp_c", "Water"]] },
+  { title: "Wind", unit: "m/s", series: [["MWV.wind_speed_true_ms", "True wind"], ["MWV.wind_speed_rel_ms", "Apparent wind"]] },
 ];
 
 export type ResolvedPanel = { title: string; unit?: string; group: Group; caption: string; series: { chan: Chan; label: string; step: boolean }[] };

@@ -390,3 +390,5 @@ a.stat:hover { background: var(--glass-hover); }
 .plot-group-head:hover { background: var(--glass-hover); }
 .plot-group-head .clamp { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chev { width: 12px; color: var(--ink-2); }
+
+.map-fit { margin-left: 10px; padding: 3px 10px; }

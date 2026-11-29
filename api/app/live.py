@@ -45,8 +45,10 @@ router = APIRouter()
 
 REDIS_HOST = os.environ.get("REDIS_HOST", "localhost")
 MAV_PORTS = (14550, 14559)  # published by the live agent container (deploy/docker-compose.yml)
+NMEA_PORTS = (10110, 10119)  # NMEA 0183 over UDP (10110 = the IANA NMEA-over-IP port)
 PUSH_MAX_BYTES = 5 * 1024 * 1024
-STALE_S = {"opensky": 60}  # seconds of silence before a feed shows as quiet; ADS-B polls every 15 s + latency
+# seconds of silence before a feed shows as quiet (ADS-B polls every 15 s, Digitraffic AIS every 30 s + latency)
+STALE_S = {"opensky": 60, "ais_digitraffic": 120}
 ALERT_EVERY_S = 10  # one redline alert per limit per 10 s: a stuck sensor must not flood Slack
 HEARTBEAT_KEY = "redline:liveagent:heartbeat"
 _last_alert: dict[tuple[uuid.UUID, uuid.UUID], float] = {}
@@ -277,7 +279,7 @@ def finish(db: Session, run: Run, reason: str = "stopped"):
 # ---------- routes ----------
 
 class LiveIn(BaseModel):
-    kind: Literal["push", "mavlink_udp", "opensky", "replay"]
+    kind: Literal["push", "mavlink_udp", "nmea_udp", "opensky", "ais_digitraffic", "replay"]
     name: str = Field("", max_length=200)
     port: int | None = Field(None, ge=1, le=65535)
     bbox: list[float] | None = Field(None, min_length=4, max_length=4, description="lat_min, lon_min, lat_max, lon_max")
@@ -299,16 +301,18 @@ def start_live(program_id: uuid.UUID, body: LiveIn, c: Ctx = Depends(ctx), db: S
     p, role = _program(db, c, program_id)
     _can_write(c, role)
     src: dict = {"kind": body.kind}
-    if body.kind == "mavlink_udp":
-        port = body.port or MAV_PORTS[0]
-        if not MAV_PORTS[0] <= port <= MAV_PORTS[1]:
-            raise HTTPException(422, f"MAVLink port must be {MAV_PORTS[0]}–{MAV_PORTS[1]} (live agent ports)")
+    if body.kind in ("mavlink_udp", "nmea_udp"):
+        lo, hi = MAV_PORTS if body.kind == "mavlink_udp" else NMEA_PORTS
+        port = body.port or lo
+        if not lo <= port <= hi:
+            raise HTTPException(422, f"{'MAVLink' if lo == MAV_PORTS[0] else 'NMEA'} port must be {lo}–{hi} "
+                                     "(live agent ports)")
         busy = [r.meta.get("source", {}).get("port") for r in db.scalars(select(Run).where(Run.status == "live"))
                 if r.meta]
         if port in busy:
             raise HTTPException(409, f"UDP port {port} is already used by another live feed")
         src["port"] = port
-    elif body.kind == "opensky":
+    elif body.kind in ("opensky", "ais_digitraffic"):
         from .connections import INTERNET
 
         if not INTERNET:
@@ -317,7 +321,7 @@ def start_live(program_id: uuid.UUID, body: LiveIn, c: Ctx = Depends(ctx), db: S
             raise HTTPException(422, "bbox [lat_min, lon_min, lat_max, lon_max] is required")
         a, b, c2, d = body.bbox
         if not (-90 <= a < c2 <= 90 and -180 <= b < d <= 180) or (c2 - a) * (d - b) > 25:
-            raise HTTPException(422, "bbox must be valid and at most 25 square degrees (OpenSky rate limits)")
+            raise HTTPException(422, "bbox must be valid and at most 25 square degrees")
         src["bbox"] = body.bbox
     elif body.kind == "replay":
         if not body.source_run_id:
@@ -329,6 +333,7 @@ def start_live(program_id: uuid.UUID, body: LiveIn, c: Ctx = Depends(ctx), db: S
     src["started_at"] = datetime.now(UTC).isoformat()
     rid = uuid.uuid4()
     label = {"push": "HTTP push", "mavlink_udp": f"MAVLink UDP :{src.get('port')}", "opensky": "ADS-B (OpenSky)",
+             "nmea_udp": f"NMEA 0183 UDP :{src.get('port')}", "ais_digitraffic": "AIS ships (Digitraffic)",
              "replay": f"Replay of {src.get('source_run', '')}"}[body.kind]
     run = Run(id=rid, org_id=c.org.id, program_id=p.id, name=body.name or f"Live · {label}", status="live",
               filename=f"live:{body.kind}", format="live", sha256=hashlib.sha256(rid.bytes).hexdigest(),
@@ -351,7 +356,7 @@ def list_live(c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
     counts = dict(db.execute(select(Channel.run_id, func.count()).where(Channel.run_id.in_([r.id for r in runs]))
                              .group_by(Channel.run_id)).all())
     names = dict(db.execute(select(Program.id, Program.name).where(Program.id.in_(progs))).all())
-    return {"agent_online": agent_online(), "mavlink_ports": list(MAV_PORTS),
+    return {"agent_online": agent_online(), "mavlink_ports": list(MAV_PORTS), "nmea_ports": list(NMEA_PORTS),
             "feeds": [_live_out(r, counts.get(r.id, 0), names.get(r.program_id, "")) for r in runs]}
 
 

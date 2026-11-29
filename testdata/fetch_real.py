@@ -16,12 +16,20 @@ Sources (all public):
   px4_review_search.json    a real PX4 Flight Review search response ("hexarotor", 10 newest public flights),
                             captured once so the connector's parser is tested against the live format
   opensky_bengaluru.json    a real OpenSky Network ADS-B state snapshot over Bengaluru (HAL + BLR airports)
+  nmea_*.nmea               real marine/GNSS receiver captures from the gpsd project test suite (BSD-2): depth
+                            sounder (DBT), Humminbird fishfinder (DPT/MTW/RMC), Hemisphere GPS compass (HDT),
+                            Furuno GNSS, pypilot sailboat autopilot (XDR/HDM; no timestamps)
+  ais_gpsd_sample.aivdm     real AIS sentences (Kurt Schwehr, AISHub, ...) with decoded values checked by two
+                            independent decoders (gpsd project, BSD-2): the AIS decoder's test oracle
+  ais_digitraffic_baltic.json a real live AIS snapshot of vessels in Finnish/Baltic waters (Fintraffic Digitraffic,
+                            CC BY 4.0)
 Derived only from the real files above (format conversions, no values invented):
   sample_imu.csv            sensor_combined of sample.ulg as CSV (what pyulog's ulog2csv produces)
   kenworth_t660_60s.blf     first 60 s of the real Kenworth capture in Vector BLF
 """
 
 import csv
+import gzip
 import hashlib
 import io
 import pathlib
@@ -42,15 +50,25 @@ SOURCES = {
                       "data-processing/dbc_files/CSS-Electronics-SAE-J1939-DEMO.dbc",
     "px4_review_search.json": "https://review.px4.io/browse_data_retrieval?draw=1&start=0&length=10"
                               "&order%5B0%5D%5Bcolumn%5D=1&order%5B0%5D%5Bdir%5D=desc&search%5Bvalue%5D=hexarotor",
+    "nmea_sounder_dbt.nmea": "https://gitlab.com/gpsd/gpsd/-/raw/master/test/daemon/sounder.log",
+    "nmea_humminbird_m37.nmea": "https://gitlab.com/gpsd/gpsd/-/raw/master/test/daemon/humminbird-M37.log",
+    "nmea_hemisphere_compass.nmea": "https://gitlab.com/gpsd/gpsd/-/raw/master/test/daemon/hemi.log",
+    "nmea_furuno_gnss.nmea": "https://gitlab.com/gpsd/gpsd/-/raw/master/test/daemon/furuno_gl_ga.log",
+    "nmea_pypilot.nmea": "https://gitlab.com/gpsd/gpsd/-/raw/master/test/daemon/pypilot.log",
+    "ais_gpsd_sample.aivdm": "https://gitlab.com/gpsd/gpsd/-/raw/master/test/sample.aivdm",
+    "ais_digitraffic_baltic.json": "https://meri.digitraffic.fi/api/ais/v1/locations",
     "opensky_bengaluru.json": "https://opensky-network.org/api/states/all?lamin=12.8&lomin=77.4&lamax=13.4&lomax=78.0",
 }
 
 
 def download(name: str, url: str, dest: pathlib.Path):
     print("downloading", name, flush=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "REDline-testdata"})
+    req = urllib.request.Request(url, headers={"User-Agent": "REDline-testdata", "Digitraffic-User": "REDline-testdata",
+                                               "Accept-Encoding": "gzip"})
     with urllib.request.urlopen(req, timeout=180) as r:
         body = r.read()
+        if r.headers.get("Content-Encoding") == "gzip":
+            body = gzip.decompress(body)
     if url.endswith(".zip"):
         with zipfile.ZipFile(io.BytesIO(body)) as z:
             body = z.read(next(n for n in z.namelist() if not n.endswith("/")))

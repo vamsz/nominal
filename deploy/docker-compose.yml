@@ -122,7 +122,8 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
       REDIS_HOST: redis
       CONNECTORS_INTERNET: ${CONNECTORS_INTERNET:-1}
-    ports: ["14550-14559:14550-14559/udp"]  # point QGC / MAVProxy / SITL / telemetry bridge here
+    ports: ["14550-14559:14550-14559/udp",   # MAVLink: QGC / MAVProxy / SITL / telemetry bridge
+            "10110-10119:10110-10119/udp"]  # NMEA 0183 / AIS: vessel multiplexer, OpenCPN, Signal K, AIS receiver
     depends_on:
       api: { condition: service_healthy }
       redis: { condition: service_healthy }

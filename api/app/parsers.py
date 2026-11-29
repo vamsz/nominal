@@ -16,20 +16,28 @@ class Channel(NamedTuple):
     v: np.ndarray
 
 
-FORMATS = {".csv": "csv", ".ulg": "ulog", ".tlog": "tlog", ".log": "candump", ".blf": "blf"}
+FORMATS = {".csv": "csv", ".ulg": "ulog", ".tlog": "tlog", ".log": "candump", ".blf": "blf", ".nmea": "nmea",
+           ".txt": "nmea"}
 NEEDS_DBC = {"candump", "blf"}
 _UNIT = re.compile(r"^\s*(.*?)\s*[\[(]\s*([^\])]*)\s*[\])]\s*$")  # "alt [m]" or "alt (m)"
 
 
-def detect(filename: str) -> str | None:
+def detect(filename: str, head: bytes = b"") -> str | None:
+    """By extension; .log / .txt are sniffed: NMEA 0183 text vs a candump log."""
     ext = filename[filename.rfind("."):].lower() if "." in filename else ""
-    return FORMATS.get(ext)
+    fmt = FORMATS.get(ext)
+    if ext in (".log", ".txt") and head:
+        from .nmea import looks_like_nmea
+        if looks_like_nmea(head):
+            return "nmea"
+        return "candump" if ext == ".log" else None
+    return fmt
 
 
 def parse(path: str, fmt: str, dbc_path: str | None = None) -> Iterator[Channel]:
     if fmt in NEEDS_DBC:
         return parse_can(path, dbc_path)
-    return {"csv": parse_csv, "ulog": parse_ulog, "tlog": parse_tlog}[fmt](path)
+    return {"csv": parse_csv, "ulog": parse_ulog, "tlog": parse_tlog, "nmea": parse_nmea}[fmt](path)
 
 
 class _Acc:
@@ -154,8 +162,46 @@ def _px4_derived(name: str, topic: str, data: dict, t_ns: np.ndarray) -> Iterato
             yield Channel(f"{topic}.{a}_rate_deg", "deg/s", t_ns, np.degrees(data[a].astype(np.float64)))
 
 
+NO_DATE = __import__("datetime").date(1970, 1, 1)
+
+
+def parse_nmea(path: str) -> Iterator[Channel]:
+    """NMEA 0183 text (GPS, heading, depth, wind, water temp, transducers) + AIS. Time from the sentences themselves."""
+    from .nmea import Parser, first_date
+
+    with open(path, encoding="ascii", errors="replace") as f:
+        lines = f.readlines()
+    # no RMC/ZDA date anywhere: times of day are still real; anchor them on 1970-01-01 and claim no absolute start
+    p, acc = Parser(first_date(lines) or NO_DATE), _Acc()
+    for line in lines:
+        for name, unit, t, v in p.feed(line):
+            acc.add(name, unit, t, v)
+    if not acc.data:
+        raise ValueError(f"no timed NMEA samples ({p.untimed} untimed, {p.bad} bad checksums): the file needs "
+                         "RMC/GGA/GLL/ZDA times or NMEA 4.0 tag blocks")
+    return acc.channels()
+
+
+def _nmea_meta(path: str) -> dict:
+    from .nmea import Parser, first_date
+
+    with open(path, encoding="ascii", errors="replace") as f:
+        lines = f.readlines()
+    day = first_date(lines)
+    p = Parser(day or NO_DATE)
+    for line in lines:
+        p.feed(line)
+    meta = {"nmea": {"sentences": p.counts, "bad_checksum": p.bad, "untimed": p.untimed, "date_known": bool(day)},
+            "vessels": {str(k): v for k, v in p.vessels.items()}}
+    if day:
+        meta["utc_offset_ns"] = 0  # NMEA times are UTC already
+    return meta
+
+
 def metadata(path: str, fmt: str) -> dict:
     """Vehicle/firmware info, logged events (warnings, errors, mode changes) and UTC offset when known."""
+    if fmt == "nmea":
+        return _nmea_meta(path)
     if fmt != "ulog":
         return {}
     from pyulog import ULog

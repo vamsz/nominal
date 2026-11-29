@@ -51,7 +51,7 @@ test("flight report + live ops: replay a real flight live, push feed, stop & sav
   await page.getByRole("button", { name: "Start feed" }).click();
   await expect(page).toHaveURL(/#\/live\/[0-9a-f-]+$/);
   await expect(page.getByText("streaming")).toBeVisible({ timeout: 20_000 });
-  await page.locator(".plot-group-head", { hasText: /Flight plots|All plots/ }).click(); // expand beyond Flight
+  await page.locator(".plot-group-head", { hasText: /Motion plots|All plots/ }).click(); // expand beyond Motion
   const livePanel = page.locator(".chart", { hasText: "Roll angle" });
   await expect(livePanel.locator("canvas")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(".live-val").filter({ hasText: /\d/ }).first()).toBeVisible({ timeout: 30_000 }); // values ticking

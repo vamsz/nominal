@@ -18,7 +18,7 @@ router = APIRouter()
 
 # One position source per vehicle, best first: fused estimate beats raw GPS.
 VEHICLE_SOURCES = ("vehicle_global_position", "vehicle_gps_position", "sensor_gps", "GLOBAL_POSITION_INT",
-                   "GPS_RAW_INT")
+                   "GPS_RAW_INT", "GGA", "RMC", "GNS", "GLL")  # PX4 · MAVLink · NMEA 0183
 LAT, LON = ("lat", "latitude", "latitude_deg"), ("lon", "longitude", "longitude_deg")
 ALT = ("alt", "altitude_msl_m", "geo_alt", "baro_alt", "altitude")
 
@@ -92,8 +92,15 @@ def run_tracks(run_id: uuid.UUID, window_s: float | None = Query(None, gt=0, le=
         tr = build_track(r.id, chans[lat], chans[lon], chans.get(alt) if alt else None, t_from, max_points)
         if tr is None:
             continue
-        kind = "vehicle" if is_vehicle else "aircraft" if prefix.startswith("adsb.") else "feed"
-        name = prefix.removeprefix("adsb.") if kind == "aircraft" else r.name if kind == "vehicle" else prefix
+        kind = ("vehicle" if is_vehicle else "aircraft" if prefix.startswith("adsb.")
+                else "vessel" if prefix.startswith("ais.") else "feed")
+        if kind == "aircraft":
+            name = prefix.removeprefix("adsb.")
+        elif kind == "vessel":  # AIS: MMSI → ship name from static reports when known
+            mmsi = prefix.removeprefix("ais.")
+            name = ((r.meta or {}).get("vessels", {}).get(mmsi, {}).get("name") or f"MMSI {mmsi}")
+        else:
+            name = r.name if kind == "vehicle" else prefix
         out.append({"id": prefix, "name": name, "kind": kind, "source": prefix,
                     "t": ((tr["t_ns"] - r.t_start_ns) / 1e9).round(3).tolist(),
                     "lat": tr["lat"].round(7).tolist(), "lon": tr["lon"].round(7).tolist(),

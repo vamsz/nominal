@@ -53,7 +53,9 @@ test("engineer journey: program → real upload → plot → limits → finding 
   await page.goto(`/#/runs/${runId}`);
   const failed = page.locator("tr", { hasText: "TP-STILL" });
   await expect(failed.locator(".verdict-pill.v-fail")).toBeVisible({ timeout: 30_000 });
+  const created = page.waitForResponse((r) => r.url().includes("/findings") && r.request().method() === "POST");
   await failed.getByRole("button", { name: "Raise finding" }).click();
+  expect((await created).status()).toBe(201);
   await page.goto(`/#/programs/${programId}/findings`);
   await expect(page.locator("td", { hasText: "TP-STILL" }).first()).toBeVisible();
 

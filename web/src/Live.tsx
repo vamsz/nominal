@@ -9,14 +9,14 @@ import { Line, Panel, resolvePanels } from "./Views";
 
 type Source = { kind: string; port?: number; bbox?: number[]; source_run?: string; speed?: number; stop_reason?: string };
 type Feed = Run & { source: Source; program: string; channels: number | null; alerts: number; age_s: number | null; stale: boolean; t_start: number | null };
-type LiveResp = { agent_online: boolean; mavlink_ports: number[]; feeds: Feed[] };
+type LiveResp = { agent_online: boolean; mavlink_ports: number[]; nmea_ports: number[]; feeds: Feed[] };
 type Msg = { status?: string; ping?: number; ch?: Record<string, { n: string; u: string; t: number[]; v: number[] }>; alerts?: Alert[]; events?: Ev[] };
 type Alert = { test_point: string; title: string; channel: string; observed: number; detail: string; t_ns: number; text: string };
 type Ev = { t: number; level: string; text: string };
 type Program = { id: string; name: string; my_role: string | null };
 
-const KIND_LABEL: Record<string, string> = { push: "HTTP push", mavlink_udp: "MAVLink UDP", opensky: "ADS-B · OpenSky", replay: "Replay" };
-const HEADLINE = ["vehicle_local_position.z", "VFR_HUD.alt", "GLOBAL_POSITION_INT.relative_alt", "vehicle_attitude.roll_deg", "battery_status.voltage_v"];
+const KIND_LABEL: Record<string, string> = { push: "HTTP push", mavlink_udp: "MAVLink UDP", nmea_udp: "NMEA 0183 UDP", opensky: "ADS-B · OpenSky", ais_digitraffic: "AIS · Digitraffic", replay: "Replay" };
+const HEADLINE = ["DBT.depth_m", "RMC.sog_kn", "vehicle_local_position.z", "VFR_HUD.alt", "GLOBAL_POSITION_INT.relative_alt", "vehicle_attitude.roll_deg", "battery_status.voltage_v"];
 
 /** One WebSocket per live run. Token goes as the first message (never in the URL). Reconnects while the feed is live. */
 function useLiveStream(runId: string | undefined, onMsg: (m: Msg) => void) {
@@ -135,6 +135,8 @@ function StartFeed({ resp }: { resp?: LiveResp }) {
   const [name, setName] = useState("");
   const [port, setPort] = useState(14550);
   const [bbox, setBbox] = useState("12.80, 77.40, 13.40, 78.00"); // Bengaluru: HAL Airport + Kempegowda (BLR)
+  const [seaBox, setSeaBox] = useState("59.40, 22.50, 60.60, 27.50"); // Gulf of Finland: Helsinki ↔ Tallinn lanes
+  const [nmeaPort, setNmeaPort] = useState(10110);
   const [src, setSrc] = useState("");
   const [speed, setSpeed] = useState(1);
   const [created, setCreated] = useState<Feed | null>(null);
@@ -142,7 +144,8 @@ function StartFeed({ resp }: { resp?: LiveResp }) {
   const runs = useQuery({ queryKey: ["runs", program], enabled: !!program && kind === "replay", queryFn: () => api<Run[]>(`/programs/${program}/runs`) });
   const start = useMutation({
     mutationFn: () => api<Feed>(`/programs/${program}/live`, { method: "POST", body: JSON.stringify({
-      kind, name, ...(kind === "mavlink_udp" ? { port } : {}), ...(kind === "opensky" ? { bbox: bbox.split(",").map(Number) } : {}),
+      kind, name, ...(kind === "mavlink_udp" ? { port } : {}), ...(kind === "nmea_udp" ? { port: nmeaPort } : {}),
+      ...(kind === "opensky" ? { bbox: bbox.split(",").map(Number) } : {}), ...(kind === "ais_digitraffic" ? { bbox: seaBox.split(",").map(Number) } : {}),
       ...(kind === "replay" ? { source_run_id: src, speed } : {}) }) }),
     onSuccess: (f) => { qc.invalidateQueries({ queryKey: ["live"] }); setCreated(f); if (f.source.kind !== "push") go(`/live/${f.id}`); },
     onError: (e) => toast(e.message, "err"),
@@ -157,10 +160,14 @@ function StartFeed({ resp }: { resp?: LiveResp }) {
         <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Source">
           <option value="mavlink_udp">MAVLink UDP: vehicle, QGC, MAVProxy, SITL</option>
           <option value="push">HTTP push: Telegraf, LabVIEW, Node-RED, scripts</option>
+          <option value="nmea_udp">NMEA 0183 UDP: vessel instruments, OpenCPN, Signal K, AIS receiver</option>
           <option value="opensky">ADS-B air picture (OpenSky)</option>
+          <option value="ais_digitraffic">AIS ship traffic (Digitraffic, Baltic)</option>
           <option value="replay">Replay a recorded run in real time</option>
         </select>
         {kind === "mavlink_udp" && <input type="number" min={resp?.mavlink_ports[0]} max={resp?.mavlink_ports[1]} value={port} onChange={(e) => setPort(Number(e.target.value))} aria-label="UDP port" style={{ width: 110 }} />}
+        {kind === "nmea_udp" && <input type="number" min={resp?.nmea_ports[0]} max={resp?.nmea_ports[1]} value={nmeaPort} onChange={(e) => setNmeaPort(Number(e.target.value))} aria-label="NMEA UDP port" style={{ width: 110 }} />}
+        {kind === "ais_digitraffic" && <input value={seaBox} onChange={(e) => setSeaBox(e.target.value)} placeholder="lat_min, lon_min, lat_max, lon_max" style={{ width: 260 }} aria-label="Sea area" />}
         {kind === "opensky" && <input value={bbox} onChange={(e) => setBbox(e.target.value)} placeholder="lat_min, lon_min, lat_max, lon_max" style={{ width: 260 }} aria-label="Bounding box" />}
         {kind === "replay" && <>
           <select value={src} onChange={(e) => setSrc(e.target.value)} aria-label="Run to replay"><option value="">Run to replay…</option>
@@ -171,6 +178,7 @@ function StartFeed({ resp }: { resp?: LiveResp }) {
         <button className="btn" disabled={start.isPending || (kind === "replay" && !src)}>Start feed</button>
       </form>
       {kind === "mavlink_udp" && <p className="muted small">Then forward telemetry to <span className="mono">udp://&lt;this-server&gt;:{port}</span>. QGC: Application Settings → MAVLink → forwarding · MAVProxy: <span className="mono">--out=udp:&lt;server&gt;:{port}</span> · PX4 SITL: <span className="mono">mavlink start -o {port} -t &lt;server&gt;</span></p>}
+      {kind === "nmea_udp" && <p className="muted small">Then send NMEA 0183 / AIS sentences to <span className="mono">udp://&lt;this-server&gt;:{nmeaPort}</span>. OpenCPN: Options → Connections → add network output (UDP) · Signal K: NMEA 0183 TCP/UDP server → forward · AIS receivers (rtl-ais, dAISy): UDP output.</p>}
       {created?.source.kind === "push" && <PushHelp feed={created} />}
     </section>
   );
@@ -247,7 +255,7 @@ export function LiveView({ id }: { id: string }) {
   // live: stats aren't final yet, so treat every streamed channel as a signal; show the Flight plots unless asked
   const allPanels = useMemo(() => resolvePanels(all.map((c) => ({ ...c, v_min: 0, v_max: 1, sample_count: 10 }))), [all]);
   const [allPlots, setAllPlots] = useState(false);
-  const flight = allPanels.filter((p) => p.group === "Flight");
+  const flight = allPanels.filter((p) => p.group === "Motion");
   const panels = allPlots || !flight.length ? allPanels : flight;
 
   const latest = Math.max(0, ...Object.values(bufs.current).map((b) => b.t[b.t.length - 1] ?? 0));
@@ -320,7 +328,7 @@ export function LiveView({ id }: { id: string }) {
           {flight.length > 0 && flight.length < allPanels.length && (
             <button className="plot-group-head" onClick={() => setAllPlots((v) => !v)}>
               <span className="chev">{allPlots ? "\u25BE" : "\u25B8"}</span>
-              <b>{allPlots ? "All plots" : "Flight plots"}</b>
+              <b>{allPlots ? "All plots" : "Motion plots"}</b>
               <span className="muted small">{allPlots ? `${allPanels.length} plots · show Flight only` : `${allPanels.length - flight.length} more: attitude, sensors, power`}</span>
             </button>
           )}

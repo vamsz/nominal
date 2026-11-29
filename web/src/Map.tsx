@@ -3,11 +3,11 @@ import { useEffect, useRef, useState } from "react";
 
 import { api } from "./auth";
 
-export type Track = { id: string; name: string; kind: "vehicle" | "aircraft" | "feed"; source: string; t: number[]; lat: number[]; lon: number[]; alt: number[] };
+export type Track = { id: string; name: string; kind: "vehicle" | "aircraft" | "vessel" | "feed"; source: string; t: number[]; lat: number[]; lon: number[]; alt: number[] };
 type TracksResp = { t_start: number | null; status: string; tracks: Track[] };
 type Cesium = typeof import("@cesium/engine");
 
-const COLOR = { vehicle: "#0a84ff", aircraft: "#ff9f0a", feed: "#30d158" };
+const COLOR = { vehicle: "#338ced", aircraft: "#e76624", vessel: "#00a888", feed: "#d28e05" };
 
 // Lazy: Cesium is large; only pages with a map pay for it. Static runtime + offline imagery live at /cesium/.
 let cesium: Promise<Cesium> | null = null;
@@ -70,35 +70,45 @@ export function TrackMap({ runIds, live, windowS, height = 360 }: { runIds: stri
     const v = viewer.current, Cs = C.current;
     if (!ready || !v || !Cs) return;
     v.entities.removeAll();
-    if (all.length) { // range grid under the tracks: 10 cells across, so distances read at any scale
-      const lats = all.flatMap((t) => t.lat), lons = all.flatMap((t) => t.lon);
-      const pad = Math.max(Math.max(...lats) - Math.min(...lats), Math.max(...lons) - Math.min(...lons)) * 0.4 + 0.0002;
+    const lats = all.flatMap((t) => t.lat), lons = all.flatMap((t) => t.lon);
+    const span = all.length ? Math.max(Math.max(...lats) - Math.min(...lats), Math.max(...lons) - Math.min(...lons)) : 0;
+    if (all.length && span < 5) { // range grid: a local-area aid (feeds spread over continents get the bare globe)
+      const pad = span * 0.4 + 0.0002;
+      const clampLat = (x: number) => Math.max(-89.9, Math.min(89.9, x)), clampLon = (x: number) => Math.max(-180, Math.min(180, x));
       v.entities.add({ rectangle: {
-        coordinates: Cs.Rectangle.fromDegrees(Math.min(...lons) - pad, Math.min(...lats) - pad, Math.max(...lons) + pad, Math.max(...lats) + pad),
+        coordinates: Cs.Rectangle.fromDegrees(clampLon(Math.min(...lons) - pad), clampLat(Math.min(...lats) - pad), clampLon(Math.max(...lons) + pad), clampLat(Math.max(...lats) + pad)),
         material: new Cs.GridMaterialProperty({ color: Cs.Color.WHITE.withAlpha(0.22), cellAlpha: 0.04, lineCount: new Cs.Cartesian2(10, 10), lineThickness: new Cs.Cartesian2(1, 1) }),
       } });
     }
     for (const tr of all) {
       const color = Cs.Color.fromCssColorString(COLOR[tr.kind]);
       const pos = Cs.Cartesian3.fromDegreesArrayHeights(tr.lon.flatMap((lo, i) => [lo, tr.lat[i], tr.alt[i]]));
-      if (pos.length > 1) v.entities.add({ polyline: { positions: pos, width: 2, material: color } });
+      if (pos.length > 1) v.entities.add({ polyline: { positions: pos, width: tr.kind === "vehicle" ? 2.5 : 1.5, material: color } });
       const n = tr.t.length - 1;
       v.entities.add({
         position: Cs.Cartesian3.fromDegrees(tr.lon[n], tr.lat[n], tr.alt[n]),
-        point: { pixelSize: 9, color, outlineColor: Cs.Color.BLACK, outlineWidth: 1.5 },
-        label: { text: `${tr.name}  ${Math.round(tr.alt[n])} m`, font: "bold 13px Arial, sans-serif", fillColor: Cs.Color.WHITE,
+        point: { pixelSize: tr.kind === "vehicle" ? 10 : 6, color, outlineColor: Cs.Color.BLACK, outlineWidth: 1.5 },
+        label: { show: all.length <= 25 || tr.kind === "vehicle", // a busy sea lane: points, not 200 overlapping labels
+          text: tr.kind === "vessel" ? tr.name : `${tr.name}  ${Math.round(tr.alt[n])} m`, font: "bold 13px Arial, sans-serif", fillColor: Cs.Color.WHITE,
           showBackground: true, backgroundPadding: new Cs.Cartesian2(7, 4), backgroundColor: Cs.Color.fromCssColorString("rgba(0,0,0,0.6)"), pixelOffset: new Cs.Cartesian2(10, -12),
           horizontalOrigin: Cs.HorizontalOrigin.LEFT },
       });
     }
-    if (!framed.current && all.length) {
+    if (!framed.current && all.length && results.every((r) => !r.isLoading)) { // frame once every feed has answered
       framed.current = true;
-      const pts = all.flatMap((tr) => tr.lon.map((lo, i) => Cs.Cartesian3.fromDegrees(lo, tr.lat[i], tr.alt[i])));
-      const sphere = Cs.BoundingSphere.fromPoints(pts);
-      v.camera.flyToBoundingSphere(sphere, { duration: 0, offset: new Cs.HeadingPitchRange(0, -0.55, Math.max(sphere.radius * 4.5, 120)) });
+      fit();
     }
     v.scene.requestRender();
   }, [ready, JSON.stringify(all.map((t) => [t.key, t.t.length, t.t[t.t.length - 1]]))]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function fit() {
+    const v = viewer.current, Cs = C.current;
+    if (!v || !Cs || !all.length) return;
+    const pts = all.flatMap((tr) => tr.lon.map((lo, i) => Cs.Cartesian3.fromDegrees(lo, tr.lat[i], tr.alt[i])));
+    const sphere = Cs.BoundingSphere.fromPoints(pts);
+    v.camera.flyToBoundingSphere(sphere, { duration: 0, offset: new Cs.HeadingPitchRange(0, -0.55, Math.max(sphere.radius * 4.5, 120)) });
+    v.scene.requestRender();
+  }
 
   // follow the plot cursor
   useEffect(() => {
@@ -116,7 +126,8 @@ export function TrackMap({ runIds, live, windowS, height = 360 }: { runIds: stri
     return () => window.removeEventListener("redline:cursor", onCursor);
   });
 
-  const counts = { vehicle: all.filter((t) => t.kind === "vehicle").length, aircraft: all.filter((t) => t.kind === "aircraft").length, feed: all.filter((t) => t.kind === "feed").length };
+  const counts = { vehicle: all.filter((t) => t.kind === "vehicle").length, aircraft: all.filter((t) => t.kind === "aircraft").length,
+    vessel: all.filter((t) => t.kind === "vessel").length, feed: all.filter((t) => t.kind === "feed").length };
   return (
     <div className="glass card map-card">
       <div className="chart-title">
@@ -124,8 +135,10 @@ export function TrackMap({ runIds, live, windowS, height = 360 }: { runIds: stri
         <span className="muted small">
           {counts.vehicle > 0 && <><span className="sw" style={{ background: COLOR.vehicle }} /> vehicle </>}
           {counts.aircraft > 0 && <><span className="sw" style={{ background: COLOR.aircraft }} /> {counts.aircraft} aircraft </>}
+          {counts.vessel > 0 && <><span className="sw" style={{ background: COLOR.vessel }} /> {counts.vessel} ships </>}
           {counts.feed > 0 && <><span className="sw" style={{ background: COLOR.feed }} /> {counts.feed} feed </>}
           {!all.length && (results.some((r) => r.isLoading) ? "loading positions…" : "no position data yet")}
+          {all.length > 0 && <button className="btn ghost small map-fit" onClick={fit}>Fit all</button>}
         </span>
       </div>
       {error ? <p className="muted small">{error}</p> : <div ref={el} className="map" style={{ height }} data-tracks={all.length} />}

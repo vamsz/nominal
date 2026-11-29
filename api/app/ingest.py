@@ -23,7 +23,9 @@ class IngestError(ValueError):
 def store_run(db: Session, *, org_id: uuid.UUID, program_id: uuid.UUID, user_id: uuid.UUID, filename: str, fileobj,
               name: str = "", dbc_bytes: bytes | None = None, source: dict | None = None) -> tuple[Run, bool]:
     """Returns (run, duplicate). fileobj must be seekable (UploadFile spool or temp file)."""
-    fmt = parsers.detect(filename)
+    head = fileobj.read(4096)
+    fileobj.seek(0)
+    fmt = parsers.detect(filename, head)
     if fmt is None:
         raise IngestError(415, f"unsupported file type; supported: {', '.join(sorted(parsers.FORMATS))}")
     if fmt in parsers.NEEDS_DBC and not dbc_bytes:
