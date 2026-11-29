@@ -149,7 +149,8 @@ def system_status(c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
 
 @app.get("/me")
 def me(c: Ctx = Depends(ctx)):
-    return {"id": c.user.id, "email": c.user.email, "name": c.user.name, "org": c.org.slug, "roles": sorted(c.roles)}
+    return {"id": c.user.id, "email": c.user.email, "name": c.user.name, "org": c.org.slug, "roles": sorted(c.roles),
+            "classification": os.environ.get("CLASSIFICATION", "UNCLASSIFIED")}
 
 
 @app.post("/me/login", status_code=204)

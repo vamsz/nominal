@@ -37,12 +37,12 @@ test("flight report + live ops: replay a real flight live, push feed, stop & sav
   await expect(page.locator(".chart", { hasText: "Raw acceleration" })).toBeVisible();
   await expectNoHorizontalScroll(page);
   await shot(page, "flight-report");
-  await page.getByRole("button", { name: "Channels" }).click();
+  await page.getByRole("button", { name: "Channels", exact: true }).click();
   await expect(page.locator(".chan-list")).toBeVisible();
 
   // Replay it as a live feed from the Live page
   await page.goto("/#/live");
-  await page.getByLabel("Program").selectOption({ label: name });
+  await page.getByLabel("Program", { exact: true }).selectOption({ label: name });
   await page.getByLabel("Source").selectOption("replay");
   const [src] = await api<{ id: string }[]>(page, `/programs/${prog.id}/runs`);
   await page.getByLabel("Run to replay").selectOption(src.id);

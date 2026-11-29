@@ -203,6 +203,25 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
   const execs = useExecutions(r?.id);
   const [viewPick, setView] = useState<"report" | "channels" | null>(null);
   const view = viewPick ?? (hasReport && !params.get("ch") && !params.get("t0") ? "report" : "channels");
+  const compareRef = useRef<HTMLSelectElement>(null);
+  useEffect(() => { // Z reset zoom · ←/→ pan a quarter window · C compare
+    const on = (e: globalThis.KeyboardEvent) => {
+      if ((e.target as HTMLElement).closest("input, textarea, select") || e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase(), dur = r?.duration_s ?? 0;
+      if (k === "z") setRange(null);
+      if (k === "c") compareRef.current?.focus();
+      if ((k === "arrowleft" || k === "arrowright") && dur) {
+        e.preventDefault();
+        setRange((cur) => {
+          const [a, b] = cur ?? [0, dur], w = b - a, step = (k === "arrowright" ? 1 : -1) * w / 4;
+          const a2 = Math.max(0, Math.min(dur - w, a + step));
+          return [a2, a2 + w];
+        });
+      }
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, [r?.duration_s]);
 
   return (
     <>
@@ -225,7 +244,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
             {workbooks.data?.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
           </select>
           {selected.length > 0 && <button className="btn ghost small" onClick={() => { const n = prompt("Workbook name"); if (n?.trim()) saveWb.mutate(n.trim()); }}>Save view</button>}
-          <select value={compareId} onChange={(e) => setCompareId(e.target.value)} title="Overlay another run (channels matched by name)">
+          <select ref={compareRef} value={compareId} onChange={(e) => setCompareId(e.target.value)} title="Overlay another run (channels matched by name) · C">
             <option value="">Compare with…</option>
             {siblings.data?.filter((x) => x.id !== id && x.status === "ready").map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
           </select>

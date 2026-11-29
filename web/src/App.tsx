@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FormEvent, useRef } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { Assets } from "./Assets";
 import { api, oidc } from "./auth";
@@ -41,6 +41,18 @@ function SignIn() {
   );
 }
 
+// Classification marking colours follow common practice (green unclassified … red secret); text always says it.
+const MARKING: Record<string, string> = { UNCLASSIFIED: "#0aac23", RESTRICTED: "#d28e05", CONFIDENTIAL: "#338ced", SECRET: "#dc3c3d", "TOP SECRET": "#e76624" };
+
+function Banner({ text }: { text?: string }) {
+  if (!text) return null;
+  const color = MARKING[Object.keys(MARKING).sort((a, b) => b.length - a.length).find((k) => text.toUpperCase().startsWith(k)) ?? ""] ?? "#8e8e93";
+  return <div className="banner" style={{ background: color }} role="note" aria-label={`Classification: ${text}`}>{text}</div>;
+}
+
+const SHORTCUTS: [string, string][] = [["/", "Search runs, channels, assets"], ["Z", "Reset zoom (run page)"], ["\u2190 \u2192", "Pan the time window"],
+  ["C", "Compare with another run"], ["?", "Show this help"], ["Esc", "Close"]];
+
 function Logo() {
   return (
     <a className="logo" href="#/">REDline</a>
@@ -76,13 +88,26 @@ function Shell() {
   const NavLink = ({ to, children }: { to: string; children: string }) =>
     <a href={`#/${to}`} className={section === to ? "active" : ""}>{children}</a>;
 
+  const [help, setHelp] = useState(false);
+  useEffect(() => { // global shortcuts (ignored while typing)
+    const on = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (el.closest("input, textarea, select, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "/") { e.preventDefault(); window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true })); }
+      if (e.key === "?") setHelp((h) => !h);
+      if (e.key === "Escape") setHelp(false);
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
+  const currentProgram = page === "programs" && id ? id : "";
+
   return (
+    <div className="app">
+    <Banner text={me.data?.classification} />
     <div className="shell">
       <aside className="glass sidebar">
         <Logo />
-        <button className="search-btn" onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))}>
-          <span>Search</span><kbd>Ctrl K</kbd>
-        </button>
         <nav>
           <div className="nav-label">Workspace</div>
           <NavLink to="">Home</NavLink>
@@ -102,6 +127,17 @@ function Shell() {
           <button className="btn ghost small" onClick={() => oidc.signoutRedirect()}>Sign out</button>
         </div>
       </aside>
+      <div className="main-col">
+      <div className="topbar">
+        <select className="prog-switch" value={currentProgram} onChange={(e) => e.target.value && go(`/programs/${e.target.value}`)} aria-label="Switch program">
+          <option value="">Program…</option>
+          {programs.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+        <button className="search-btn" onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))}>
+          <span>Search runs, channels, assets</span><kbd>/</kbd>
+        </button>
+        <button className="btn ghost small" onClick={() => setHelp(true)} title="Keyboard shortcuts">?</button>
+      </div>
       <main key={route.join("/")}>
         {!page && <Home me={me.data} />}
         {page === "programs" && !id && <Programs me={me.data} programs={programs.data} loading={programs.isLoading} />}
@@ -118,9 +154,19 @@ function Shell() {
           <div className="empty glass card"><h2>Not found</h2><p className="muted">No page at #/{route.join("/")}. <a href="#/">Go home</a></p></div>
         )}
       </main>
+      </div>
       <Palette />
       <Analyst />
       <Toasts />
+      {help && (
+        <div className="help-overlay" onClick={() => setHelp(false)}>
+          <div className="glass card help" onClick={(e) => e.stopPropagation()}>
+            <h3>Keyboard shortcuts</h3>
+            {SHORTCUTS.map(([k, d]) => <div key={k} className="help-row"><kbd>{k}</kbd><span>{d}</span></div>)}
+          </div>
+        </div>
+      )}
+    </div>
     </div>
   );
 }

@@ -65,7 +65,8 @@ p { margin: 0 0 8px; }
 .card { border-radius: var(--r); padding: 20px 22px; margin-bottom: 16px; min-width: 0; }
 
 /* ---------- shell ---------- */
-.shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 20px; height: 100%; padding: 14px; }
+.app { display: flex; flex-direction: column; height: 100%; }
+.shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 20px; flex: 1; min-height: 0; padding: 14px; }
 .sidebar {
   border-radius: 22px; padding: 22px 12px 14px; display: flex; flex-direction: column; gap: 18px;
   position: sticky; top: 14px; height: calc(100vh - 28px); background: rgba(255, 255, 255, 0.03);
@@ -392,3 +393,15 @@ a.stat:hover { background: var(--glass-hover); }
 .chev { width: 12px; color: var(--ink-2); }
 
 .map-fit { margin-left: 10px; padding: 3px 10px; }
+
+/* ---------- shell: classification banner, top bar, shortcuts ---------- */
+.banner { text-align: center; font: 700 11px/20px var(--sans); letter-spacing: 0.14em; color: #fff; text-transform: uppercase; flex: none; }
+.main-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.topbar { display: flex; gap: 10px; align-items: center; padding: 2px 6px 10px; }
+.topbar .search-btn { flex: 1; max-width: 520px; margin: 0; }
+.prog-switch { max-width: 240px; }
+.main-col main { flex: 1; }
+.help-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); display: grid; place-items: center; z-index: 60; }
+.help { min-width: 360px; display: grid; gap: 8px; }
+.help-row { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 12px; }
+.help-row kbd, .search-btn kbd { font: 12px var(--mono); padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--glass); }
