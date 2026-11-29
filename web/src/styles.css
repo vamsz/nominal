@@ -94,6 +94,10 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 .tile-title { font-weight: 600; font-size: 15px; }
 .tile-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
 
+.notice { border-left: 3px solid var(--accent); display: grid; gap: 6px; }
+.notice p { margin: 0; }
+.secret { font-family: var(--mono); font-size: 15px; padding: 8px 12px; border-radius: 10px; background: rgba(11, 13, 16, 0.06); user-select: all; }
+
 .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 500; background: rgba(11, 13, 16, 0.06); text-transform: capitalize; }
 
 table { width: 100%; border-collapse: collapse; margin-top: 8px; }

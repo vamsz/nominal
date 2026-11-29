@@ -12,9 +12,12 @@
 - Web: OIDC PKCE sign-in, programs, members, audit log; iOS glass theme; fonts vendored
 - Tests: 6 pass locally (sqlite) + append-only trigger test on Postgres in CI
 - ✅ Verified end-to-end on Docker (`python deploy/smoke.py`): real Keycloak PKCE login → create program → add member → RBAC 403s → audit rows with IP → CSV export; Postgres rejects DELETE on audit_log
+- Invite-only accounts (like Nominal): Org Admin → People → Invite; API creates the Keycloak user via service account (org group + role); emails a set-password link if SMTP exists, else one-time temp password + forced change at first login; invitees can be added to programs before first sign-in; audited
 - MinIO image: Docker Hub/Quay images are gone (MinIO stopped publishing in 2025) → using `cgr.dev/chainguard/minio`
 
 ### Next
+- Custom Keycloak login theme in the glass look (currently Keycloak default)
+- Deactivate user / change org role from People page
 - Per-dataset grants table — lands with P1 datasets/runs (nothing to grant on yet)
 - `sdk/` (Python SDK) — start in P1 once there are data endpoints; `edge/` in P7
 - P1: chunked upload → MinIO → worker → ClickHouse

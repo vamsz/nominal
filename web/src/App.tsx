@@ -7,9 +7,12 @@ type Me = { id: string; email: string; name: string; org: string; roles: string[
 type Program = { id: string; name: string; description: string; created_at: string; my_role: string | null };
 type Member = { user_id: string; email: string; name: string; role: string };
 type Audit = { id: number; at: string; actor_email: string; action: string; target_type: string; target_id: string; ip: string; detail: object };
-type View = { page: "programs" } | { page: "program"; id: string } | { page: "audit" };
+type OrgUser = { id: string; email: string; name: string; created_at: string };
+type Invited = OrgUser & { role: string; temporary_password: string | null };
+type View = { page: "programs" } | { page: "program"; id: string } | { page: "people" } | { page: "audit" };
 
 const MEMBER_ROLES = ["program_lead", "test_engineer", "analyst", "external_viewer"];
+const ORG_ROLES = ["analyst", "test_engineer", "program_lead", "external_viewer", "org_admin"];
 const label = (r: string) => r.replace(/_/g, " ");
 
 export function App({ signedIn }: { signedIn: boolean }) {
@@ -49,7 +52,8 @@ function Shell() {
       <aside className="glass sidebar">
         <Logo />
         <nav>
-          <a className={view.page !== "audit" ? "active" : ""} onClick={() => setView({ page: "programs" })}>Programs</a>
+          <a className={view.page === "programs" || view.page === "program" ? "active" : ""} onClick={() => setView({ page: "programs" })}>Programs</a>
+          {isAdmin && <a className={view.page === "people" ? "active" : ""} onClick={() => setView({ page: "people" })}>People</a>}
           {isAdmin && <a className={view.page === "audit" ? "active" : ""} onClick={() => setView({ page: "audit" })}>Audit log</a>}
         </nav>
         <div className="me">
@@ -61,6 +65,7 @@ function Shell() {
       <main>
         {view.page === "programs" && <Programs me={me.data} open={(id) => setView({ page: "program", id })} />}
         {view.page === "program" && <ProgramDetail id={view.id} back={() => setView({ page: "programs" })} />}
+        {view.page === "people" && <People />}
         {view.page === "audit" && <AuditLog />}
       </main>
     </div>
@@ -170,6 +175,71 @@ function ProgramDetail({ id, back }: { id: string; back: () => void }) {
                 <td className="right">
                   {canManage && <button className="btn ghost small" onClick={() => remove.mutate(m.user_id)}>Remove</button>}
                 </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    </>
+  );
+}
+
+function People() {
+  const qc = useQueryClient();
+  const users = useQuery({ queryKey: ["users"], queryFn: () => api<OrgUser[]>("/users") });
+  const invite = useMutation({
+    mutationFn: (body: Record<string, string>) => api<Invited>("/users/invite", { method: "POST", body: JSON.stringify(body) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["users"] }),
+  });
+
+  function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    invite.mutate(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>);
+    e.currentTarget.reset();
+  }
+
+  const done = invite.data;
+  return (
+    <>
+      <header className="page-head">
+        <h2>People</h2>
+        <span className="muted">Invite-only · no public sign-up</span>
+      </header>
+      <form className="glass card row" onSubmit={submit}>
+        <input name="email" type="email" placeholder="name@org.in" required />
+        <input name="first_name" placeholder="First name" required maxLength={100} />
+        <input name="last_name" placeholder="Last name" maxLength={100} />
+        <select name="role" defaultValue="analyst">
+          {ORG_ROLES.map((r) => <option key={r} value={r}>{label(r)}</option>)}
+        </select>
+        <button className="btn primary" disabled={invite.isPending}>Invite</button>
+      </form>
+      {invite.error && <p className="error">{invite.error.message}</p>}
+      {done && (
+        <div className="glass card notice">
+          <strong>{done.email} invited as {label(done.role)}.</strong>
+          {done.temporary_password ? (
+            <>
+              <p className="muted">One-time password — share it securely. Shown only once; they must set a new password at first sign-in.</p>
+              <div className="row">
+                <code className="secret">{done.temporary_password}</code>
+                <button className="btn ghost small" onClick={() => navigator.clipboard.writeText(done.temporary_password!)}>Copy</button>
+              </div>
+            </>
+          ) : (
+            <p className="muted">They've been emailed a link to set their password (valid 72 h).</p>
+          )}
+        </div>
+      )}
+      <section className="glass card">
+        <table>
+          <thead><tr><th>Name</th><th>Email</th><th>Added</th></tr></thead>
+          <tbody>
+            {users.data?.map((u) => (
+              <tr key={u.id}>
+                <td>{u.name}</td>
+                <td className="mono">{u.email}</td>
+                <td className="mono small">{new Date(u.created_at).toLocaleDateString()}</td>
               </tr>
             ))}
           </tbody>

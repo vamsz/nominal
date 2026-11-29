@@ -10,7 +10,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def login(user, pw):
+def login(user, pw, new_pw=None):
     jar = http.cookiejar.CookieJar()
     op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), NoRedirect)
     verifier = secrets.token_urlsafe(48)
@@ -21,11 +21,19 @@ def login(user, pw):
     page = op.open(f"{KC}/auth?{q}").read().decode()
     for c in jar: c.secure = False  # browsers treat localhost as secure; urllib does not
     action = html.unescape(re.search(r'action="([^"]+)"', page).group(1))
-    try:
-        op.open(action, urllib.parse.urlencode({"username": user, "password": pw}).encode())
-        sys.exit("login did not redirect")
-    except urllib.error.HTTPError as e:
-        loc = e.headers["location"]
+    form = {"username": user, "password": pw}
+    for _ in range(2):  # 2nd pass = Keycloak's forced "update password" page for invited users
+        try:
+            page = op.open(action, urllib.parse.urlencode(form).encode()).read().decode()
+        except urllib.error.HTTPError as e:
+            loc = e.headers["location"]
+            if loc.startswith(APP):
+                break
+            page = op.open(loc).read().decode()  # redirected to a Keycloak required-action page
+        if not new_pw or "password-new" not in page:
+            sys.exit(f"login failed for {user}")
+        action = html.unescape(re.search(r'action="([^"]+)"', page).group(1))
+        form = {"password-new": new_pw, "password-confirm": new_pw}
     code = urllib.parse.parse_qs(urllib.parse.urlparse(loc).query)["code"][0]
     tok = json.load(op.open(f"{KC}/token", urllib.parse.urlencode({
         "grant_type": "authorization_code", "client_id": "pariksha-web", "code": code,
@@ -63,3 +71,13 @@ print("audit (latest 8):")
 for a in audit[:8]:
     print(f"  {a['at'][:19]}  {a['actor_email']:<18} {a['action']:<20} ip={a['ip']}")
 print("csv export:", call(admin, "GET", "/audit/export.csv")[0])
+
+# invite-only onboarding: admin invites → invitee signs in with temp password → forced to set a new one
+email = f"invitee-{secrets.token_hex(3)}@demo.in"
+s, inv = call(admin, "POST", "/users/invite", {"email": email, "first_name": "New", "last_name": "Hire", "role": "analyst"})
+print("invite:", s, {k: inv[k] for k in ("email", "role")} if s == 201 else inv,
+      "| temp password issued" if s == 201 and inv["temporary_password"] else "| emailed")
+print("lead invites (expect 403):", call(lead, "POST", "/users/invite", {**{"email": "x@demo.in"}, "first_name": "x", "role": "analyst"})[0])
+print("re-invite same email (expect 409):", call(admin, "POST", "/users/invite", {"email": email, "first_name": "x", "role": "analyst"})[0])
+newbie = login(email, inv["temporary_password"], new_pw="Str0ng-" + secrets.token_hex(6))
+print("invitee /me:", call(newbie, "GET", "/me")[1])

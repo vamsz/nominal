@@ -9,6 +9,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from . import keycloak
 from .auth import Ctx, ctx
 from .db import get_db
 from .models import AuditLog, Program, ProgramMember, User
@@ -26,6 +27,13 @@ class ProgramIn(BaseModel):
 class MemberIn(BaseModel):
     email: EmailStr
     role: MemberRole
+
+
+class InviteIn(BaseModel):
+    email: EmailStr
+    first_name: str = Field(min_length=1, max_length=100)
+    last_name: str = Field("", max_length=100)
+    role: Literal["org_admin", "program_lead", "test_engineer", "analyst", "external_viewer"]
 
 
 # ---------- health ----------
@@ -53,6 +61,32 @@ def login(c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
     """Web calls this right after the OIDC redirect so logins land in our audit log."""
     c.audit(db, "auth.login", "user", c.user.id)
     db.commit()
+
+
+# ---------- users (invite-only) ----------
+
+@app.get("/users")
+def list_users(c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    c.require("org_admin")
+    users = db.scalars(select(User).where(User.org_id == c.org.id).order_by(User.email))
+    return [{"id": u.id, "email": u.email, "name": u.name, "created_at": u.created_at} for u in users]
+
+
+@app.post("/users/invite", status_code=201)
+def invite_user(body: InviteIn, c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    c.require("org_admin")
+    email = body.email.lower()
+    try:
+        kc_id, temp_pw = keycloak.invite(email, body.first_name, body.last_name, body.role, c.org.slug)
+    except keycloak.Conflict:
+        raise HTTPException(409, "an account with this email already exists") from None
+    # Pre-provision so they can be added to programs before first sign-in (sub = Keycloak user id).
+    u = User(org_id=c.org.id, sub=kc_id, email=email, name=f"{body.first_name} {body.last_name}".strip())
+    db.add(u)
+    db.flush()
+    c.audit(db, "user.invite", "user", u.id, email=email, role=body.role, emailed=temp_pw is None)
+    db.commit()
+    return {"id": u.id, "email": email, "name": u.name, "role": body.role, "temporary_password": temp_pw}
 
 
 # ---------- programs ----------
@@ -120,10 +154,10 @@ def _can_manage(c: Ctx, role: str | None):
 def add_member(program_id: uuid.UUID, body: MemberIn, c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
     p, role = _program(db, c, program_id)
     _can_manage(c, role)
-    # Same-org only. User must have signed in once (provisioned from Keycloak).
-    u = db.scalar(select(User).where(User.org_id == c.org.id, User.email == body.email))
+    # Same-org only. Users exist once invited (or after first sign-in).
+    u = db.scalar(select(User).where(User.org_id == c.org.id, User.email == body.email.lower()))
     if u is None:
-        raise HTTPException(404, "user not found in your org (they must sign in once first)")
+        raise HTTPException(404, "user not found in your org — invite them first (People page)")
     m = db.get(ProgramMember, (p.id, u.id))
     if m:
         m.role = body.role

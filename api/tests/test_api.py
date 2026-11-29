@@ -90,3 +90,42 @@ def test_audit_log_is_append_only_in_db(client, as_user, org):
     for sql in ("UPDATE audit_log SET action='x'", "DELETE FROM audit_log", "TRUNCATE audit_log"):
         with engine.connect() as c, pytest.raises(DBAPIError, match="append-only"):
             c.execute(text(sql))
+
+
+def test_invite_only_accounts(client, as_user, org, monkeypatch):
+    from app import keycloak
+    calls = []
+
+    def fake_invite(email, first, last, role, org_slug):  # real Keycloak path is covered by deploy/smoke.py
+        calls.append((email, role, org_slug))
+        if email == "taken@x.in":
+            raise keycloak.Conflict
+        return f"kc-{org}-new", "temp-pw-123"
+
+    monkeypatch.setattr(keycloak, "invite", fake_invite)
+    admin = as_user(org, "admin", "org_admin")
+    lead = as_user(org, "lead", "program_lead")
+    body = {"email": "New.Person@X.in", "first_name": "New", "last_name": "Person", "role": "analyst"}
+
+    assert client.post("/users/invite", json=body, headers=lead).status_code == 403
+    assert client.get("/users", headers=lead).status_code == 403
+
+    r = client.post("/users/invite", json=body, headers=admin)
+    assert r.status_code == 201, r.text
+    assert r.json()["temporary_password"] == "temp-pw-123"
+    assert calls == [("new.person@x.in", "analyst", org)]  # invited into caller's org only
+    assert "new.person@x.in" in [u["email"] for u in client.get("/users", headers=admin).json()]
+
+    # invited user can be added to a program before ever signing in
+    pid = client.post("/programs", json={"name": "P"}, headers=lead).json()["id"]
+    assert client.post(f"/programs/{pid}/members", json={"email": "new.person@x.in", "role": "analyst"},
+                       headers=lead).status_code == 201
+
+    # on first sign-in (sub = Keycloak id) they land on the same user row
+    t = token(f"kc-{org}-new", "new.person@x.in", org, ["analyst"])
+    assert [p["id"] for p in client.get("/programs", headers={"authorization": f"Bearer {t}"}).json()] == [pid]
+
+    assert client.post("/users/invite", json={**body, "email": "taken@x.in"}, headers=admin).status_code == 409
+    assert client.post("/users/invite", json={**body, "role": "superuser"}, headers=admin).status_code == 422
+    audit = client.get("/audit", headers=admin).json()
+    assert any(a["action"] == "user.invite" and a["detail"]["email"] == "new.person@x.in" for a in audit)
