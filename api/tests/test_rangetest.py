@@ -1,34 +1,38 @@
 """P2 chain end-to-end: requirement → plan → test point + limits → auto checks on ingest (incl. a derived
-channel) → closure sign-off → finding → report. Stores are the in-memory fakes from test_runs."""
+channel) → closure sign-off → finding → report, on a real J1939 capture (2015 Kenworth T660 yard drive with
+hard-braking manoeuvres, Colorado State University). Stores are the in-memory fakes from test_runs."""
+
+from pathlib import Path
 
 import pytest
-from test_runs import _setup, make_testdata, stores  # noqa: F401  (fixture re-export)
+from test_runs import _setup, stores  # noqa: F401  (fixture re-export)
 
 from app import worker
 
+REAL = Path(__file__).resolve().parents[2] / "testdata" / "real"
+SPEED, RPM = "CCVS1.WheelBasedVehicleSpeed", "EEC1.EngineSpeed"
+
 
 @pytest.fixture
-def fire(client, as_user, org, stores, tmp_path):  # noqa: F811
+def fire(client, as_user, org, stores):  # noqa: F811
     lead, pid = _setup(client, as_user, org)
     req = client.post(f"/programs/{pid}/requirements", headers=lead,
-                      json={"code": "REQ-001", "title": "Chamber pressure shall stay below 50 bar"}).json()
+                      json={"code": "REQ-001", "title": "Yard speed shall not exceed 50 km/h"}).json()
     f = client.post(f"/programs/{pid}/formulas", headers=lead,
-                    json={"name": "impulse", "unit": "N·s", "expression": "integral(MotorStatus.Thrust)"})
+                    json={"name": "distance", "unit": "m", "expression": f"integral({SPEED}) / 3.6"})
     assert f.status_code == 201, f.text
-    assert f.json()["inputs"] == ["MotorStatus.Thrust"]
-    plan = client.post(f"/programs/{pid}/test-plans", headers=lead, json={"name": "HX-2 qualification"}).json()
+    assert f.json()["inputs"] == [SPEED]
+    plan = client.post(f"/programs/{pid}/test-plans", headers=lead, json={"name": "T660 yard trials"}).json()
     tp1 = client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={
-        "code": "TP-01", "title": "Nominal burn", "requirement_id": req["id"], "conditions": "Ambient 25 °C",
-        "limits": [{"channel": "MotorStatus.ChamberPressure", "kind": "max", "hi": 50},
-                   {"channel": "impulse", "kind": "max", "hi": 4000}]})  # cumulative: range would flag t=0
+        "code": "TP-01", "title": "Engine within governed band", "requirement_id": req["id"],
+        "conditions": "Industrial block, dry", "limits": [{"channel": RPM, "kind": "range", "lo": 500, "hi": 2100},
+                                                          {"channel": "distance", "kind": "max", "hi": 3000}]})
     assert tp1.status_code == 201, tp1.text
     tp2 = client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={
-        "code": "TP-02", "title": "Nozzle thermal", "limits": [{"channel": "MotorStatus.NozzleTemp", "kind": "max",
-                                                                 "hi": 800}]}).json()
-    log = tmp_path / "fire.log"
-    make_testdata.make_candump(log, 6)
+        "code": "TP-02", "title": "Yard speed limit", "limits": [{"channel": SPEED, "kind": "max", "hi": 50}]}).json()
     run = client.post(f"/programs/{pid}/runs", headers=lead, files={
-        "file": ("fire.log", log.read_bytes()), "dbc": ("m.dbc", make_testdata.DBC.encode())}).json()
+        "file": ("kenworth_t660_drive.log", (REAL / "kenworth_t660_drive.log").read_bytes()),
+        "dbc": ("j1939_demo.dbc", (REAL / "j1939_demo.dbc").read_bytes())}).json()
     worker.ingest(stores.queued[-1])  # ingest → derived channels → checks, automatically
     return {"lead": lead, "pid": pid, "plan": plan, "tp1": tp1.json(), "tp2": tp2, "run": run, "req": req}
 
@@ -37,16 +41,16 @@ def test_auto_checks_on_ingest_with_derived_channel(client, fire):
     lead, run = fire["lead"], fire["run"]
     detail = client.get(f"/runs/{run['id']}", headers=lead).json()
     assert detail["status"] == "ready" and not detail["error"], detail["error"]
-    impulse = next(c for c in detail["channels"] if c["name"] == "impulse")
-    assert impulse["unit"] == "N·s" and impulse["v_max"] == pytest.approx(3600, rel=0.02)  # 1200 N × 3 s
+    dist = next(c for c in detail["channels"] if c["name"] == "distance")
+    assert dist["unit"] == "m" and dist["v_max"] == pytest.approx(2556.7, rel=0.005)  # ∫ wheel speed over the drive
 
     checks = {(c["test_point"], c["limit"]["channel"]): c for c in client.get(f"/runs/{run['id']}/checks",
                                                                                headers=lead).json()}
-    assert checks[("TP-01", "MotorStatus.ChamberPressure")]["passed"] is True
-    assert checks[("TP-01", "impulse")]["passed"] is True
-    nozzle = checks[("TP-02", "MotorStatus.NozzleTemp")]
-    assert nozzle["passed"] is False and nozzle["observed"] == pytest.approx(920)
-    assert nozzle["t0"] == pytest.approx(1.0, abs=0.02) and nozzle["t1"] == pytest.approx(4.0, abs=0.02)
+    assert checks[("TP-01", RPM)]["passed"] is True  # 568.5–1791.25 rpm
+    assert checks[("TP-01", "distance")]["passed"] is True
+    speed = checks[("TP-02", SPEED)]
+    assert speed["passed"] is False and speed["observed"] == 54.6875
+    assert speed["t0"] == pytest.approx(65.33, abs=0.05) and speed["t1"] == pytest.approx(88.13, abs=0.05)
 
     plan = client.get(f"/test-plans/{fire['plan']['id']}", headers=lead).json()
     v = {p["code"]: p["verdicts"][run["id"]] for p in plan["points"]}
@@ -68,12 +72,12 @@ def test_closure_signoff_findings_report(client, as_user, org, fire):
 
     chk = next(c for c in client.get(f"/runs/{run['id']}/checks", headers=lead).json() if c["passed"] is False)
     fnd = client.post(f"/programs/{fire['pid']}/findings", headers=lead, json={
-        "title": "Nozzle over-temperature during burn", "severity": "high", "run_id": run["id"],
+        "title": "Overspeed in the yard before hard-brake run", "severity": "high", "run_id": run["id"],
         "test_point_id": tp2["id"], "check_result_id": chk["id"], "t0": chk["t0"], "t1": chk["t1"]})
     assert fnd.status_code == 201, fnd.text
     fid = fnd.json()["id"]
     assert client.post(f"/programs/{fire['pid']}/findings", json={"title": "x"}, headers=analyst).status_code == 403
-    assert client.post(f"/findings/{fid}/comments", json={"body": "Insulation liner thin at aft end"},
+    assert client.post(f"/findings/{fid}/comments", json={"body": "Reached 54.7 km/h before the ABS stop"},
                        headers=analyst).status_code == 201
     got = client.get(f"/findings/{fid}", headers=lead).json()
     assert got["comments"][0]["author"] == "ana" and got["status"] == "open"
@@ -82,7 +86,7 @@ def test_closure_signoff_findings_report(client, as_user, org, fire):
     assert report.status_code == 200 and report.headers["content-type"].startswith("text/html")
     html = report.text
     for needle in ("REQ-001", "TP-01", "CLOSED", "Witnessed by QA", "TP-02", "FAIL", run["sha256"],
-                   "Nozzle over-temperature during burn"):
+                   "Overspeed in the yard before hard-brake run"):
         assert needle in html, needle
 
     assert client.post(f"/findings/{fid}/resolve", headers=lead).json()["status"] == "resolved"
@@ -101,7 +105,7 @@ def test_limits_formulas_workbooks_validation_and_refresh(client, as_user, org, 
                        json={"channel": "x", "kind": "duration", "hi": 1}).status_code == 422
     before = len(stores.refreshes)
     lim = client.post(f"/test-points/{tp}/limits", headers=lead,
-                      json={"channel": "MotorStatus.Thrust", "kind": "rate", "hi": 1e6})
+                      json={"channel": RPM, "kind": "rate", "hi": 1e6})
     assert lim.status_code == 201 and len(stores.refreshes) > before  # existing runs re-checked
     worker.refresh(stores.refreshes[-1])
     checks = client.get(f"/runs/{fire['run']['id']}/checks", headers=lead).json()
@@ -111,13 +115,12 @@ def test_limits_formulas_workbooks_validation_and_refresh(client, as_user, org, 
         r = client.post(f"/programs/{pid}/formulas", json={"name": "bad", "expression": bad}, headers=lead)
         assert r.status_code == 422, bad
     assert client.post(f"/programs/{pid}/formulas", headers=lead,
-                       json={"name": "impulse", "expression": "MotorStatus.Thrust"}).status_code == 409
+                       json={"name": "distance", "expression": SPEED}).status_code == 409
 
     w = client.post(f"/programs/{pid}/workbooks", headers=lead,
-                    json={"name": "Burn review", "channels": ["MotorStatus.Thrust", "impulse"]})
+                    json={"name": "Yard review", "channels": [SPEED, "distance"]})
     assert w.status_code == 201
-    assert client.get(f"/programs/{pid}/workbooks", headers=lead).json()[0]["channels"] == ["MotorStatus.Thrust",
-                                                                                           "impulse"]
+    assert client.get(f"/programs/{pid}/workbooks", headers=lead).json()[0]["channels"] == [SPEED, "distance"]
     other = as_user(org + "-z", "admin", "org_admin")
     assert client.get(f"/test-plans/{fire['plan']['id']}", headers=other).status_code == 404
     assert client.get(f"/programs/{pid}/formulas", headers=other).status_code == 404

@@ -1,4 +1,5 @@
-"""Real PX4 flight logs (testdata/real, from the official pyulog repo) through parser, ingest and checks."""
+"""Real PX4 hardware logs (testdata/real: pyulog test data + a public PX4 Flight Review flight) through parser,
+ingest and checks."""
 
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,7 +11,7 @@ from app import parsers, worker
 
 REAL = Path(__file__).resolve().parents[2] / "testdata" / "real"
 FLIGHT = REAL / "sample.ulg"
-SITL = REAL / "sample_logging_tagged_and_default_params.ulg"
+HEXA = REAL / "px4_v6x_hexa_flight.ulg"  # Pixhawk 6X hexarotor, review.px4.io
 
 
 def test_real_flight_parses_with_units_and_no_bookkeeping_fields():
@@ -28,9 +29,12 @@ def test_real_metadata_and_events():
     meta = parsers.metadata(str(FLIGHT), "ulog")
     assert meta["info"]["ver_hw"] == "AUAV_X21" and meta["info"]["sys_name"] == "PX4"
     assert any("no barometer found" in e["text"] and e["level"] == "ERROR" for e in meta["events"])
-    sitl = parsers.metadata(str(SITL), "ulog")
-    start = datetime.fromtimestamp((sitl["utc_offset_ns"]) / 1e9, UTC)  # boot time in UTC
-    assert start.date().isoformat() == "2022-04-29"  # matches the log's own file path 2022-04-29/08_45_27.ulg
+    from pyulog import ULog
+
+    hexa = parsers.metadata(str(HEXA), "ulog")
+    assert hexa["info"]["ver_hw"] == "PX4_FMU_V6X"
+    start = datetime.fromtimestamp((ULog(str(HEXA)).start_timestamp * 1000 + hexa["utc_offset_ns"]) / 1e9, UTC)
+    assert start.strftime("%Y-%m-%d %H:%M") == "2026-11-27 08:51"  # same as Flight Review's listing (GPS time)
 
 
 def test_real_flight_end_to_end(client, as_user, org, stores):  # noqa: F811

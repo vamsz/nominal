@@ -1,7 +1,6 @@
-"""Run upload/ingest/query. MinIO + ClickHouse are replaced by in-memory fakes here;
-the real services are exercised end-to-end by deploy/smoke.py."""
+"""Run upload/ingest/query on real recordings (testdata/real). MinIO + ClickHouse are in-memory fakes here;
+the real services are exercised end-to-end by deploy/smoke.py and the Playwright suites."""
 
-import sys
 import uuid
 from pathlib import Path
 
@@ -9,8 +8,7 @@ import pytest
 
 from app import storage, worker
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "testdata"))
-import make_testdata  # noqa: E402
+REAL = Path(__file__).resolve().parents[2] / "testdata" / "real"
 
 
 class FakeStores:
@@ -64,10 +62,8 @@ def stores(monkeypatch):
 
 
 @pytest.fixture
-def ulog(tmp_path):
-    p = tmp_path / "flight.ulg"
-    make_testdata.make_ulog(p, 20)
-    return p.read_bytes()
+def ulog():
+    return (REAL / "sample.ulg").read_bytes()  # genuine PX4 log, AUAV-X2.1
 
 
 def _setup(client, as_user, org):
@@ -95,15 +91,17 @@ def test_upload_ingest_query_flow(client, as_user, org, stores, ulog):
     worker.ingest(stores.queued[0])  # retry is idempotent
     detail = client.get(f"/runs/{run['id']}", headers=lead).json()
     assert detail["status"] == "ready", detail["error"]
-    assert detail["duration_s"] == pytest.approx(19.99, abs=0.02)
+    assert detail["duration_s"] == pytest.approx(181.49, abs=0.01)
     names = {c["name"]: c for c in detail["channels"]}
-    assert len(names) == 6 and len(stores.samples) == 6
+    assert len(names) == 288 and len(stores.samples) == 288
     z = names["vehicle_local_position.z"]
-    assert z["sample_count"] == 2000 and z["v_min"] == pytest.approx(-39.98)  # last sample at 19.99 s
+    assert z["sample_count"] == 678 and z["v_min"] == pytest.approx(0.0935219)  # on the bench: z ≈ 0.1 m
+    acc = names["sensor_combined.accelerometer_m_s2[2]"]
 
-    d = client.get(f"/runs/{run['id']}/data", params={"channels": z["id"], "t0": 1, "t1": 2}, headers=lead).json()
-    t = d["channels"][z["id"]]["t"]
-    assert t[0] == pytest.approx(1.0) and t[-1] == pytest.approx(2.0)  # relative seconds
+    d = client.get(f"/runs/{run['id']}/data", params={"channels": acc["id"], "t0": 113, "t1": 114},
+                   headers=lead).json()
+    t = d["channels"][acc["id"]]["t"]
+    assert t[0] == pytest.approx(113.0, abs=0.005) and t[-1] == pytest.approx(114.0, abs=0.005)  # relative s
 
     audit = [a["action"] for a in client.get("/audit", headers=as_user(org, "admin", "org_admin")).json()]
     assert "run.upload" in audit and "run.ingested" in audit
@@ -111,7 +109,10 @@ def test_upload_ingest_query_flow(client, as_user, org, stores, ulog):
 
 def test_bad_file_marks_run_failed(client, as_user, org, stores):
     lead, pid = _setup(client, as_user, org)
-    run = client.post(f"/programs/{pid}/runs", files={"file": ("x.csv", b"t,a\n0,1\nbanana,2\n")}, headers=lead).json()
+    rows = (REAL / "sample_imu.csv").read_text(encoding="utf-8").splitlines()[:50]
+    rows[2] = "corrupted," + rows[2].split(",", 1)[1]  # real export with one damaged timestamp
+    run = client.post(f"/programs/{pid}/runs", files={"file": ("imu.csv", "\n".join(rows).encode())},
+                      headers=lead).json()
     worker.ingest(stores.queued[0])
     r = client.get(f"/runs/{run['id']}", headers=lead).json()
     assert r["status"] == "failed" and "line 3" in r["error"]
@@ -138,35 +139,34 @@ def test_run_access_control(client, as_user, org, stores, ulog):
     assert client.get(f"/programs/{pid}/runs", headers=outsider).status_code == 404
 
 
-def test_can_upload_requires_and_stores_dbc(client, as_user, org, stores, tmp_path):
+def test_can_upload_requires_and_stores_dbc(client, as_user, org, stores):
     lead, pid = _setup(client, as_user, org)
-    log = tmp_path / "motor.log"
-    make_testdata.make_candump(log, 6)
-    no_dbc = client.post(f"/programs/{pid}/runs", files={"file": ("motor.log", log.read_bytes())}, headers=lead)
+    log = (REAL / "kenworth_t660_drive.log").read_bytes()  # real J1939 truck capture
+    no_dbc = client.post(f"/programs/{pid}/runs", files={"file": ("truck.log", log)}, headers=lead)
     assert no_dbc.status_code == 422
     r = client.post(f"/programs/{pid}/runs", headers=lead, files={
-        "file": ("motor.log", log.read_bytes()), "dbc": ("motor.dbc", make_testdata.DBC.encode())})
+        "file": ("truck.log", log), "dbc": ("j1939.dbc", (REAL / "j1939_demo.dbc").read_bytes())})
     assert r.status_code == 201, r.text
     assert len(stores.objects) == 2  # log + dbc, both immutable
     worker.ingest(stores.queued[-1])
     run = client.get(f"/runs/{r.json()['id']}", headers=lead).json()
     assert run["status"] == "ready", run["error"]
     units = {c["name"]: c["unit"] for c in run["channels"]}
-    assert units["MotorStatus.ChamberPressure"] == "bar" and units["MotorStatus.Thrust"] == "N"
+    assert units == {"EEC1.EngineSpeed": "rpm", "CCVS1.WheelBasedVehicleSpeed": "km/h"}
+    assert run["duration_s"] == pytest.approx(411.55, abs=0.05)
 
 
-def test_tlog_upload_ingests(client, as_user, org, stores, tmp_path):
+def test_tlog_upload_ingests(client, as_user, org, stores):
     lead, pid = _setup(client, as_user, org)
-    p = tmp_path / "f.tlog"
-    make_testdata.make_tlog(p, 10)
-    r = client.post(f"/programs/{pid}/runs", files={"file": ("sortie.tlog", p.read_bytes())}, headers=lead).json()
+    tlog = (REAL / "ardusub_bench.tlog").read_bytes()  # real ArduSub UUV telemetry
+    r = client.post(f"/programs/{pid}/runs", files={"file": ("rov.tlog", tlog)}, headers=lead).json()
     worker.ingest(stores.queued[-1])
     run = client.get(f"/runs/{r['id']}", headers=lead).json()
     assert run["status"] == "ready" and run["format"] == "tlog", run["error"]
-    assert run["duration_s"] == pytest.approx(9.9, abs=0.01)
+    assert run["duration_s"] == pytest.approx(11.51, abs=0.01) and len(run["channels"]) == 220
 
 
-def test_connected_data_assets_tags_search_fleet(client, as_user, org, stores, tmp_path):
+def test_connected_data_assets_tags_search_fleet(client, as_user, org, stores):
     lead, pid = _setup(client, as_user, org)
     a = client.post("/assets", json={"name": "UAS-07", "kind": "vehicle", "serial": "SN-0042"}, headers=lead)
     assert a.status_code == 201, a.text
@@ -174,10 +174,10 @@ def test_connected_data_assets_tags_search_fleet(client, as_user, org, stores, t
     assert client.post("/assets", json={"name": "UAS-07"}, headers=lead).status_code == 409
 
     runs = []
-    for i in range(3):  # three flights of the same vehicle, each a bit longer
-        p = tmp_path / f"f{i}.ulg"
-        make_testdata.make_ulog(p, 10 + i * 5)
-        r = client.post(f"/programs/{pid}/runs", files={"file": (p.name, p.read_bytes())}, headers=lead).json()
+    logs = ("sample.ulg", "sample_appended_multiple.ulg", "px4_v6x_hexa_flight.ulg")
+    for name in logs:  # three real PX4 logs filed against one asset
+        r = client.post(f"/programs/{pid}/runs", files={"file": (name, (REAL / name).read_bytes())},
+                        headers=lead).json()
         worker.ingest(stores.queued[-1])
         assert client.patch(f"/runs/{r['id']}", json={"asset_id": aid, "tags": ["hover", " sortie ", "hover"]},
                             headers=lead).status_code == 200
@@ -188,11 +188,11 @@ def test_connected_data_assets_tags_search_fleet(client, as_user, org, stores, t
     trend = client.get("/fleet/trend", params={"channel": "vehicle_local_position.z", "asset_id": aid},
                        headers=lead).json()
     assert [t["run_id"] for t in trend] == runs
-    assert trend[0]["min"] > trend[2]["min"]  # longer flights climb higher (z is down-positive)
-    assert all(t["mean"] is not None for t in trend)
+    assert [round(t["mean"], 4) for t in trend] == [0.0965, -0.3943, -11.0436]  # per-run mean z (hexa flew at ~20 m)
+    assert trend[1]["min"] == pytest.approx(-0.4746105)
 
     s = client.get("/search", params={"q": "local_pos"}, headers=lead).json()
-    assert s["channels"] and s["channels"][0]["name"].startswith("vehicle_local_position")
+    assert s["channels"] and all("local_position" in c["name"] for c in s["channels"])
     assert client.get("/search", params={"q": "sortie"}, headers=lead).json()["runs"]
     assert client.get("/search", params={"q": "SN-0042"}, headers=lead).json()["assets"][0]["name"] == "UAS-07"
     assert client.get("/search", params={"q": "100%_"}, headers=lead).status_code == 200  # wildcards escaped

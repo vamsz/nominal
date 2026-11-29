@@ -24,7 +24,7 @@
 ### Done (2026-11-29) — slice 1
 - Upload (`POST /programs/{id}/runs`) → SHA-256 → MinIO bucket `raw` (object lock: immutable) → arq job
 - Worker (`worker` service): parse → ClickHouse `samples(run_id, channel_id, t DateTime64(9), v)` + channel catalog in Postgres; idempotent (re-parse clears first); failures marked with error, `POST /runs/{id}/reparse`
-- Parsers: CSV (time col in s or ISO-8601, units from `name [unit]`), PX4 ULog (pyulog); synthetic test files via `testdata/make_testdata.py`
+- Parsers: CSV (time col in s or ISO-8601, units from `name [unit]`), PX4 ULog (pyulog)
 - Same file twice in a program → same run (dedupe on sha256)
 - `GET /runs/{id}/data`: min/max downsampling per time bucket, any zoom
 - UI: runs table with live status, run view with channel search, stacked uPlot charts, synced cursor + drag-zoom across all charts
@@ -58,7 +58,7 @@
   asking user; tools: search, runs, channel stats, compare, PSD, fleet trend, checks, plan status; audited
 - **Real data**: genuine PX4 flight logs in `testdata/real/` (SHA-256 pinned); units from PX4 naming,
   vehicle/firmware info, vehicle-logged events (clickable timeline), GPS UTC start; demo seed + synthetic sample
-  files removed (synthetic generator kept for unit tests only)
+  files removed
 - Perf on real logs: 2,055-channel PX4 log 6.9 s → 0.7 s (multi-channel batched inserts)
 - Tenancy: your org `redline` (real work) vs `demo` (automated smoke test only)
 
@@ -101,6 +101,18 @@
   derived attitude in degrees from quaternions at ingest
 - Fixed (found by real use): ClickHouse client shared across worker threads (concurrent parses failed)
 - Tests: 76 API (+8 live) · Playwright 3 suites (journey, tour, live)
+
+### Done (2026-11-29) — Real data only, everywhere (tests included)
+- Synthetic generator `testdata/make_testdata.py` deleted; every test, smoke and browser run uses genuine recordings
+  fetched + SHA-pinned by `testdata/fetch_real.py` (see testdata/real/README.md):
+  PX4 hardware logs (AUAV-X2.1, Pixhawk 4 Pro, Pixhawk 6X hexa flight from review.px4.io), ArduSub UUV MAVLink tlog,
+  2015 Kenworth T660 J1939 capture (Colorado State Univ.) + SAE J1939 DBC (CSS Electronics, MIT), real PX4 Flight
+  Review search response; CSV/BLF are format conversions of those recordings
+- PX4 SITL log removed from test data (simulator output is not real data)
+- Engine tests compare checks/formulas/PSD against independent numpy references on real signals
+- Real data exposed + fixed: CAN decoding of J1939 DBCs (match by PGN, any source address; drop 0xFE/0xFF
+  "error / not available" values), line protocol silently dropped invalid fields (now rejected with line number)
+- Smoke now ingests every real format through MinIO → worker → ClickHouse (all < 2 s, plot queries < 35 ms)
 
 ### Next
 1. Real CAN / MAVLink / static-fire logs from your vehicles (needed to validate those decoders on real data)

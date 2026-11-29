@@ -40,7 +40,8 @@ def test_api_key_is_a_scoped_service_account(client, as_user, org, stores):  # n
 
     ro = {"authorization": f"Bearer {_key(client, lead, pid, 'analyst')['token']}"}
     assert client.get(f"/runs/{up.json()['id']}", headers=ro).status_code == 200
-    assert client.post(f"/programs/{pid}/runs", files={"file": ("a.csv", b"t,a\n0,1\n")}, headers=ro).status_code == 403
+    real_csv = (REAL.parent / "sample_imu.csv").read_bytes()
+    assert client.post(f"/programs/{pid}/runs", files={"file": ("imu.csv", real_csv)}, headers=ro).status_code == 403
 
     tampered = {"authorization": f"Bearer {k['token'][:-3]}abc"}
     assert client.get("/programs", headers=tampered).status_code == 401
@@ -175,13 +176,16 @@ def test_px4_import_with_provenance_and_dedupe(client, as_user, org, stores, mon
     assert client.get(f"/programs/{pid}/imports", headers=lead).json()[0]["run_id"] == imp["run_id"]
 
 
-def test_px4_search_parses_live_format(client, as_user, org, monkeypatch):
-    row = [1, '<a href="plot_app?log=4ce68120-7d92-42e5-84a3-033258e82361">2026-11-29</a>', "<img>", "Quadrotor",
-           "Generic Quadcopter", "PX4_FMU_V6X", "v1.18.0", "4m19s", "2026-11-29 12:53", "Position, Mission"]
-    monkeypatch.setattr(connections._opener, "open", lambda req, timeout=None: _FakeResp(
-        json.dumps({"draw": 1, "data": [row]}).encode(), {}))
-    res = client.get("/connectors/px4/search?q=quad", headers=as_user(org, "lead", "program_lead")).json()
-    assert res == [{"log_id": "4ce68120-7d92-42e5-84a3-033258e82361", "date": "2026-11-29", "vehicle": "Quadrotor",
-                    "airframe": "Generic Quadcopter", "hardware": "PX4_FMU_V6X", "software": "v1.18.0",
-                    "duration": "4m19s", "start": "2026-11-29 12:53", "modes": "Position, Mission",
-                    "url": "https://review.px4.io/plot_app?log=4ce68120-7d92-42e5-84a3-033258e82361"}]
+def test_px4_search_parses_real_response(client, as_user, org, monkeypatch):
+    """A real review.px4.io search response (captured by testdata/fetch_real.py), served through the connector."""
+    raw = (REAL.parent / "px4_review_search.json").read_bytes()
+    rows = json.loads(raw)["data"]
+    monkeypatch.setattr(connections._opener, "open", lambda req, timeout=None: _FakeResp(raw, {}))
+    res = client.get("/connectors/px4/search?q=hexarotor&limit=10",
+                     headers=as_user(org, "lead", "program_lead")).json()
+    assert len(res) == len(rows) == 10
+    first = res[0]
+    assert first["log_id"] == "68e04c81-0be3-45aa-b0d9-c6a2fa3b5374" and first["vehicle"] == "Hexarotor"
+    assert (first["hardware"], first["software"], first["duration"]) == ("PX4_FMU_V6X", "v1.17.0", "1m33s")
+    assert first["url"] == "https://review.px4.io/plot_app?log=68e04c81-0be3-45aa-b0d9-c6a2fa3b5374"
+    assert all(len(r["log_id"]) == 36 and r["url"].endswith(r["log_id"]) for r in res)

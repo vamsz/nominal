@@ -107,7 +107,7 @@ def _field_value(raw: str) -> float | None:
     try:
         return float(raw[:-1] if raw[-1:] in "iu" else raw)
     except ValueError:
-        return None
+        raise ValueError(f"invalid field value {raw!r} (strings must be double-quoted)") from None
 
 
 def parse_line_protocol(text: str, now_ns: int) -> dict[str, tuple[list[int], list[float]]]:
@@ -129,7 +129,10 @@ def parse_line_protocol(text: str, now_ns: int) -> dict[str, tuple[list[int], li
             if "=" not in kv:
                 raise ValueError(f"line {n}: bad field '{kv}'")
             k, raw = kv.split("=", 1)
-            v = _field_value(raw)
+            try:
+                v = _field_value(raw)
+            except ValueError as e:
+                raise ValueError(f"line {n}: {e}") from None
             if v is not None and math.isfinite(v):
                 ts, vs = out.setdefault(f"{prefix}.{k}"[:255], ([], []))
                 ts.append(t)

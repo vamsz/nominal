@@ -98,14 +98,18 @@ def upload(tok, pid, path, dbc=None):
         return r.status, json.load(r)
 
 
-real = pathlib.Path(__file__).resolve().parents[1] / "testdata" / "real"  # genuine PX4 flight logs
-for f in sorted(real.glob("*.ulg")):
+real = pathlib.Path(__file__).resolve().parents[1] / "testdata" / "real"  # genuine recordings only (fetch_real.py)
+dbc = real / "j1939_demo.dbc"
+for f, dbc_f in [(f, None) for f in sorted(real.glob("*.ulg"))] + [(real / "ardusub_bench.tlog", None),
+                                                               (real / "kenworth_t660_drive.log", dbc),
+                                                               (real / "kenworth_t660_60s.blf", dbc),
+                                                               (real / "sample_imu.csv", None)]:
     t_up = time.perf_counter()
-    s, run = upload(lead, p["id"], f)
+    s, run = upload(lead, p["id"], f, dbc_f)
     while (r := call(lead, "GET", f"/runs/{run['id']}")[1])["status"] in ("queued", "parsing"):
         time.sleep(0.3)
     took = time.perf_counter() - t_up
-    print(f"{f.suffix} upload {s} -> {r['status']} in {took:.1f}s: {len(r['channels'])} channels, "
+    print(f"{f.name} upload {s} -> {r['status']} in {took:.1f}s: {len(r['channels'])} channels, "
           f"{r['sample_count']:,} samples, {r['duration_s']:.0f}s of data {r['error']}")
     cid = r["channels"][0]["id"]
     dur = r["duration_s"]
@@ -114,6 +118,6 @@ for f in sorted(real.glob("*.ulg")):
         t_q = time.perf_counter()
         d = call(lead, "GET", q)[1]["channels"][cid]
         print(f"   zoom {t0 or 0:.1f}-{t1 or dur:.1f}s: {len(d['t'])} points in {(time.perf_counter() - t_q) * 1000:.0f} ms")
-s, dup = upload(lead, p["id"], f)
+s, dup = upload(lead, p["id"], f, dbc_f)
 print("re-upload same file:", s, "duplicate =", dup["duplicate"])
 print("analyst reads run:", call(analyst, "GET", f"/runs/{run['id']}")[0])

@@ -4,17 +4,28 @@ import json
 
 import numpy as np
 import pytest
-from test_runs import _setup, make_testdata, stores  # noqa: F401
+from test_runs import REAL, _setup, stores  # noqa: F401
 
 from app import analyst, worker
 
 
-def test_psd_finds_dominant_frequency():
-    ts = np.arange(0, 20, 0.01)
-    v = 3 * np.sin(2 * np.pi * 5 * ts) + 0.5 * np.sin(2 * np.pi * 17 * ts)
-    out = analyst.psd(ts, v)
-    assert out["sample_rate_hz"] == pytest.approx(100)
-    assert [round(p["hz"]) for p in out["peaks_hz"][:2]] == [5, 17]
+def test_psd_on_real_imu_matches_periodogram():
+    """Real bench log: the vehicle was rocked by hand at ~1 Hz. Welch PSD (ours) vs a plain FFT periodogram."""
+    from app import parsers
+
+    ch = {c.name: c for c in parsers.parse(str(REAL / "sample.ulg"), "ulog")}
+    for name in ("sensor_combined.gyro_rad[0]", "vehicle_attitude.roll_deg"):  # same motion, two sensors
+        c = ch[name]
+        ts = (c.t_ns - c.t_ns[0]) / 1e9
+        out = analyst.psd(ts, c.v)
+        fs = out["sample_rate_hz"]
+        tu = np.arange(ts[0], ts[-1], 1 / fs)
+        x = np.interp(tu, ts, c.v)
+        spec = np.abs(np.fft.rfft(x - x.mean())) ** 2
+        f_ref = np.fft.rfftfreq(len(x), 1 / fs)[1:][spec[1:].argmax()]
+        assert abs(out["peaks_hz"][0]["hz"] - f_ref) <= out["resolution_hz"], name
+        assert out["peaks_hz"][0]["hz"] == pytest.approx(0.977, abs=0.01)
+    assert analyst.psd(ts, c.v)["sample_rate_hz"] == pytest.approx(83.3, abs=0.1)  # PX4 attitude rate in this log
 
 
 def test_offline_without_model(client, as_user, org, monkeypatch):
@@ -25,11 +36,10 @@ def test_offline_without_model(client, as_user, org, monkeypatch):
                        headers=h).status_code == 503
 
 
-def test_tool_loop_runs_as_user(client, as_user, org, stores, tmp_path, monkeypatch):  # noqa: F811
+def test_tool_loop_runs_as_user(client, as_user, org, stores, monkeypatch):  # noqa: F811
     lead, pid = _setup(client, as_user, org)
-    p = tmp_path / "f.ulg"
-    make_testdata.make_ulog(p, 20)
-    run = client.post(f"/programs/{pid}/runs", files={"file": ("sortie.ulg", p.read_bytes())}, headers=lead).json()
+    real = (REAL / "sample.ulg").read_bytes()  # genuine PX4 log
+    run = client.post(f"/programs/{pid}/runs", files={"file": ("sortie.ulg", real)}, headers=lead).json()
     worker.ingest(stores.queued[-1])
 
     seen = []
@@ -40,19 +50,20 @@ def test_tool_loop_runs_as_user(client, as_user, org, stores, tmp_path, monkeypa
         if not tool_msgs:
             return {"content": "", "tool_calls": [{"id": "1", "function": {
                 "name": "channel_stats",
-                "arguments": json.dumps({"run_id": run["id"], "channel": "vehicle_local_position.z"})}}]}
+                "arguments": json.dumps({"run_id": run["id"], "channel": "sensor_combined.accelerometer_m_s2[2]"})}}]}
         stats = json.loads(tool_msgs[-1]["content"])
         if "error" in stats:
             return {"content": "I can't access that run."}
-        return {"content": f"Max altitude: {-stats['min']:.1f} m at t={stats['t_min_s']} s in {stats['run']}."}
+        return {"content": f"Peak vertical accel: {stats['min']:.2f} m/s² at t={stats['t_min_s']:.2f} s "
+                           f"in {stats['run']}."}
 
     monkeypatch.setattr(analyst, "LLM_URL", "http://model.local/v1")
     monkeypatch.setattr(analyst, "_llm", scripted)
     r = client.post("/analyst/chat", headers=lead, json={
-        "run_id": run["id"], "messages": [{"role": "user", "content": "How high did it fly?"}]})
+        "run_id": run["id"], "messages": [{"role": "user", "content": "What was the peak vertical acceleration?"}]})
     assert r.status_code == 200, r.text
     out = r.json()
-    assert out["reply"] == "Max altitude: 40.0 m at t=19.99 s in sortie."
+    assert out["reply"].startswith("Peak vertical accel: -14.11 m/s² at t=")  # real IMU, from the tool, not the model
     assert out["trace"][0]["tool"] == "channel_stats" and out["trace"][0]["ok"]
     assert out["run_ids"] == [run["id"]]
     assert run["id"] in seen[0][0]["content"]  # run context passed to the model
@@ -65,7 +76,8 @@ def test_tool_loop_runs_as_user(client, as_user, org, stores, tmp_path, monkeypa
     assert out2.json()["trace"][0]["ok"] is False and "not found" in out2.json()["trace"][0]["preview"]
 
     audit = client.get("/audit", headers=as_user(org, "admin", "org_admin")).json()
-    assert any(a["action"] == "analyst.query" and a["detail"]["question"] == "How high did it fly?" for a in audit)
+    q = "What was the peak vertical acceleration?"
+    assert any(a["action"] == "analyst.query" and a["detail"]["question"] == q for a in audit)
 
 
 def test_text_tool_calls_and_string_numbers_are_accepted():

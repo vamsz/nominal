@@ -207,16 +207,38 @@ def parse_can(path: str, dbc_path: str | None) -> Iterator[Channel]:
     if not dbc_path:
         raise ValueError("CAN logs need a DBC file to decode signals")
     db, acc = cantools.database.load_file(dbc_path), _Acc()
+    by_id = {m.frame_id: m for m in db.messages}
+    by_pgn = {j1939_pgn(m.frame_id): m for m in db.messages if m.is_extended_frame}
+    first_sa: dict[str, int] = {}
     with can.LogReader(path) as frames:
         for frame in frames:
             if frame.is_error_frame or frame.is_remote_frame:
                 continue
+            fid = frame.arbitration_id
+            # exact ID first; J1939 DBCs (SAE/CSS) define a PGN and must match any priority / source address
+            msg = by_id.get(fid) or (by_pgn.get(j1939_pgn(fid)) if frame.is_extended_id else None)
+            if msg is None:
+                continue
             try:
-                msg = db.get_message_by_frame_id(frame.arbitration_id)
-                decoded = msg.decode(frame.data, decode_choices=False)
-            except (KeyError, ValueError, cantools.database.DecodeError):
-                continue  # frame not in DBC, or wrong length
+                raw = msg.decode(frame.data, decode_choices=False, scaling=False)
+            except (ValueError, cantools.database.DecodeError):
+                continue  # wrong length / malformed
+            j1939 = frame.is_extended_id and fid not in by_id
+            name = msg.name
+            if j1939:  # same PGN from a second ECU → its own channels
+                sa = fid & 0xFF
+                if first_sa.setdefault(msg.name, sa) != sa:
+                    name = f"{msg.name}_sa{sa}"
             t_ns = round(frame.timestamp * 1e9)
-            for sig, v in decoded.items():
-                acc.add(f"{msg.name}.{sig}", msg.get_signal_by_name(sig).unit or "", t_ns, v)
+            for sig_name, r in raw.items():
+                sig = msg.get_signal_by_name(sig_name)
+                if j1939 and sig.length >= 8 and r >= 0xFE << (sig.length - 8):
+                    continue  # J1939: 0xFE.. = error indicator, 0xFF.. = not available; never a measurement
+                acc.add(f"{name}.{sig_name}", sig.unit or "", t_ns, r * sig.scale + sig.offset)
     return acc.channels()
+
+
+def j1939_pgn(can_id: int) -> int:
+    """29-bit J1939 ID → PGN. PDU1 (PF < 240) is peer-to-peer: the PS byte is a destination, not part of the PGN."""
+    pgn = (can_id >> 8) & 0x3FFFF
+    return pgn & 0x3FF00 if (pgn >> 8) & 0xFF < 240 else pgn

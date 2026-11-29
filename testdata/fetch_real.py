@@ -1,38 +1,100 @@
-"""Download real-world flight logs (public, from the official PX4 pyulog repository, BSD-3) into testdata/real/.
+"""Download the real-world recordings REDline is tested and demoed with into testdata/real/ (never synthetic data).
 
     python testdata/fetch_real.py
 
-Each file is pinned by SHA-256 so tests and demos always use the exact same real data.
-These are genuine PX4 flight logs (hundreds of topics, multi-instance sensors, params, appended data).
+Every file is pinned by SHA-256 (SHA256SUMS); a mismatch refuses to continue.
+
+Sources (all public):
+  sample*.ulg               genuine PX4 hardware logs (AUAV-X2.1, Pixhawk 4 Pro), PX4/pyulog test data (BSD-3)
+  px4_v6x_hexa_flight.ulg   genuine 93 s hexarotor flight, Pixhawk 6X (PX4 v1.17), public on PX4 Flight Review
+  ardusub_bench.tlog        genuine ArduSub (BlueROV-class UUV) MAVLink telemetry on the bench, mavlink/rust-mavlink
+                            test data (MIT/Apache-2.0)
+  kenworth_t660_drive.log   genuine J1939 bus capture, 2015 Kenworth T660 (PACCAR MX-13) driven with hard-braking
+                            manoeuvres; Colorado State University heavy-vehicle CAN data (Prof. J. Daily)
+  j1939_demo.dbc            SAE J1939 demo DBC (EEC1 engine speed, CCVS1 wheel speed),
+                            CSS-Electronics/api-examples (MIT)
+  px4_review_search.json    a real PX4 Flight Review search response ("hexarotor", 10 newest public flights),
+                            captured once so the connector's parser is tested against the live format
+Derived only from the real files above (format conversions, no values invented):
+  sample_imu.csv            sensor_combined of sample.ulg as CSV (what pyulog's ulog2csv produces)
+  kenworth_t660_60s.blf     first 60 s of the real Kenworth capture in Vector BLF
 """
 
+import csv
 import hashlib
+import io
 import pathlib
 import sys
 import urllib.request
+import zipfile
 
 OUT = pathlib.Path(__file__).parent / "real"
-BASE = "https://raw.githubusercontent.com/PX4/pyulog/main/test/"
-FILES = {  # name: sha256 (filled on first verified download; mismatch = refuse)
-    "sample.ulg": None,
-    "sample_appended_multiple.ulg": None,
-    "sample_logging_tagged_and_default_params.ulg": None,
-}
 PINS = OUT / "SHA256SUMS"
+PYULOG = "https://raw.githubusercontent.com/PX4/pyulog/main/test/"
+SOURCES = {
+    "sample.ulg": PYULOG + "sample.ulg",
+    "sample_appended_multiple.ulg": PYULOG + "sample_appended_multiple.ulg",
+    "px4_v6x_hexa_flight.ulg": "https://review.px4.io/download?log=68e04c81-0be3-45aa-b0d9-c6a2fa3b5374",
+    "ardusub_bench.tlog": "https://raw.githubusercontent.com/mavlink/rust-mavlink/master/mavlink/tests/log.tlog",
+    "kenworth_t660_drive.log": "https://www.engr.colostate.edu/~jdaily/J1939/files/candump_kw_drive.zip",
+    "j1939_demo.dbc": "https://raw.githubusercontent.com/CSS-Electronics/api-examples/master/examples/"
+                      "data-processing/dbc_files/CSS-Electronics-SAE-J1939-DEMO.dbc",
+    "px4_review_search.json": "https://review.px4.io/browse_data_retrieval?draw=1&start=0&length=10"
+                              "&order%5B0%5D%5Bcolumn%5D=1&order%5B0%5D%5Bdir%5D=desc&search%5Bvalue%5D=hexarotor",
+}
+
+
+def download(name: str, url: str, dest: pathlib.Path):
+    print("downloading", name, flush=True)
+    req = urllib.request.Request(url, headers={"User-Agent": "REDline-testdata"})
+    with urllib.request.urlopen(req, timeout=180) as r:
+        body = r.read()
+    if url.endswith(".zip"):
+        with zipfile.ZipFile(io.BytesIO(body)) as z:
+            body = z.read(next(n for n in z.namelist() if not n.endswith("/")))
+    dest.write_bytes(body)
+
+
+def derive_csv(dest: pathlib.Path):
+    from pyulog import ULog
+
+    d = ULog(str(OUT / "sample.ulg"), ["sensor_combined"]).data_list[0].data
+    cols = [("accelerometer_m_s2[0]", "accel_x [m/s²]"), ("accelerometer_m_s2[1]", "accel_y [m/s²]"),
+            ("accelerometer_m_s2[2]", "accel_z [m/s²]"), ("gyro_rad[0]", "gyro_x [rad/s]"),
+            ("gyro_rad[1]", "gyro_y [rad/s]"), ("gyro_rad[2]", "gyro_z [rad/s]")]
+    with open(dest, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["time_s"] + [h for _, h in cols])
+        for i in range(len(d["timestamp"])):
+            w.writerow([f"{d['timestamp'][i] / 1e6:.6f}"] + [repr(float(d[k][i])) for k, _ in cols])
+
+
+def derive_blf(dest: pathlib.Path):
+    import can
+
+    with can.LogReader(str(OUT / "kenworth_t660_drive.log")) as src, can.BLFWriter(str(dest)) as out:
+        t0 = None
+        for m in src:
+            t0 = m.timestamp if t0 is None else t0
+            if m.timestamp - t0 > 60:
+                break
+            out.on_message_received(m)
+
+
+DERIVED = {"sample_imu.csv": derive_csv, "kenworth_t660_60s.blf": derive_blf}
 
 
 def main():
     OUT.mkdir(exist_ok=True)
     pins = dict(line.split()[::-1] for line in PINS.read_text().splitlines() if line.strip()) if PINS.exists() else {}
-    for name in FILES:
+    for name in [*SOURCES, *DERIVED]:
         dest = OUT / name
         if not dest.exists():
-            print("downloading", name, flush=True)
-            urllib.request.urlretrieve(BASE + name, dest)
+            download(name, SOURCES[name], dest) if name in SOURCES else DERIVED[name](dest)
         digest = hashlib.sha256(dest.read_bytes()).hexdigest()
-        if name in pins and pins[name] != digest:
+        if name in SOURCES and name in pins and pins[name] != digest:  # a capture is pinned once taken
             sys.exit(f"{name}: SHA-256 mismatch ({digest} != pinned {pins[name]}); delete it and re-run")
-        pins[name] = digest
+        pins[name] = digest  # derived files: BLF writer embeds a timestamp, so their hash is recorded, not enforced
         print(f"  {digest[:16]}…  {dest.stat().st_size / 1e6:6.2f} MB  {name}")
     PINS.write_text("".join(f"{h}  {n}\n" for n, h in sorted(pins.items())))
 

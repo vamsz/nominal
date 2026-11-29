@@ -1,40 +1,65 @@
+"""Limit checks + formula engine on real signals, each compared with an independent numpy reference.
+Signals: 2015 Kenworth T660 J1939 yard drive (engine 100 Hz, wheel speed 10 Hz) and a real PX4 IMU log."""
+
+from pathlib import Path
+
 import numpy as np
 import pytest
 
+from app import parsers
 from app.checks import evaluate, validate
 from app.formulas import FormulaError, compile_formula
 
-T = np.arange(0, 1000, dtype=np.int64) * 10_000_000  # 100 Hz for 10 s
+REAL = Path(__file__).resolve().parents[2] / "testdata" / "real"
 
 
-def test_min_max_range():
-    v = np.sin(np.arange(1000) / 100)
-    assert evaluate("max", None, 1.01, None, T, v).passed
-    r = evaluate("max", None, 0.9, None, T, v)
-    assert not r.passed and r.observed == pytest.approx(1.0, abs=1e-3)
-    assert r.t0_ns < r.t1_ns  # first violation window around the first peak
-    assert 1.0 < r.t0_ns / 1e9 < 1.6 < r.t1_ns / 1e9 < 2.2
-    assert not evaluate("min", -0.5, None, None, T, v).passed
-    assert evaluate("range", -1.01, 1.01, None, T, v).passed
-    assert not evaluate("range", -2, 0.5, None, T, v).passed
+@pytest.fixture(scope="module")
+def truck():
+    ch = {c.name: c for c in parsers.parse(str(REAL / "kenworth_t660_drive.log"), "candump",
+                                           str(REAL / "j1939_demo.dbc"))}
+    return ch["EEC1.EngineSpeed"], ch["CCVS1.WheelBasedVehicleSpeed"]
 
 
-def test_rate():
-    v = np.concatenate([np.zeros(500), np.full(500, 10.0)])  # step of 10 in one 10 ms sample → 1000 /s
-    r = evaluate("rate", None, 100, None, T, v)
-    assert not r.passed and r.observed == pytest.approx(1000)
-    assert r.t0_ns == T[500]
-    assert evaluate("rate", None, 2000, None, T, v).passed
+def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
+    """Reference: (start, end) index of every stretch where mask is True — plain loop, no shared code."""
+    out, start = [], None
+    for i, m in enumerate(mask):
+        if m and start is None:
+            start = i
+        if not m and start is not None:
+            out.append((start, i - 1))
+            start = None
+    return out + ([(start, len(mask) - 1)] if start is not None else [])
 
 
-def test_duration():
-    v = np.zeros(1000)
-    v[100:150] = 5   # 0.49 s above
-    v[400:700] = 5   # 2.99 s above — the longest
-    r = evaluate("duration", None, 1, 1.0, T, v)
-    assert not r.passed and r.observed == pytest.approx(2.99)
-    assert (r.t0_ns, r.t1_ns) == (T[400], T[699])
-    assert evaluate("duration", None, 1, 3.5, T, v).passed
+def test_min_max_range_on_real_overspeed(truck):
+    _, kmh = truck
+    assert evaluate("max", None, 55, None, kmh.t_ns, kmh.v).passed  # peak 54.69 km/h
+    r = evaluate("max", None, 50, None, kmh.t_ns, kmh.v)
+    first = _runs(kmh.v > 50)[0]
+    assert not r.passed and r.observed == kmh.v.max() == 54.6875
+    assert (r.t0_ns, r.t1_ns) == (kmh.t_ns[first[0]], kmh.t_ns[first[1]])  # first overspeed window
+    assert not evaluate("min", 1, None, None, kmh.t_ns, kmh.v).passed  # it stood still (0 km/h) at times
+    assert evaluate("range", 0, 60, None, kmh.t_ns, kmh.v).passed
+
+
+def test_rate_on_real_engine_speed(truck):
+    rpm, _ = truck
+    ref = np.abs(np.diff(rpm.v) / (np.diff(rpm.t_ns) / 1e9))  # rpm/s between consecutive EEC1 frames
+    r = evaluate("rate", None, ref.max() * 0.5, None, rpm.t_ns, rpm.v)
+    assert not r.passed and r.observed == pytest.approx(ref.max())
+    assert evaluate("rate", None, ref.max() * 1.01, None, rpm.t_ns, rpm.v).passed
+
+
+def test_duration_on_real_overspeed(truck):
+    _, kmh = truck
+    stretches = _runs(kmh.v > 50)
+    durs = [(kmh.t_ns[b] - kmh.t_ns[a]) / 1e9 for a, b in stretches]
+    k = int(np.argmax(durs))
+    r = evaluate("duration", None, 50, 5.0, kmh.t_ns, kmh.v)
+    assert not r.passed and r.observed == pytest.approx(durs[k])
+    assert (r.t0_ns, r.t1_ns) == (kmh.t_ns[stretches[k][0]], kmh.t_ns[stretches[k][1]])
+    assert evaluate("duration", None, 50, durs[k] + 1, kmh.t_ns, kmh.v).passed
 
 
 def test_validate():
@@ -44,25 +69,36 @@ def test_validate():
     assert validate("max", None, 3, None) is None
 
 
-def test_formula_arithmetic_and_alignment():
-    t_fast, t_slow = T, T[::10]
-    data = {"battery_status.voltage_v": (t_fast, np.full(1000, 24.0)), "Battery.Current": (t_slow, np.arange(100.0))}
-    f = compile_formula("battery_status.voltage_v * Battery.Current")
-    assert f.inputs == ["battery_status.voltage_v", "Battery.Current"]
+def test_formula_alignment_on_real_mixed_rates(truck):
+    """rpm (100 Hz) ÷ wheel speed (10 Hz): result on the first input's timeline, second input interpolated."""
+    rpm, kmh = truck
+    data = {"EEC1.EngineSpeed": (rpm.t_ns, rpm.v), "CCVS1.WheelBasedVehicleSpeed": (kmh.t_ns, kmh.v)}
+    f = compile_formula("EEC1.EngineSpeed / (CCVS1.WheelBasedVehicleSpeed + 1)")
+    assert f.inputs == ["EEC1.EngineSpeed", "CCVS1.WheelBasedVehicleSpeed"]
     t, v = f.evaluate(data.get)
-    assert len(t) == 1000  # first input's timeline
-    assert v[0] == 0 and v[10] == pytest.approx(24.0) and v[5] == pytest.approx(12.0)  # interpolated current
+    assert np.array_equal(t, rpm.t_ns)
+    ref = rpm.v / (np.interp(rpm.t_ns.astype(float), kmh.t_ns.astype(float), kmh.v) + 1)
+    assert np.allclose(v, ref)
 
 
-def test_formula_integral_rolling_derivative_ch():
-    thrust = np.where((T >= 1e9) & (T < 4e9), 1200.0, 0.0)
-    get = {"MotorStatus.Thrust": (T, thrust), "Pitot [raw]": (T, np.arange(1000.0))}.get
-    _, impulse = compile_formula("integral(MotorStatus.Thrust)").evaluate(get)
-    assert impulse[-1] == pytest.approx(3600, rel=0.01)  # 1200 N × 3 s
-    _, sm = compile_formula("rolling_mean(MotorStatus.Thrust, 0.5)").evaluate(get)
-    assert sm.max() == pytest.approx(1200) and 0 < sm[110] < 1200
-    _, d = compile_formula('derivative(ch("Pitot [raw]")) * 2 + abs(-pi)').evaluate(get)
-    assert d[500] == pytest.approx(200 + np.pi)
+def test_formula_integral_rolling_derivative_ch_on_real_data(truck):
+    _, kmh = truck
+    get = {"CCVS1.WheelBasedVehicleSpeed": (kmh.t_ns, kmh.v)}.get
+    _, dist = compile_formula("integral(CCVS1.WheelBasedVehicleSpeed) / 3.6").evaluate(get)
+    assert dist[-1] == pytest.approx(np.trapezoid(kmh.v, kmh.t_ns / 1e9) / 3.6, rel=1e-9)  # 2,556.7 m
+    _, sm = compile_formula("rolling_mean(CCVS1.WheelBasedVehicleSpeed, 2)").evaluate(get)
+    assert kmh.v.min() <= sm.min() and sm.max() <= kmh.v.max() and sm.max() < kmh.v.max()  # smooths the peak
+    i = len(kmh.v) // 2
+    win = (kmh.t_ns > kmh.t_ns[i] - 2e9) & (kmh.t_ns <= kmh.t_ns[i])
+    assert sm[i] == pytest.approx(kmh.v[win].mean(), rel=0.02)
+    _, d = compile_formula("derivative(CCVS1.WheelBasedVehicleSpeed) / 3.6").evaluate(get)
+    assert np.allclose(d, np.gradient(kmh.v, (kmh.t_ns - kmh.t_ns[0]) / 1e9) / 3.6)  # m/s² (hard braking < 0)
+    assert d.min() < -2  # the real ABS stops
+
+    acc = {c.name: c for c in parsers.parse(str(REAL / "sample.ulg"), "ulog")}["sensor_combined.accelerometer_m_s2[2]"]
+    get2 = {"sensor_combined.accelerometer_m_s2[2]": (acc.t_ns, acc.v)}.get
+    _, g = compile_formula('abs(ch("sensor_combined.accelerometer_m_s2[2]")) / 9.80665').evaluate(get2)
+    assert np.allclose(g, np.abs(acc.v) / 9.80665) and np.median(g) == pytest.approx(1.0, abs=0.05)  # ~1 g at rest
 
 
 @pytest.mark.parametrize("bad", [
@@ -76,4 +112,4 @@ def test_formula_rejects_unsafe_or_invalid(bad):
 
 def test_formula_missing_input():
     with pytest.raises(FormulaError, match="missing input"):
-        compile_formula("a * 2").evaluate({}.get)
+        compile_formula("EEC1.EngineSpeed * 2").evaluate({}.get)

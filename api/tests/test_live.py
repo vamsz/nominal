@@ -1,14 +1,27 @@
-"""Live Ops: line protocol/JSON push → live run → redline alerts → stop → ordinary run. Stores faked (see test_runs)."""
+"""Live Ops on real recordings: the real Kenworth T660 J1939 capture is streamed as line protocol / JSON exactly as a
+Telegraf or SDK client would send it → live run → redline alert → stop → ordinary run. Stores faked (see test_runs)."""
 
 import uuid
 
 import numpy as np
 import pytest
-from test_runs import stores  # noqa: F401  (fixture)
+from test_runs import REAL, stores  # noqa: F401  (fixture)
 
-from app import connections, live, liveagent
+from app import connections, live, liveagent, parsers
 from app.models import Channel
-from app.parsers import _euler_deg
+
+
+@pytest.fixture(scope="module")
+def truck():
+    """Real engine speed + wheel speed of the T660 yard drive (Colorado State University capture)."""
+    ch = {c.name: c for c in parsers.parse(str(REAL / "kenworth_t660_drive.log"), "candump",
+                                           str(REAL / "j1939_demo.dbc"))}
+    return ch["EEC1.EngineSpeed"], ch["CCVS1.WheelBasedVehicleSpeed"]
+
+
+def lp(measurement: str, field: str, c, sl: slice) -> str:
+    """Real samples → InfluxDB line protocol, one line per sample, original J1939 timestamps (ns)."""
+    return "\n".join(f"{measurement} {field}={float(c.v[i])!r} {c.t_ns[i]}" for i in range(*sl.indices(len(c.v))))
 
 
 @pytest.fixture
@@ -21,70 +34,83 @@ def published(monkeypatch):
 
 def _program(client, as_user, org):
     lead = as_user(org, "lead", "program_lead")
-    pid = client.post("/programs", json={"name": "Range"}, headers=lead).json()["id"]
+    pid = client.post("/programs", json={"name": "T660 trials"}, headers=lead).json()["id"]
     return lead, pid
 
 
-def test_line_protocol():
-    pts = live.parse_line_protocol(
-        'thrust_stand,stand=B,motor=HX\\ 2 thrust_n=1203.5,armed=t,chamber=41i,note="ok go" 1700000000000000000\n'
-        "# comment\n\ncpu usage_idle=97.5", now_ns=5)
-    assert pts["thrust_stand.HX 2.B.thrust_n"] == ([1700000000000000000], [1203.5])  # tags sorted by key
-    assert pts["thrust_stand.HX 2.B.armed"][1] == [1.0]
-    assert pts["thrust_stand.HX 2.B.chamber"][1] == [41.0]
-    assert "thrust_stand.HX 2.B.note" not in pts  # strings aren't samples
-    assert pts["cpu.usage_idle"] == ([5], [97.5])  # no timestamp → arrival time
+def test_line_protocol_with_real_samples(truck):
+    rpm, kmh = truck
+    text = (f"j1939,ecu=engine,bus=can1 engine_speed_rpm={float(rpm.v[0])!r},running=t,sa=0i {rpm.t_ns[0]}\n"
+            f'j1939,ecu=brakes\\ ctrl,bus=can1 wheel_speed_kmh={float(kmh.v[0])!r},note="EC-60" {kmh.t_ns[0]}\n'
+            "# Telegraf comment line\n\n"
+            f"j1939,ecu=engine,bus=can1 engine_speed_rpm={float(rpm.v[1])!r}")
+    pts = live.parse_line_protocol(text, now_ns=rpm.t_ns[1])
+    assert pts["j1939.can1.engine.engine_speed_rpm"] == ([rpm.t_ns[0], rpm.t_ns[1]], [672.0, rpm.v[1]])
+    assert pts["j1939.can1.engine.running"][1] == [1.0] and pts["j1939.can1.engine.sa"][1] == [0.0]
+    assert pts["j1939.can1.brakes ctrl.wheel_speed_kmh"][1] == [kmh.v[0]]  # escaped space in a tag value
+    assert "j1939.can1.brakes ctrl.note" not in pts  # strings aren't samples
     with pytest.raises(ValueError):
-        live.parse_line_protocol("just_a_measurement", 0)
+        live.parse_line_protocol("j1939", 0)
+    with pytest.raises(ValueError, match="line 1: invalid field value"):  # unquoted junk is rejected, never dropped
+        live.parse_line_protocol("j1939 engine_speed_rpm=np.float64(672.0)", 0)
 
 
-def test_json_points():
-    pts = live.parse_json_points([{"t_ns": 10, "values": {"a": 1, "b": True, "c": "x"}}, {"values": {"a": 2}}], 99)
-    assert pts == {"a": ([10, 99], [1.0, 2.0])}
+def test_json_points_with_real_samples(truck):
+    rpm, _ = truck
+    doc = [{"t_ns": int(rpm.t_ns[0]), "values": {"rpm": float(rpm.v[0]), "flag": True, "ecu": "engine"}},
+           {"values": {"rpm": float(rpm.v[1])}}]
+    assert live.parse_json_points(doc, int(rpm.t_ns[1])) == {"rpm": ([int(rpm.t_ns[0]), int(rpm.t_ns[1])],
+                                                                     [672.0, float(rpm.v[1])])}
     with pytest.raises(ValueError):
-        live.parse_json_points({"a": 1}, 0)
+        live.parse_json_points({"rpm": 568.5}, 0)
 
 
-def test_push_feed_end_to_end(client, as_user, org, stores, published):  # noqa: F811
+def test_push_feed_end_to_end(client, as_user, org, stores, published, truck):  # noqa: F811
+    rpm, kmh = truck
     lead, pid = _program(client, as_user, org)
-    feed = client.post(f"/programs/{pid}/live", json={"kind": "push", "name": "Thrust stand B"}, headers=lead)
+    feed = client.post(f"/programs/{pid}/live", json={"kind": "push", "name": "T660 J1939 via Telegraf"}, headers=lead)
     assert feed.status_code == 201 and feed.json()["status"] == "live"
     rid = feed.json()["id"]
 
-    lines = "\n".join(f"stand thrust_n={100 + i},pc_bar={30 + i / 10} {1_700_000_000_000_000_000 + i * 10_000_000}"
-                      for i in range(50))
-    r = client.post(f"/live/{rid}/write", content=lines, headers={**lead, "content-type": "text/plain"})
-    assert r.status_code == 200 and r.json() == {"accepted": 100, "channels": 2}
-    r = client.post(f"/live/{rid}/write", json={"t_ns": 1_700_000_001_000_000_000, "values": {"stand.thrust_n": 500}},
-                    headers=lead)
-    assert r.json()["accepted"] == 1
+    first_10s = slice(0, int(np.searchsorted(rpm.t_ns, rpm.t_ns[0] + 10 * 10**9)))
+    body = lp("eec1", "engine_speed", rpm, first_10s) + "\n" + lp("ccvs1", "wheel_speed", kmh, slice(0, 100))
+    r = client.post(f"/live/{rid}/write", content=body, headers={**lead, "content-type": "text/plain"})
+    n_rpm = first_10s.stop
+    assert r.status_code == 200 and r.json() == {"accepted": n_rpm + 100, "channels": 2}
+    nxt = {"t_ns": int(rpm.t_ns[n_rpm]), "values": {"eec1.engine_speed": float(rpm.v[n_rpm])}}  # SDK-style JSON
+    assert client.post(f"/live/{rid}/write", json=nxt, headers=lead).json()["accepted"] == 1
 
     run = client.get(f"/runs/{rid}", headers=lead).json()
-    th = next(c for c in run["channels"] if c["name"] == "stand.thrust_n")
-    assert (th["sample_count"], th["v_min"], th["v_max"]) == (51, 100, 500)  # stats merged across batches
-    assert run["sample_count"] == 101 and run["duration_s"] == pytest.approx(1.0)
+    ch = next(c for c in run["channels"] if c["name"] == "eec1.engine_speed")
+    seg = rpm.v[: n_rpm + 1]
+    assert (ch["sample_count"], ch["v_min"], ch["v_max"]) == (n_rpm + 1, seg.min(), seg.max())  # merged batches
+    assert ch["v_mean"] == pytest.approx(seg.mean())
+    assert run["sample_count"] == n_rpm + 101
     assert published[0][0] == uuid.UUID(rid) and len(published[0][1]["ch"]) == 2  # watchers got the batch
-    assert client.get(f"/runs/{rid}/data?channels={th['id']}", headers=lead).status_code == 200  # plottable while live
+    assert client.get(f"/runs/{rid}/data?channels={ch['id']}", headers=lead).status_code == 200  # plottable live
 
     dash = client.get("/live", headers=lead).json()
     assert dash["agent_online"] and [f["id"] for f in dash["feeds"]] == [rid]
-    assert dash["feeds"][0]["channels"] == 2 and dash["feeds"][0]["program"] == "Range"
+    assert dash["feeds"][0]["channels"] == 2 and dash["feeds"][0]["program"] == "T660 trials"
 
     assert client.post(f"/runs/{rid}/reparse", headers=lead).status_code == 409  # no raw file behind a live run
     stop = client.post(f"/live/{rid}/stop", headers=lead)
     assert stop.json()["status"] == "ready" and stores.refreshes == [uuid.UUID(rid)]  # checks/formulas run next
-    assert client.post(f"/live/{rid}/write", content="stand thrust_n=1", headers=lead).status_code == 409
+    assert client.post(f"/live/{rid}/write", content=lp("eec1", "engine_speed", rpm, slice(0, 1)),
+                       headers=lead).status_code == 409
     actions = [a["action"] for a in client.get("/audit", headers=as_user(org, "admin", "org_admin")).json()]
     assert "live.start" in actions and "live.stop" in actions
 
 
-def test_live_redline_alerts_and_webhook(client, as_user, org, stores, published, monkeypatch):  # noqa: F811
+def test_live_redline_on_real_overspeed(client, as_user, org, stores, published, monkeypatch, truck):  # noqa: F811
+    """The truck really exceeded 50 km/h from t=65.3 s to 88.1 s; streamed live, the yard speed redline fires once."""
+    _, kmh = truck
     monkeypatch.setattr(connections, "check_url", lambda u: u)  # no DNS in unit tests
     lead, pid = _program(client, as_user, org)
-    plan = client.post(f"/programs/{pid}/test-plans", headers=lead, json={"name": "Static fire"}).json()
+    plan = client.post(f"/programs/{pid}/test-plans", headers=lead, json={"name": "Yard trials"}).json()
     client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={
-        "code": "TP-PC", "title": "Chamber pressure redline",
-        "limits": [{"channel": "motor.pc_bar", "kind": "max", "hi": 60}]})
+        "code": "TP-SPD", "title": "Yard speed limit", "limits": [{"channel": "ccvs1.wheel_speed", "kind": "max",
+                                                                   "hi": 50}]})
     hook = client.post(f"/programs/{pid}/webhooks", headers=lead,
                        json={"name": "range-slack", "url": "https://hooks.example.com/x", "events": ["live.redline"]})
     assert hook.status_code == 201, hook.text
@@ -92,13 +118,17 @@ def test_live_redline_alerts_and_webhook(client, as_user, org, stores, published
     monkeypatch.setattr(connections, "enqueue_deliveries", lambda ids: sent.extend(ids))
     rid = client.post(f"/programs/{pid}/live", json={"kind": "push"}, headers=lead).json()["id"]
 
-    client.post(f"/live/{rid}/write", content="motor pc_bar=55\nmotor pc_bar=58", headers=lead)
-    assert not published[-1][1]["alerts"]
-    client.post(f"/live/{rid}/write", content="motor pc_bar=61.5\nmotor pc_bar=63", headers=lead)
+    t_rel = (kmh.t_ns - kmh.t_ns[0]) / 1e9
+    before, during, later = (slice(0, int(np.searchsorted(t_rel, 60))),
+                             slice(int(np.searchsorted(t_rel, 60)), int(np.searchsorted(t_rel, 70))),
+                             slice(int(np.searchsorted(t_rel, 70)), int(np.searchsorted(t_rel, 80))))
+    client.post(f"/live/{rid}/write", content=lp("ccvs1", "wheel_speed", kmh, before), headers=lead)
+    assert not published[-1][1]["alerts"]  # first minute: within limit
+    client.post(f"/live/{rid}/write", content=lp("ccvs1", "wheel_speed", kmh, during), headers=lead)
     alert = published[-1][1]["alerts"][0]
-    assert alert["test_point"] == "TP-PC" and alert["observed"] == 63 and len(sent) == 1
-    client.post(f"/live/{rid}/write", content="motor pc_bar=70", headers=lead)
-    assert not published[-1][1]["alerts"]  # throttled: one alert per limit per 10 s
+    assert alert["test_point"] == "TP-SPD" and alert["observed"] == kmh.v[during].max() > 50 and len(sent) == 1
+    client.post(f"/live/{rid}/write", content=lp("ccvs1", "wheel_speed", kmh, later), headers=lead)
+    assert not published[-1][1]["alerts"]  # still over, but throttled: one alert per limit per 10 s
     run = client.get(f"/runs/{rid}", headers=lead).json()
     assert [e["level"] for e in run["events"]] == ["REDLINE"]
     assert client.get("/live", headers=lead).json()["feeds"][0]["alerts"] == 1
@@ -120,30 +150,24 @@ def test_live_start_rules(client, as_user, org, monkeypatch):
     assert client.post(f"/programs/{pid}/live", json={"kind": "opensky", "bbox": [0, 0, 10, 10]},
                        headers=lead).status_code == 422  # 100 sq deg: too big
     monkeypatch.setattr(connections, "INTERNET", False)
-    assert client.post(f"/programs/{pid}/live", json={"kind": "opensky", "bbox": [12, 77, 13, 78]},
+    assert client.post(f"/programs/{pid}/live", json={"kind": "opensky", "bbox": [12.8, 77.4, 13.4, 78.0]},
                        headers=lead).status_code == 403
     assert client.post(f"/programs/{pid}/live", json={"kind": "replay"}, headers=lead).status_code == 422
 
 
-def test_replay_prefers_flight_review_topics():
-    def ch(name, lo=0.0, hi=1.0):
-        return Channel(name=name, unit="", sample_count=10, v_min=lo, v_max=hi)
-    picked = liveagent.replay_channels([ch("zz.x"), ch("vehicle_attitude.roll_deg"),
-                                        ch("battery_status.voltage_v", 1, 1),
-                                        ch("vehicle_local_position_1.z"), Channel(name="a", sample_count=0)])
-    assert [c.name for c in picked] == ["vehicle_attitude.roll_deg", "vehicle_local_position_1.z",
-                                        "battery_status.voltage_v", "zz.x"]
+def test_replay_picks_flight_review_topics_from_real_log():
+    chans = [Channel(name=c.name, unit=c.unit, sample_count=len(c.v), v_min=float(c.v.min()), v_max=float(c.v.max()))
+             for c in parsers.parse(str(REAL / "px4_v6x_hexa_flight.ulg"), "ulog") if len(c.v)]
+    assert len(chans) > liveagent.REPLAY_MAX_CHANNELS  # 2,000+ real channels: must choose
+    picked = liveagent.replay_channels(chans)
+    assert len(picked) == liveagent.REPLAY_MAX_CHANNELS
+    topics = [liveagent._topic(c.name) in liveagent.REPLAY_TOPICS for c in picked]
+    assert topics == sorted(topics, reverse=True)  # every Flight Review topic before anything else
+    assert "vehicle_attitude.roll_deg" in {c.name for c in picked}
 
 
-def test_decimate_keeps_spikes():
-    t = np.arange(10_000, dtype=np.int64) * 1_000_000
-    v = np.zeros(10_000)
-    v[4321] = 99.0
-    d = live._decimate(t, v)
-    assert len(d["t"]) <= 200 and max(d["v"]) == 99.0
-
-
-def test_euler_from_quaternion():
-    half = np.radians(30) / 2  # 30° roll
-    r, p, y = _euler_deg(np.array([[1.0, 0, 0, 0], [np.cos(half), np.sin(half), 0, 0]]))
-    assert np.allclose(r, [0, 30]) and np.allclose(p, 0) and np.allclose(y, 0)
+def test_decimate_keeps_real_spikes():
+    acc = {c.name: c for c in parsers.parse(str(REAL / "sample.ulg"), "ulog")}["sensor_combined.accelerometer_m_s2[2]"]
+    d = live._decimate(acc.t_ns, acc.v)
+    assert len(d["t"]) <= 200
+    assert min(d["v"]) == acc.v.min() and max(d["v"]) == acc.v.max()  # -14.11 / -6.25 m/s² survive 17,070 → 200
