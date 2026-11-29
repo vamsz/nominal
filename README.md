@@ -13,6 +13,7 @@ cp deploy/.env.example deploy/.env    # edit secrets
 docker compose -f deploy/docker-compose.yml up --build
 ```
 Smoke test (stack running): `api/.venv/Scripts/python deploy/smoke.py`
+Demo workspace: `api/.venv/Scripts/python deploy/seed_demo.py <user> <password>`
 
 Sample files to upload: `testdata/` (regenerate any length: `python testdata/make_testdata.py 600`).
 Formats: CSV, PX4 `.ulg`, MAVLink `.tlog`, CAN candump `.log` / Vector `.blf` + `.dbc`

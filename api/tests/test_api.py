@@ -139,3 +139,8 @@ def test_system_status_reports_every_service_and_is_admin_only(client, as_user, 
     svcs = {s["name"]: s for s in r.json()["services"]}
     assert set(svcs) == {"PostgreSQL", "Keycloak", "ClickHouse", "MinIO", "Redis"}
     assert svcs["PostgreSQL"]["ok"] is True  # others may be down in unit tests; they must report, not crash
+
+
+def test_request_id_echoed(client):
+    assert len(client.get("/health").headers["x-request-id"]) == 32
+    assert client.get("/health", headers={"x-request-id": "abc"}).headers["x-request-id"] == "abc"

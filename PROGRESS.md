@@ -32,13 +32,23 @@
 - Measured on laptop Docker: 100 MB ULog (13.4M samples) ingested in 8.7 s (packed RowBinary inserts, was 13.4 s) → 1 GB ≈ 1.6 min incl. upload; plot queries 18–69 ms at any zoom
 - Parsers: MAVLink .tlog (pymavlink, units from message defs), CAN candump .log / Vector .blf decoded via DBC (cantools + python-can, units from DBC); DBC stored immutably next to the log
 
-### Next
-- Perf: verify with a real 1 GB ULog (extrapolated 1.6 min, budget 2)
-- Chunked resumable upload (needed for multi-GB files + edge sync)
-- Assets (vehicles/serials), run metadata + tags, search
-- Run A vs B overlay
-- Per-dataset grants
-- Custom Keycloak login theme (glass/black)
+### Done (2026-11-29) — v0.2 production pass
+- Connected data: assets (vehicle/motor/sensor/spacecraft/vessel + serial), runs linked to assets, tags, notes, per-channel mean
+- Fleet trend `GET /fleet/trend`: per-run min/mean/max of a channel across runs (per asset) → Assets & fleet page with chart
+- Global search `GET /search` (programs, runs incl. tags, channels, assets; wildcards escaped) → Ctrl+K command palette
+- Home dashboard `GET /home`: stats + recent runs across all readable programs
+- UX: real URLs (#/runs/<id>, deep links, back button), breadcrumbs, drag-drop upload with progress bar, toasts,
+  empty/loading states, run metadata bar (asset, tags, notes), run A vs B overlay (time-aligned), live cursor values
+- Ops: JSON access logs + X-Request-ID, CSP + security headers, immutable asset caching, streamed upload proxy
+- `deploy/seed_demo.py`: realistic demo workspace through the public API
+- Strategy saved in `docs/STRATEGY.md` (4 levels, 10 features, verticals, build order)
+
+### Next (follows docs/STRATEGY.md build order)
+1. **P2 Range Test** (closes Level 2): test plans → test points with limits → auto checks on ingest → pass/fail → closure + sign-off → findings → report. This is where the linked data model (requirement → test point → run → finding → report) gets built.
+2. Derived channels (formula → ClickHouse SQL) + workbook templates that re-run on new runs
+3. Python SDK (API-first: everything the UI does)
+4. AI Analyst: local LLM + tool calls on our API (P12, pulled forward per strategy)
+5. Platform hardening: chunked resumable upload, per-dataset grants, Keycloak login theme, 1 GB perf verification
 
 ### Blockers
 - Decide long-term object store source: Chainguard MinIO (latest-only free tier), build MinIO from source, or an S3-compatible alternative (needs your OK — stack change)

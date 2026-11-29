@@ -1,6 +1,8 @@
 import csv
 import hashlib
 import io
+import json
+import logging
 import os
 import re
 import socket
@@ -8,20 +10,40 @@ import time
 import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Response, UploadFile
-from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import select, text
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from pydantic import BaseModel, EmailStr, Field, StringConstraints
+from sqlalchemy import String, cast, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import keycloak, parsers, storage, worker
 from .auth import Ctx, ctx
 from .db import get_db
-from .models import AuditLog, Channel, Program, ProgramMember, Run, User
+from .models import Asset, AuditLog, Channel, Program, ProgramMember, Run, User
 
-app = FastAPI(title="REDline API", version="0.1.0")
+app = FastAPI(title="REDline API", version="0.2.0")
+
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+log = logging.getLogger("redline.access")
+
+
+@app.middleware("http")
+async def access_log(request: Request, call_next):
+    """Structured JSON access log + X-Request-ID echoed back (correlate UI errors with server logs)."""
+    rid = request.headers.get("x-request-id", "")[:64] or uuid.uuid4().hex
+    t0 = time.perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        response.headers["x-request-id"] = rid
+        return response
+    finally:
+        log.info(json.dumps({"ts": time.time(), "rid": rid, "method": request.method, "path": request.url.path,
+                             "status": status, "ms": round((time.perf_counter() - t0) * 1000, 1),
+                             "ip": request.client.host if request.client else ""}))
 
 CLICKHOUSE_URL = os.environ.get("CLICKHOUSE_URL", "http://localhost:8123")
 MINIO_URL = os.environ.get("MINIO_URL", "http://localhost:9000")
@@ -299,7 +321,8 @@ def _run_out(r: Run, duplicate: bool = False):
     dur = (r.t_end_ns - r.t_start_ns) / 1e9 if r.t_start_ns is not None else None
     return {"id": r.id, "program_id": r.program_id, "name": r.name, "status": r.status, "error": r.error,
             "filename": r.filename, "format": r.format, "sha256": r.sha256, "size_bytes": r.size_bytes,
-            "duration_s": dur, "sample_count": r.sample_count, "created_at": r.created_at, "duplicate": duplicate}
+            "duration_s": dur, "sample_count": r.sample_count, "created_at": r.created_at, "duplicate": duplicate,
+            "asset_id": r.asset_id, "tags": r.tags or [], "notes": r.notes or ""}
 
 
 @app.post("/programs/{program_id}/runs", status_code=201)
@@ -352,7 +375,7 @@ def get_run(run_id: uuid.UUID, c: Ctx = Depends(ctx), db: Session = Depends(get_
     r, _ = _run(db, c, run_id)
     chans = db.scalars(select(Channel).where(Channel.run_id == r.id).order_by(Channel.name))
     return {**_run_out(r), "channels": [{"id": ch.id, "name": ch.name, "unit": ch.unit, "sample_count": ch.sample_count,
-                                         "v_min": ch.v_min, "v_max": ch.v_max} for ch in chans]}
+                                         "v_min": ch.v_min, "v_max": ch.v_max, "v_mean": ch.v_mean} for ch in chans]}
 
 
 @app.post("/runs/{run_id}/reparse", status_code=202)
@@ -386,3 +409,131 @@ def run_data(run_id: uuid.UUID, channels: str, t0: float | None = None, t1: floa
     return {"t0": (a - r.t_start_ns) / 1e9, "t1": (b - r.t_start_ns) / 1e9,
             "channels": {k: {"t": [(t - r.t_start_ns) / 1e9 for t in d["t_ns"]], "min": d["min"], "max": d["max"]}
                          for k, d in data.items()}}
+
+
+# ---------- connected data: assets, run metadata, home, search, fleet ----------
+
+AssetKind = Literal["vehicle", "motor", "sensor", "ground_station", "spacecraft", "vessel", "other"]
+Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+
+
+class AssetIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    kind: AssetKind = "vehicle"
+    serial: str = Field("", max_length=100)
+
+
+class RunPatch(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=200)
+    notes: str | None = Field(None, max_length=10_000)
+    tags: list[Tag] | None = Field(None, max_length=20)
+    asset_id: uuid.UUID | None = None
+
+
+def _readable_programs(db: Session, c: Ctx) -> list[uuid.UUID]:
+    """Programs whose data the caller may read: all in org for admins, else memberships (not external viewers)."""
+    q = select(Program.id).where(Program.org_id == c.org.id)
+    if "org_admin" not in c.roles:
+        q = q.join(ProgramMember, ProgramMember.program_id == Program.id).where(
+            ProgramMember.user_id == c.user.id, ProgramMember.role != "external_viewer")
+    return list(db.scalars(q))
+
+
+def _asset_out(a: Asset, runs: int = 0):
+    return {"id": a.id, "name": a.name, "kind": a.kind, "serial": a.serial, "created_at": a.created_at, "runs": runs}
+
+
+def _like(q: str) -> str:
+    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+@app.get("/assets")
+def list_assets(c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    pids = _readable_programs(db, c)
+    counts = dict(db.execute(select(Run.asset_id, func.count())
+                             .where(Run.program_id.in_(pids), Run.asset_id.is_not(None)).group_by(Run.asset_id)).all())
+    return [_asset_out(a, counts.get(a.id, 0))
+            for a in db.scalars(select(Asset).where(Asset.org_id == c.org.id).order_by(Asset.name))]
+
+
+@app.post("/assets", status_code=201)
+def create_asset(body: AssetIn, c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    c.require("org_admin", "program_lead", "test_engineer")
+    a = Asset(org_id=c.org.id, name=body.name, kind=body.kind, serial=body.serial)
+    db.add(a)
+    try:
+        db.flush()
+    except IntegrityError:
+        raise HTTPException(409, "asset name already exists") from None
+    c.audit(db, "asset.create", "asset", a.id, name=a.name, kind=a.kind, serial=a.serial)
+    db.commit()
+    return _asset_out(a)
+
+
+@app.patch("/runs/{run_id}")
+def patch_run(run_id: uuid.UUID, body: RunPatch, c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    r, role = _run(db, c, run_id)
+    _can_write(c, role)
+    changes = body.model_dump(exclude_unset=True)
+    if changes.get("asset_id") is not None:
+        if db.scalar(select(Asset.id).where(Asset.id == changes["asset_id"], Asset.org_id == c.org.id)) is None:
+            raise HTTPException(404, "asset not found")
+    if "tags" in changes:
+        changes["tags"] = sorted(set(changes["tags"] or []))
+    for k, v in changes.items():
+        setattr(r, k, v)
+    c.audit(db, "run.update", "run", r.id, **{k: str(v) for k, v in changes.items()})
+    db.commit()
+    return _run_out(r)
+
+
+@app.get("/home")
+def home(c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    """Dashboard: counts + recent runs across everything the caller can read."""
+    pids = _readable_programs(db, c)
+    in_scope = Run.program_id.in_(pids)
+    by_status = dict(db.execute(select(Run.status, func.count()).where(in_scope).group_by(Run.status)).all())
+    names = dict(db.execute(select(Program.id, Program.name).where(Program.id.in_(pids))).all())
+    recent = db.scalars(select(Run).where(in_scope).order_by(Run.created_at.desc()).limit(12))
+    return {
+        "stats": {"programs": len(pids), "runs": sum(by_status.values()), "failed": by_status.get("failed", 0),
+                  "processing": by_status.get("queued", 0) + by_status.get("parsing", 0),
+                  "samples": db.scalar(select(func.coalesce(func.sum(Run.sample_count), 0)).where(in_scope)),
+                  "assets": db.scalar(select(func.count()).select_from(Asset).where(Asset.org_id == c.org.id))},
+        "recent_runs": [{**_run_out(r), "program_name": names.get(r.program_id, "")} for r in recent],
+    }
+
+
+@app.get("/search")
+def search(q: str = Query(min_length=1, max_length=100), c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    pids, like = _readable_programs(db, c), _like(q)
+
+    def m(col):
+        return col.ilike(like, escape="\\")
+
+    programs = db.scalars(select(Program).where(Program.id.in_(pids), m(Program.name)).limit(8))
+    runs = db.scalars(select(Run).where(Run.program_id.in_(pids), or_(m(Run.name), m(Run.filename),
+                                                                       m(cast(Run.tags, String))))
+                      .order_by(Run.created_at.desc()).limit(10))
+    chans = db.execute(select(Channel.id, Channel.name, Channel.unit, Run.id, Run.name)
+                       .join(Run, Run.id == Channel.run_id).where(Run.program_id.in_(pids), m(Channel.name))
+                       .order_by(Run.created_at.desc()).limit(10))
+    assets = db.scalars(select(Asset).where(Asset.org_id == c.org.id, or_(m(Asset.name), m(Asset.serial))).limit(6))
+    return {"programs": [{"id": p.id, "name": p.name} for p in programs],
+            "runs": [{"id": r.id, "name": r.name, "status": r.status, "tags": r.tags or []} for r in runs],
+            "channels": [{"id": i, "name": n, "unit": u, "run_id": rid, "run_name": rn} for i, n, u, rid, rn in chans],
+            "assets": [_asset_out(a) for a in assets]}
+
+
+@app.get("/fleet/trend")
+def fleet_trend(channel: str = Query(min_length=1, max_length=255), asset_id: uuid.UUID | None = None,
+                c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    """One channel's per-run summary (min/mean/max) over time, e.g. motor temperature creep on one vehicle."""
+    pids = _readable_programs(db, c)
+    q = (select(Run.id, Run.name, Run.created_at, Run.asset_id, Channel.v_min, Channel.v_mean, Channel.v_max,
+                Channel.unit).join(Channel, Channel.run_id == Run.id)
+         .where(Run.program_id.in_(pids), Run.status == "ready", Channel.name == channel).order_by(Run.created_at))
+    if asset_id:
+        q = q.where(Run.asset_id == asset_id)
+    return [{"run_id": i, "run_name": n, "at": at, "asset_id": a, "min": lo, "mean": mn, "max": hi, "unit": u}
+            for i, n, at, a, lo, mn, hi, u in db.execute(q)]

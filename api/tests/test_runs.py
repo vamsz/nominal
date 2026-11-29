@@ -149,3 +149,48 @@ def test_tlog_upload_ingests(client, as_user, org, stores, tmp_path):
     run = client.get(f"/runs/{r['id']}", headers=lead).json()
     assert run["status"] == "ready" and run["format"] == "tlog", run["error"]
     assert run["duration_s"] == pytest.approx(9.9, abs=0.01)
+
+
+def test_connected_data_assets_tags_search_fleet(client, as_user, org, stores, tmp_path):
+    lead, pid = _setup(client, as_user, org)
+    a = client.post("/assets", json={"name": "UAS-07", "kind": "vehicle", "serial": "SN-0042"}, headers=lead)
+    assert a.status_code == 201, a.text
+    aid = a.json()["id"]
+    assert client.post("/assets", json={"name": "UAS-07"}, headers=lead).status_code == 409
+
+    runs = []
+    for i in range(3):  # three flights of the same vehicle, each a bit longer
+        p = tmp_path / f"f{i}.ulg"
+        make_testdata.make_ulog(p, 10 + i * 5)
+        r = client.post(f"/programs/{pid}/runs", files={"file": (p.name, p.read_bytes())}, headers=lead).json()
+        worker.ingest(stores.queued[-1])
+        assert client.patch(f"/runs/{r['id']}", json={"asset_id": aid, "tags": ["hover", " sortie ", "hover"]},
+                            headers=lead).status_code == 200
+        runs.append(r["id"])
+    run = client.get(f"/runs/{runs[0]}", headers=lead).json()
+    assert run["tags"] == ["hover", "sortie"] and run["asset_id"] == aid
+
+    trend = client.get("/fleet/trend", params={"channel": "vehicle_local_position.z", "asset_id": aid},
+                       headers=lead).json()
+    assert [t["run_id"] for t in trend] == runs
+    assert trend[0]["min"] > trend[2]["min"]  # longer flights climb higher (z is down-positive)
+    assert all(t["mean"] is not None for t in trend)
+
+    s = client.get("/search", params={"q": "local_pos"}, headers=lead).json()
+    assert s["channels"] and s["channels"][0]["name"].startswith("vehicle_local_position")
+    assert client.get("/search", params={"q": "sortie"}, headers=lead).json()["runs"]
+    assert client.get("/search", params={"q": "SN-0042"}, headers=lead).json()["assets"][0]["name"] == "UAS-07"
+    assert client.get("/search", params={"q": "100%_"}, headers=lead).status_code == 200  # wildcards escaped
+
+    home = client.get("/home", headers=lead).json()
+    assert home["stats"]["runs"] == 3 and home["stats"]["assets"] == 1 and len(home["recent_runs"]) == 3
+
+    # other org sees none of it; analyst can't edit
+    other = as_user(org + "-x", "admin", "org_admin")
+    assert client.get("/search", params={"q": "local"}, headers=other).json()["channels"] == []
+    assert client.get("/fleet/trend", params={"channel": "vehicle_local_position.z"}, headers=other).json() == []
+    analyst = as_user(org, "ana", "analyst")
+    client.post(f"/programs/{pid}/members", json={"email": f"ana@{org}.in", "role": "analyst"}, headers=lead)
+    assert client.patch(f"/runs/{runs[0]}", json={"notes": "x"}, headers=analyst).status_code == 403
+    assert client.patch(f"/runs/{runs[0]}", json={"asset_id": "00000000-0000-0000-0000-000000000000"},
+                        headers=lead).status_code == 404

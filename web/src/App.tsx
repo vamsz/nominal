@@ -1,21 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FormEvent, useState } from "react";
+import { FormEvent } from "react";
 
+import { Assets } from "./Assets";
 import { api, oidc } from "./auth";
+import { Home } from "./Home";
+import { ago, go, label, Me, toast, useRoute, useToasts } from "./lib";
+import { Palette } from "./Palette";
 import { RunsSection, RunView } from "./Runs";
 
-type Me = { id: string; email: string; name: string; org: string; roles: string[] };
 type Program = { id: string; name: string; description: string; created_at: string; my_role: string | null };
 type Member = { user_id: string; email: string; name: string; role: string };
 type Audit = { id: number; at: string; actor_email: string; action: string; target_type: string; target_id: string; ip: string; detail: object };
 type OrgUser = { id: string; email: string; name: string; created_at: string };
 type Invited = OrgUser & { role: string; temporary_password: string | null };
 type Svc = { name: string; target: string; ok: boolean; latency_ms: number; detail: string };
-type View = { page: "programs" } | { page: "program"; id: string } | { page: "people" } | { page: "audit" } | { page: "system" } | { page: "run"; id: string; programId: string };
 
 const MEMBER_ROLES = ["program_lead", "test_engineer", "analyst", "external_viewer"];
 const ORG_ROLES = ["analyst", "test_engineer", "program_lead", "external_viewer", "org_admin"];
-const label = (r: string) => r.replace(/_/g, " ");
 
 export function App({ signedIn }: { signedIn: boolean }) {
   if (!signedIn) return <SignIn />;
@@ -37,27 +38,52 @@ function SignIn() {
 
 function Logo() {
   return (
-    <div className="logo">
+    <a className="logo" href="#/">
       <span className="logo-mark" />
       <span><b>RED</b>line</span>
+    </a>
+  );
+}
+
+function Toasts() {
+  const toasts = useToasts();
+  return (
+    <div className="toasts">
+      {toasts.map((t) => <div key={t.id} className={`glass toast ${t.kind}`}>{t.text}</div>)}
     </div>
   );
 }
 
 function Shell() {
-  const [view, setView] = useState<View>({ page: "programs" });
+  const route = useRoute();
   const me = useQuery({ queryKey: ["me"], queryFn: () => api<Me>("/me") });
-  const isAdmin = me.data?.roles.includes("org_admin");
+  const programs = useQuery({ queryKey: ["programs"], queryFn: () => api<Program[]>("/programs") });
+  const isAdmin = !!me.data?.roles.includes("org_admin");
+  const [page, id] = route;
+  const section = page === "runs" ? "programs" : page ?? "";
+  const canWriteFor = (pid: string) =>
+    isAdmin || ["program_lead", "test_engineer"].includes(programs.data?.find((p) => p.id === pid)?.my_role ?? "");
+  const NavLink = ({ to, children }: { to: string; children: string }) =>
+    <a href={`#/${to}`} className={section === to ? "active" : ""}>{children}</a>;
 
   return (
     <div className="shell">
       <aside className="glass sidebar">
         <Logo />
+        <button className="search-btn" onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))}>
+          <span>Search</span><kbd>Ctrl K</kbd>
+        </button>
         <nav>
-          <a className={view.page === "programs" || view.page === "program" || view.page === "run" ? "active" : ""} onClick={() => setView({ page: "programs" })}>Programs</a>
-          {isAdmin && <a className={view.page === "people" ? "active" : ""} onClick={() => setView({ page: "people" })}>People</a>}
-          {isAdmin && <a className={view.page === "audit" ? "active" : ""} onClick={() => setView({ page: "audit" })}>Audit log</a>}
-          {isAdmin && <a className={view.page === "system" ? "active" : ""} onClick={() => setView({ page: "system" })}>System</a>}
+          <div className="nav-label">Workspace</div>
+          <NavLink to="">Home</NavLink>
+          <NavLink to="programs">Programs</NavLink>
+          <NavLink to="assets">Assets & fleet</NavLink>
+          {isAdmin && <>
+            <div className="nav-label">Admin</div>
+            <NavLink to="people">People</NavLink>
+            <NavLink to="audit">Audit log</NavLink>
+            <NavLink to="system">System</NavLink>
+          </>}
         </nav>
         <div className="me">
           <div>{me.data?.name || me.data?.email}</div>
@@ -65,28 +91,33 @@ function Shell() {
           <button className="btn ghost small" onClick={() => oidc.signoutRedirect()}>Sign out</button>
         </div>
       </aside>
-      <main>
-        {view.page === "programs" && <Programs me={me.data} open={(id) => setView({ page: "program", id })} />}
-        {view.page === "program" && (
-          <ProgramDetail id={view.id} back={() => setView({ page: "programs" })} openRun={(rid) => setView({ page: "run", id: rid, programId: view.id })} />
+      <main key={route.join("/")}>
+        {!page && <Home me={me.data} />}
+        {page === "programs" && !id && <Programs me={me.data} programs={programs.data} loading={programs.isLoading} />}
+        {page === "programs" && id && <ProgramDetail id={id} />}
+        {page === "runs" && id && <RunView id={id} canWriteFor={canWriteFor} />}
+        {page === "assets" && <Assets me={me.data} />}
+        {page === "people" && isAdmin && <People />}
+        {page === "audit" && isAdmin && <AuditLog />}
+        {page === "system" && isAdmin && <System />}
+        {page && !["programs", "runs", "assets", "people", "audit", "system"].includes(page) && (
+          <div className="empty glass card"><h2>Not found</h2><p className="muted">No page at #/{route.join("/")}. <a href="#/">Go home</a></p></div>
         )}
-        {view.page === "run" && <RunView id={view.id} back={() => setView({ page: "program", id: view.programId })} />}
-        {view.page === "people" && <People />}
-        {view.page === "audit" && <AuditLog />}
-        {view.page === "system" && <System />}
       </main>
+      <Palette />
+      <Toasts />
     </div>
   );
 }
 
-function Programs({ me, open }: { me?: Me; open: (id: string) => void }) {
+function Programs({ me, programs, loading }: { me?: Me; programs?: Program[]; loading: boolean }) {
   const qc = useQueryClient();
-  const programs = useQuery({ queryKey: ["programs"], queryFn: () => api<Program[]>("/programs") });
   const canCreate = me?.roles.some((r) => r === "org_admin" || r === "program_lead");
   const create = useMutation({
     mutationFn: (body: { name: string; description: string }) =>
       api<Program>("/programs", { method: "POST", body: JSON.stringify(body) }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["programs"] }),
+    onSuccess: (p) => { qc.invalidateQueries({ queryKey: ["programs"] }); toast(`Program ${p.name} created`); go(`/programs/${p.id}`); },
+    onError: (e) => toast(e.message, "err"),
   });
 
   function submit(e: FormEvent<HTMLFormElement>) {
@@ -100,49 +131,56 @@ function Programs({ me, open }: { me?: Me; open: (id: string) => void }) {
     <>
       <header className="page-head">
         <h2>Programs</h2>
-        <span className="muted">{programs.data?.length ?? 0} total</span>
+        <span className="muted">{programs?.length ?? 0} total</span>
       </header>
       {canCreate && (
         <form className="glass card row" onSubmit={submit}>
           <input name="name" placeholder="Program name, e.g. UAS-7 Flight Test" required maxLength={200} />
           <input name="description" placeholder="Description (optional)" />
-          <button className="btn primary" disabled={create.isPending}>Create</button>
+          <button className="btn primary" disabled={create.isPending}>Create program</button>
         </form>
       )}
-      {create.error && <p className="error">{create.error.message}</p>}
-      {programs.isLoading && <p className="muted">Loading…</p>}
-      {programs.data?.length === 0 && <p className="glass card muted">No programs yet.</p>}
+      {loading && <div className="grid">{[0, 1, 2].map((i) => <div key={i} className="glass card tile skeleton" />)}</div>}
+      {programs?.length === 0 && (
+        <div className="glass card empty">
+          <p>No programs yet.</p>
+          <p className="muted">{canCreate ? "Create one above to start uploading test data." : "Ask a program lead to add you to a program."}</p>
+        </div>
+      )}
       <div className="grid">
-        {programs.data?.map((p) => (
-          <button key={p.id} className="glass card tile" onClick={() => open(p.id)}>
+        {programs?.map((p) => (
+          <a key={p.id} className="glass card tile" href={`#/programs/${p.id}`}>
             <div className="tile-title">{p.name}</div>
             <div className="muted">{p.description || "—"}</div>
             <div className="tile-foot">
               <span className="pill">{p.my_role ? label(p.my_role) : "admin view"}</span>
-              <span className="muted mono small">{new Date(p.created_at).toLocaleDateString()}</span>
+              <span className="muted mono small">{ago(p.created_at)}</span>
             </div>
-          </button>
+          </a>
         ))}
       </div>
     </>
   );
 }
 
-function ProgramDetail({ id, back, openRun }: { id: string; back: () => void; openRun: (id: string) => void }) {
+function ProgramDetail({ id }: { id: string }) {
   const qc = useQueryClient();
   const program = useQuery({ queryKey: ["program", id], queryFn: () => api<Program>(`/programs/${id}`) });
   const members = useQuery({ queryKey: ["members", id], queryFn: () => api<Member[]>(`/programs/${id}/members`) });
   const me = qc.getQueryData<Me>(["me"]);
-  const canManage = program.data?.my_role === "program_lead" || me?.roles.includes("org_admin");
+  const isAdmin = !!me?.roles.includes("org_admin");
+  const canManage = program.data?.my_role === "program_lead" || isAdmin;
   const refresh = () => qc.invalidateQueries({ queryKey: ["members", id] });
   const add = useMutation({
     mutationFn: (body: { email: string; role: string }) =>
-      api(`/programs/${id}/members`, { method: "POST", body: JSON.stringify(body) }),
-    onSuccess: refresh,
+      api<Member>(`/programs/${id}/members`, { method: "POST", body: JSON.stringify(body) }),
+    onSuccess: (m) => { refresh(); toast(`${m.email} added as ${label(m.role)}`); },
+    onError: (e) => toast(e.message, "err"),
   });
   const remove = useMutation({
     mutationFn: (uid: string) => api(`/programs/${id}/members/${uid}`, { method: "DELETE" }),
-    onSuccess: refresh,
+    onSuccess: () => { refresh(); toast("Member removed"); },
+    onError: (e) => toast(e.message, "err"),
   });
 
   function submit(e: FormEvent<HTMLFormElement>) {
@@ -152,18 +190,16 @@ function ProgramDetail({ id, back, openRun }: { id: string; back: () => void; op
     e.currentTarget.reset();
   }
 
+  if (program.error) return <div className="glass card empty"><h2>Program not found</h2><p className="muted">It doesn't exist or you don't have access. <a href="#/programs">All programs</a></p></div>;
   return (
     <>
+      <div className="crumbs muted small"><a href="#/programs">Programs</a> / <span>{program.data?.name}</span></div>
       <header className="page-head">
-        <button className="btn ghost small" onClick={back}>← Programs</button>
         <h2>{program.data?.name}</h2>
+        {program.data?.my_role && <span className="pill">{label(program.data.my_role)}</span>}
       </header>
       {program.data?.description && <p className="muted">{program.data.description}</p>}
-      <RunsSection
-        programId={id}
-        canWrite={["program_lead", "test_engineer"].includes(program.data?.my_role ?? "") || !!me?.roles.includes("org_admin")}
-        open={openRun}
-      />
+      <RunsSection programId={id} canWrite={isAdmin || ["program_lead", "test_engineer"].includes(program.data?.my_role ?? "")} />
       <section className="glass card">
         <h3>Members</h3>
         {canManage && (
@@ -175,7 +211,6 @@ function ProgramDetail({ id, back, openRun }: { id: string; back: () => void; op
             <button className="btn primary" disabled={add.isPending}>Add member</button>
           </form>
         )}
-        {(add.error || remove.error) && <p className="error">{(add.error || remove.error)!.message}</p>}
         <table>
           <thead><tr><th>Name</th><th>Email</th><th>Role</th><th /></tr></thead>
           <tbody>

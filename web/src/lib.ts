@@ -1,0 +1,59 @@
+import { useSyncExternalStore } from "react";
+
+// ---------- routing: hash URLs (#/runs/<id>) — deep links + back button, no router dependency ----------
+
+const subscribe = (cb: () => void) => {
+  window.addEventListener("hashchange", cb);
+  return () => window.removeEventListener("hashchange", cb);
+};
+
+/** Current path segments, e.g. "#/runs/abc" → ["runs", "abc"]. */
+export function useRoute(): string[] {
+  const hash = useSyncExternalStore(subscribe, () => window.location.hash);
+  return hash.replace(/^#\/?/, "").split("?")[0].split("/").filter(Boolean);
+}
+
+export const go = (path: string) => { window.location.hash = path; };
+
+// ---------- toasts ----------
+
+export type Toast = { id: number; kind: "ok" | "err"; text: string };
+let toasts: Toast[] = [];
+const listeners = new Set<() => void>();
+const emit = () => listeners.forEach((l) => l());
+
+export function toast(text: string, kind: Toast["kind"] = "ok") {
+  const id = Date.now() + Math.random();
+  toasts = [...toasts, { id, kind, text }];
+  emit();
+  setTimeout(() => { toasts = toasts.filter((t) => t.id !== id); emit(); }, kind === "err" ? 7000 : 3500);
+}
+
+export function useToasts(): Toast[] {
+  return useSyncExternalStore((cb) => { listeners.add(cb); return () => listeners.delete(cb); }, () => toasts);
+}
+
+// ---------- formatting ----------
+
+export const label = (r: string) => r.replace(/_/g, " ");
+export const fmtBytes = (n: number) => (n > 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, n / 1e3).toFixed(0)} KB`);
+export const fmtDur = (s: number | null) => (s == null ? "—" : s > 3600 ? `${(s / 3600).toFixed(1)} h` : s > 60 ? `${(s / 60).toFixed(1)} min` : `${s.toFixed(1)} s`);
+export const fmtNum = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
+export function ago(iso: string) {
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+// ---------- shared types ----------
+
+export type Me = { id: string; email: string; name: string; org: string; roles: string[] };
+export type Run = {
+  id: string; program_id: string; name: string; status: "queued" | "parsing" | "ready" | "failed"; error: string;
+  filename: string; format: string; sha256: string; size_bytes: number; duration_s: number | null; sample_count: number;
+  created_at: string; duplicate?: boolean; asset_id: string | null; tags: string[]; notes: string; program_name?: string;
+};
+export type Chan = { id: string; name: string; unit: string; sample_count: number; v_min: number; v_max: number; v_mean: number | null };
+export type Asset = { id: string; name: string; kind: string; serial: string; created_at: string; runs: number };

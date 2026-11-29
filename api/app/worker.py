@@ -47,7 +47,7 @@ def ingest(run_id: uuid.UUID) -> None:
                         continue
                     seen.add(name)
                     ch = Channel(run_id=run.id, name=name, unit=c.unit[:32], sample_count=len(v),
-                                 v_min=float(v.min()), v_max=float(v.max()))
+                                 v_min=float(v.min()), v_max=float(v.max()), v_mean=float(v.mean()))
                     db.add(ch)
                     db.flush()
                     storage.insert_samples(run.id, ch.id, t_ns, v)

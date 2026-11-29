@@ -64,6 +64,19 @@ class AuditLog(Base):
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class Asset(Base):
+    """A physical thing under test: vehicle, motor, sensor, ground station. Shared across programs in an org."""
+
+    __tablename__ = "assets"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(32))
+    serial: Mapped[str] = mapped_column(String(100), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("org_id", "name"),)
+
+
 class Run(Base):
     """One uploaded source file → one run. Raw file in MinIO is the source of truth; samples are derived."""
 
@@ -80,6 +93,9 @@ class Run(Base):
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     object_key: Mapped[str] = mapped_column(String(512))
     dbc_key: Mapped[str | None] = mapped_column(String(512))  # CAN decode database, also immutable
+    asset_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("assets.id"), index=True)
+    tags: Mapped[list] = mapped_column(JSON, default=list)
+    notes: Mapped[str] = mapped_column(Text, default="")
     t_start_ns: Mapped[int | None] = mapped_column(BigInteger)
     t_end_ns: Mapped[int | None] = mapped_column(BigInteger)
     sample_count: Mapped[int] = mapped_column(BigInteger, default=0)
@@ -97,4 +113,5 @@ class Channel(Base):
     sample_count: Mapped[int] = mapped_column(BigInteger)
     v_min: Mapped[float] = mapped_column()
     v_max: Mapped[float] = mapped_column()
+    v_mean: Mapped[float | None] = mapped_column()  # per-run summary → fleet trends
     __table_args__ = (UniqueConstraint("run_id", "name"),)
