@@ -7,6 +7,7 @@ import uPlot from "uplot";
 import { api, oidc } from "./auth";
 import { ago, Asset, Chan, fmtBytes, fmtDur, go, Run, toast } from "./lib";
 import { limitText } from "./Plans";
+import { FlightReport, resolvePanels } from "./Views";
 
 type Series = { t: number[]; min: number[]; max: number[] };
 type RunDetail = Run & { channels: Chan[]; info: Record<string, string>; events: { t: number; level: string; text: string }[] };
@@ -108,7 +109,7 @@ export function RunsSection({ programId, canWrite }: { programId: string; canWri
         <thead><tr><th>Run</th><th>Tags</th><th>Status</th><th>Duration</th><th>Samples</th><th>Size</th><th className="right">Uploaded</th></tr></thead>
         <tbody>
           {runs.data?.map((r) => (
-            <tr key={r.id} className={r.status === "ready" ? "clickable" : ""} onClick={() => r.status === "ready" && go(`/runs/${r.id}`)}>
+            <tr key={r.id} className={r.status === "ready" || r.status === "live" ? "clickable" : ""} onClick={() => r.status === "ready" ? go(`/runs/${r.id}`) : r.status === "live" && go(`/live/${r.id}`)}>
               <td><div>{r.name}</div><div className="muted mono small">{r.filename}</div></td>
               <td>{r.tags.map((t) => <span key={t} className="tag">{t}</span>)}</td>
               <td title={r.error}>
@@ -169,6 +170,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
     setSelected(ids);
   };
   const focus = (channel: string, t0: number | null, t1: number | null) => {
+    setView("channels");
     const c = chans.find((x) => x.name === channel);
     if (c && !selected.includes(c.id)) setSelected((cur) => [c.id, ...cur].slice(0, 8));
     if (t0 != null) { const pad = Math.max(0.5, ((t1 ?? t0) - t0) * 0.5); setRange([Math.max(0, t0 - pad), (t1 ?? t0) + pad]); }
@@ -193,6 +195,9 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
   const shown = chans.filter((c) => c.name.toLowerCase().includes(filter.toLowerCase()))
     .sort((a, b) => Number(selected.includes(b.id)) - Number(selected.includes(a.id)));  // selected pinned on top
   const r = run.data;
+  const hasReport = useMemo(() => resolvePanels(chans).length >= 2, [chans]);
+  const [viewPick, setView] = useState<"report" | "channels" | null>(null);
+  const view = viewPick ?? (hasReport && !params.get("ch") && !params.get("t0") ? "report" : "channels");
 
   return (
     <>
@@ -203,6 +208,13 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
         <h2>{r?.name}</h2>
         <span className="muted mono small">{r && `${fmtDur(r.duration_s)} · ${chans.length} channels · ${r.format} · sha256 ${r.sha256.slice(0, 10)}…`}</span>
         <div className="head-actions">
+          {r?.status === "live" && <a className="btn small" href={`#/live/${r.id}`}>● Watch live</a>}
+          {hasReport && (
+            <div className="seg">
+              <button className={view === "report" ? "on" : ""} onClick={() => setView("report")}>Flight report</button>
+              <button className={view === "channels" ? "on" : ""} onClick={() => setView("channels")}>Channels</button>
+            </div>
+          )}
           <select value="" onChange={(e) => applyWb(e.target.value)} title="Apply a saved channel set">
             <option value="">Workbook…</option>
             {workbooks.data?.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
@@ -224,7 +236,8 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
           <span className="chip muted">{Object.keys(r.info ?? {}).length} fields · hover for all</span>
         </div>
       )}
-      <div className="run-layout">
+      {view === "report" && r && <div className="run-layout report"><FlightReport runId={r.id} chans={chans} range={range} onZoom={setRange} /></div>}
+      {view === "channels" && <div className="run-layout">
         <aside className="glass card chan-list">
           <input placeholder={`Search ${chans.length} channels`} value={filter} onChange={(e) => setFilter(e.target.value)} />
           <div className="chan-scroll">
@@ -249,7 +262,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
             ) : null;
           })}
         </div>
-      </div>
+      </div>}
       {r && <ChecksAndEvents run={r} canWrite={canWriteFor(r.program_id)} onFocus={focus} />}
       {r && <RunMeta run={r} canWrite={canWriteFor(r.program_id)} />}
     </>

@@ -51,7 +51,7 @@ export function ago(iso: string) {
 
 export type Me = { id: string; email: string; name: string; org: string; roles: string[] };
 export type Run = {
-  id: string; program_id: string; name: string; status: "queued" | "parsing" | "ready" | "failed"; error: string;
+  id: string; program_id: string; name: string; status: "queued" | "parsing" | "ready" | "failed" | "live"; error: string;
   filename: string; format: string; sha256: string; size_bytes: number; duration_s: number | null; sample_count: number;
   created_at: string; duplicate?: boolean; asset_id: string | null; tags: string[]; notes: string; program_name?: string;
   started_at_utc?: string | null;

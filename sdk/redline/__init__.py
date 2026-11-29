@@ -11,6 +11,7 @@
 import json
 import pathlib
 import secrets
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -224,6 +225,70 @@ class Client:
     def ask(self, question: str, *, run_id: str | None = None, program_id: str | None = None) -> str:
         body = {"messages": [{"role": "user", "content": question}], "run_id": run_id, "program_id": program_id}
         return self.post("/analyst/chat", body)["reply"]
+
+
+    # ---- live feeds (Live Ops) ----
+    def start_live(self, program_id: str, kind: str = "push", name: str = "", **opts):
+        """kind: push | mavlink_udp (port=) | opensky (bbox=[lat0, lon0, lat1, lon1]) | replay (source_run_id=, speed=)."""
+        return self.post(f"/programs/{program_id}/live", {"kind": kind, "name": name, **opts})
+
+    def stop_live(self, run_id: str):
+        return self.post(f"/live/{run_id}/stop")
+
+    def live_stream(self, run_id: str, *, flush_s: float = 0.5, fallback: str | None = None) -> "LiveStream":
+        return LiveStream(self, run_id, flush_s, fallback)
+
+
+class LiveStream:
+    """Batching writer for a push feed: enqueue(channel, t_ns, value); flushed every flush_s in the background.
+    If the link drops, batches go to the `fallback` JSONL file; LiveStream.resend(client, run_id, path) uploads them.
+
+        with client.live_stream(feed_id, fallback="unsent.jsonl") as s:
+            s.enqueue("engine.rpm", time.time_ns(), 7200.0)
+    """
+
+    def __init__(self, client: Client, run_id: str, flush_s: float = 0.5, fallback: str | None = None):
+        self.client, self.run_id, self.flush_s, self.fallback = client, run_id, flush_s, fallback
+        self._buf: dict[int, dict[str, float]] = {}
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._thread.join()
+        self.flush()
+
+    def enqueue(self, channel: str, t_ns: int, value: float):
+        with self._lock:
+            self._buf.setdefault(int(t_ns), {})[channel] = float(value)
+
+    def flush(self):
+        with self._lock:
+            points, self._buf = [{"t_ns": t, "values": v} for t, v in self._buf.items()], {}
+        if not points:
+            return
+        try:
+            self.client.post(f"/live/{self.run_id}/write", points)
+        except (RedlineError, OSError):
+            if not self.fallback:
+                raise
+            with open(self.fallback, "a", encoding="utf-8") as f:
+                f.write(json.dumps(points) + "\n")
+
+    def _loop(self):
+        while not self._stop.wait(self.flush_s):
+            self.flush()
+
+    @staticmethod
+    def resend(client: Client, run_id: str, path: str):
+        for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                client.post(f"/live/{run_id}/write", json.loads(line))
 
 
 def _post_form(url: str, fields: dict) -> dict:

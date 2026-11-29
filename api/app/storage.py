@@ -27,7 +27,8 @@ def minio() -> Minio:
 def ch():
     host, port = CLICKHOUSE_URL.split("://", 1)[1].split(":")
     c = clickhouse_connect.get_client(host=host, port=int(port), username=os.environ.get("CLICKHOUSE_USER", "redline"),
-                                      password=os.environ.get("CLICKHOUSE_PASSWORD", ""))
+                                      password=os.environ.get("CLICKHOUSE_PASSWORD", ""),
+                                      autogenerate_session_id=False)  # shared by worker/live threads: no session lock
     c.command("""CREATE TABLE IF NOT EXISTS samples (
                    run_id UUID, channel_id UUID, t DateTime64(9), v Float64
                  ) ENGINE = MergeTree ORDER BY (run_id, channel_id, t)""")

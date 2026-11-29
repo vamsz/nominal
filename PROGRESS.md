@@ -1,6 +1,6 @@
 # Progress
 
-## Current phase: connections done → next: workflow (Level 3)
+## Current phase: Live Ops done → next: procedures (Level 3), live maps (Cesium), live AI watch
 
 ## P0 — Foundation ✅
 
@@ -83,6 +83,24 @@
 - **Browser tests (Playwright)**: `journey` (login → program → real upload → plot → limits/verdict → finding →
   API key used externally → search → AI) and `tour` (every screen, no horizontal scroll, screenshots)
   → `cd web && npx playwright test` against the running stack
+
+### Done (2026-11-29) — Live Ops (P8 core) + Flight Review-style engineering views
+- **Live feeds = live runs**: samples land in ClickHouse as they arrive; "Stop & save" turns the session into an
+  ordinary run (formulas, full checks incl. duration, reports, compare). Sources:
+  - HTTP push: InfluxDB line protocol (Telegraf → Modbus/OPC UA/MQTT/SNMP/serial…) or JSON; SDK `live_stream().enqueue()`
+    with background batching + JSONL fallback file on link loss (Nominal streaming-style)
+  - MAVLink UDP 14550-14559 (QGC/MAVProxy forwarding, SITL, telemetry bridges) via new `live` agent container
+  - OpenSky ADS-B air picture over a bounding box (internet connector, gated by CONNECTORS_INTERNET)
+  - Replay of a recorded run at 1-10x on today's clock (skips PX4 boot lead-in; vehicle events replay in time)
+- Live redlines: open test-point limits (min/max/range/rate) evaluated per batch → alert on the live view,
+  REDLINE event on the run, `live.redline` webhook (Slack) — throttled 1/limit/10 s
+- WebSocket fan-out via existing Redis pub/sub (no new service); token sent as first message, not in URL
+- **Live operations page**: every feed across programs, health (live/quiet), headline value + sparkline, redline count
+- **Flight report** (default run view): PX4 Flight Review panel set — altitude, roll/pitch/yaw estimate vs setpoint,
+  rates, position/velocity, RC, actuators, IMU, vibration, battery, GPS, CPU; flight-mode bands from nav_state;
+  derived attitude in degrees from quaternions at ingest
+- Fixed (found by real use): ClickHouse client shared across worker threads (concurrent parses failed)
+- Tests: 76 API (+8 live) · Playwright 3 suites (journey, tour, live)
 
 ### Next
 1. Real CAN / MAVLink / static-fire logs from your vehicles (needed to validate those decoders on real data)

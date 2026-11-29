@@ -113,6 +113,21 @@ services:
       redis: { condition: service_healthy }
       clickhouse: { condition: service_healthy }
 
+  live:  # live feeds REDline listens for / pulls: MAVLink UDP, OpenSky ADS-B, replays (HTTP push goes via api)
+    build: ../api
+    command: ["python", "-m", "app.liveagent"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://redline:${POSTGRES_PASSWORD}@postgres:5432/redline
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      REDIS_HOST: redis
+      CONNECTORS_INTERNET: ${CONNECTORS_INTERNET:-1}
+    ports: ["14550-14559:14550-14559/udp"]  # point QGC / MAVProxy / SITL / telemetry bridge here
+    depends_on:
+      api: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+
   web:
     build: ../web
     ports: ["3000:80"]

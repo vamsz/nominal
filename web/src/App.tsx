@@ -4,6 +4,7 @@ import { FormEvent } from "react";
 import { Assets } from "./Assets";
 import { api, oidc } from "./auth";
 import { Home } from "./Home";
+import { LiveOps, LiveView } from "./Live";
 import { ago, go, label, Me, toast, useRoute, useToasts } from "./lib";
 import { Analyst } from "./Analyst";
 import { Palette } from "./Palette";
@@ -77,6 +78,7 @@ function Shell() {
         <nav>
           <div className="nav-label">Workspace</div>
           <NavLink to="">Home</NavLink>
+          <NavLink to="live">Live</NavLink>
           <NavLink to="programs">Programs</NavLink>
           <NavLink to="assets">Assets & fleet</NavLink>
           {isAdmin && <>
@@ -99,10 +101,12 @@ function Shell() {
         {page === "plans" && id && <PlanView id={id} me={me.data} />}
         {page === "runs" && id && <RunView id={id} canWriteFor={canWriteFor} />}
         {page === "assets" && <Assets me={me.data} />}
+        {page === "live" && !id && <LiveOps />}
+        {page === "live" && id && <LiveView id={id} />}
         {page === "people" && isAdmin && <People />}
         {page === "audit" && isAdmin && <AuditLog />}
         {page === "system" && isAdmin && <System />}
-        {page && !["programs", "runs", "plans", "assets", "people", "audit", "system"].includes(page) && (
+        {page && !["live", "programs", "runs", "plans", "assets", "people", "audit", "system"].includes(page) && (
           <div className="empty glass card"><h2>Not found</h2><p className="muted">No page at #/{route.join("/")}. <a href="#/">Go home</a></p></div>
         )}
       </main>

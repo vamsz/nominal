@@ -121,6 +121,37 @@ def parse_ulog(path: str) -> Iterator[Channel]:
             if ("timestamp" in field or field.startswith("_padding") or values.dtype.kind not in "biuf"):
                 continue  # timestamp_sample, ref_timestamp…: time bookkeeping, not signals
             yield Channel(f"{topic}.{field}", px4_unit(field), t_ns, values.astype(np.float64))
+        yield from _px4_derived(d.name, topic, d.data, t_ns)
+
+
+def _euler_deg(q: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Hamilton quaternion (w, x, y, z) rows → roll, pitch, yaw in degrees (ZYX, PX4 convention)."""
+    w, x, y, z = q.T
+    roll = np.arctan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y))
+    pitch = np.arcsin(np.clip(2 * (w * y - z * x), -1, 1))
+    yaw = np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+    return np.degrees(roll), np.degrees(pitch), np.degrees(yaw)
+
+
+def _px4_derived(name: str, topic: str, data: dict, t_ns: np.ndarray) -> Iterator[Channel]:
+    """The engineering views PX4 Flight Review plots: attitude and body rates in degrees, estimate vs setpoint.
+    Derived from the logged signals; raw fields stay untouched next to them."""
+    axes = ("roll", "pitch", "yaw")
+    if name in ("vehicle_attitude", "vehicle_attitude_setpoint"):
+        k = "q" if "q[0]" in data else "q_d" if "q_d[0]" in data else None
+        if k:
+            q = np.column_stack([data[f"{k}[{i}]"] for i in range(4)]).astype(np.float64)
+            for a, v in zip(axes, _euler_deg(q), strict=True):
+                yield Channel(f"{topic}.{a}_deg", "deg", t_ns, v)
+        elif "roll_body" in data:  # older PX4 setpoints are Euler already (rad)
+            for a in axes:
+                yield Channel(f"{topic}.{a}_deg", "deg", t_ns, np.degrees(data[f"{a}_body"].astype(np.float64)))
+    elif name == "vehicle_angular_velocity" and "xyz[0]" in data:
+        for i, a in enumerate(axes):
+            yield Channel(f"{topic}.{a}_rate_deg", "deg/s", t_ns, np.degrees(data[f"xyz[{i}]"].astype(np.float64)))
+    elif name == "vehicle_rates_setpoint" and "roll" in data:
+        for a in axes:
+            yield Channel(f"{topic}.{a}_rate_deg", "deg/s", t_ns, np.degrees(data[a].astype(np.float64)))
 
 
 def metadata(path: str, fmt: str) -> dict:

@@ -37,8 +37,7 @@ class Ctx:
             raise HTTPException(403, "insufficient role")
 
 
-def _claims(request: Request) -> dict:
-    hdr = request.headers.get("authorization", "")
+def _claims(hdr: str) -> dict:
     if not hdr.lower().startswith("bearer "):
         raise HTTPException(401, "missing bearer token")
     token = hdr[7:]
@@ -50,8 +49,11 @@ def _claims(request: Request) -> dict:
 
 
 def ctx(request: Request, db: Session = Depends(get_db)) -> Ctx:
-    hdr = request.headers.get("authorization", "")
-    ip = request.client.host if request.client else ""
+    return resolve(request.headers.get("authorization", ""), request.client.host if request.client else "", db)
+
+
+def resolve(hdr: str, ip: str, db: Session) -> Ctx:
+    """Bearer header → caller context. Shared by HTTP routes and WebSockets (token sent as first message)."""
     if hdr[:11].lower() == "bearer rlk_":
         from .connections import resolve_api_key  # lazy: connections imports this module
 
@@ -60,7 +62,7 @@ def ctx(request: Request, db: Session = Depends(get_db)) -> Ctx:
             raise HTTPException(401, "invalid, expired or revoked API key")
         key, svc = found
         return Ctx(user=svc, org=db.get(Org, key.org_id), roles={key.role}, ip=ip)
-    c = _claims(request)
+    c = _claims(hdr)
     # Org = Keycloak group /orgs/<slug>. Exactly one, or no access.
     orgs = {g.split("/")[2] for g in c.get("groups", []) if g.startswith("/orgs/") and g.count("/") == 2}
     if len(orgs) != 1:

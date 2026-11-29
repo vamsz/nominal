@@ -1,0 +1,212 @@
+"""Live agent: runs the feeds REDline listens for or pulls (MAVLink UDP, OpenSky ADS-B, replay).
+
+Run: python -m app.liveagent   (one per site; HTTP-push feeds go straight through the API, not through here)
+Every live run in Postgres with one of these source kinds gets a thread; stopping the run (API) stops the thread.
+Each thread buffers samples and hands them to live.push every FLUSH_S → ClickHouse, redlines, WebSocket fan-out.
+"""
+
+import json
+import logging
+import threading
+import time
+import urllib.request
+import uuid
+
+import numpy as np
+from sqlalchemy import select
+
+from . import live, storage
+from .db import SessionLocal
+from .models import Channel, Run
+
+log = logging.getLogger("redline.liveagent")
+FLUSH_S = 0.5
+OPENSKY_POLL_S = 15  # anonymous OpenSky: 10 s state resolution, daily credit budget
+OPENSKY = "https://opensky-network.org/api/states/all"
+# Topics PX4 Flight Review plots; a replay streams these first (a 2,600-channel log can't all be live at 1x).
+REPLAY_TOPICS = ("vehicle_attitude", "vehicle_attitude_setpoint", "vehicle_angular_velocity", "vehicle_rates_setpoint",
+                 "vehicle_local_position", "vehicle_local_position_setpoint", "vehicle_global_position",
+                 "vehicle_air_data", "vehicle_gps_position", "sensor_gps", "battery_status", "sensor_combined",
+                 "vehicle_status", "actuator_outputs", "manual_control_setpoint", "cpuload", "vehicle_imu_status",
+                 "ATTITUDE", "VFR_HUD", "GLOBAL_POSITION_INT", "SYS_STATUS", "HEARTBEAT")
+REPLAY_MAX_CHANNELS = 300
+
+
+class Feed(threading.Thread):
+    def __init__(self, run_id: uuid.UUID, source: dict):
+        super().__init__(daemon=True, name=f"feed-{run_id}")
+        self.run_id, self.source = run_id, source
+        self.stop = threading.Event()
+        self.buf: dict[str, tuple[list[int], list[float], str]] = {}
+        self.events: list[dict] = []
+        self.last_flush = time.monotonic()
+
+    def add(self, name: str, unit: str, t_ns: int, v):
+        if isinstance(v, bool) or not isinstance(v, int | float):
+            return
+        ts, vs, _ = self.buf.setdefault(name[:255], ([], [], unit))
+        ts.append(t_ns)
+        vs.append(float(v))
+
+    def flush(self, arrays: live.Batch | None = None):
+        self.last_flush = time.monotonic()
+        batch = arrays or {k: (np.asarray(t, np.int64), np.asarray(v, np.float64), u)
+                           for k, (t, v, u) in self.buf.items()}
+        events, self.buf, self.events = self.events, {}, []
+        if not batch and not events:
+            return
+        with SessionLocal() as db:
+            run = db.get(Run, self.run_id)
+            if run is None or run.status != "live":
+                self.stop.set()
+                return
+            live.push(db, run, batch, events)
+
+    def maybe_flush(self):
+        if time.monotonic() - self.last_flush >= FLUSH_S:
+            self.flush()
+
+    def run(self):
+        try:
+            SOURCES[self.source["kind"]](self)
+            self.flush()
+        except Exception as e:  # a broken feed is reported on its run, never crashes the agent
+            log.exception("feed %s failed", self.run_id)
+            self.events.append({"t_ns": time.time_ns(), "level": "ERROR", "text": f"feed error: {e}"[:300]})
+            try:
+                self.flush()
+            except Exception:
+                log.exception("could not record feed error")
+            raise
+
+
+def mavlink_udp(feed: Feed):
+    """Anything that speaks MAVLink: autopilot telemetry radio bridge, QGC/MAVProxy forwarding, PX4/ArduPilot SITL."""
+    from pymavlink import mavutil
+
+    m = mavutil.mavlink_connection(f"udpin:0.0.0.0:{feed.source['port']}", source_system=255)
+    try:
+        while not feed.stop.is_set():
+            msg = m.recv_match(blocking=True, timeout=0.2)
+            if msg is not None and msg.get_type() != "BAD_DATA":
+                t = time.time_ns()
+                prefix = "" if msg.get_srcSystem() == 1 else f"sys{msg.get_srcSystem()}."  # same names as .tlog
+                units = getattr(msg, "fieldunits_by_name", {})
+                for f in msg.get_fieldnames():
+                    feed.add(f"{prefix}{msg.get_type()}.{f}", units.get(f) or "", t, getattr(msg, f))
+            feed.maybe_flush()
+    finally:
+        m.close()
+
+
+def opensky(feed: Feed):
+    """Live ADS-B over the range: every aircraft in the box becomes adsb.<callsign>.<field>."""
+    from .connections import UA, _opener
+
+    a, b, c, d = feed.source["bbox"]
+    url = f"{OPENSKY}?lamin={a}&lomin={b}&lamax={c}&lomax={d}"
+    seen: dict[str, int] = {}
+    fields = (("lon", 5, "deg"), ("lat", 6, "deg"), ("baro_alt", 7, "m"), ("on_ground", 8, ""),
+              ("speed", 9, "m/s"), ("track", 10, "deg"), ("vrate", 11, "m/s"), ("geo_alt", 13, "m"))
+    while not feed.stop.is_set():
+        try:
+            with _opener.open(urllib.request.Request(url, headers=UA), timeout=30) as r:
+                doc = json.load(r)
+            for s in doc.get("states") or []:
+                who = (s[1] or "").strip() or s[0]
+                t = int((s[4] or doc["time"]) * 1e9)  # last contact: when the aircraft actually reported
+                if seen.get(who, 0) >= t:
+                    continue  # unchanged since last poll
+                seen[who] = t
+                for name, i, unit in fields:
+                    if s[i] is not None:
+                        feed.add(f"adsb.{who}.{name}", unit, t, float(s[i]))
+            feed.flush()
+        except Exception as e:
+            log.warning("opensky poll failed: %s", e)
+            feed.events.append({"t_ns": time.time_ns(), "level": "WARNING", "text": f"OpenSky poll failed: {e}"[:300]})
+        feed.stop.wait(OPENSKY_POLL_S)
+
+
+def _topic(name: str) -> str:
+    return name.split(".")[0].rstrip("_0123456789")
+
+
+def replay_channels(chans: list[Channel]) -> list[Channel]:
+    chans = [c for c in chans if c.sample_count]
+    return sorted(chans, key=lambda c: (_topic(c.name) not in REPLAY_TOPICS, c.v_min == c.v_max, c.name))[
+        :REPLAY_MAX_CHANNELS]
+
+
+def replay(feed: Feed):
+    """Re-stream a stored run at `speed`× real time, on today's clock. Logged vehicle events replay in time too."""
+    src_id, speed = uuid.UUID(feed.source["source_run_id"]), float(feed.source.get("speed", 1.0))
+    with SessionLocal() as db:
+        src = db.get(Run, src_id)
+        chans = replay_channels(list(db.scalars(select(Channel).where(Channel.run_id == src_id))))
+        meta_events = sorted((src.meta or {}).get("events", []), key=lambda e: e["t_ns"])
+    data = [(c.name, c.unit, *storage.fetch_channel(src_id, c.id)) for c in chans]
+    data = [d for d in data if len(d[2])]
+    if not data:
+        raise ValueError("source run has no samples to replay")
+    # Start where the flight data starts: PX4 logs boot-only topics for minutes before attitude/IMU appear.
+    key = [d for d in data if _topic(d[0]) in REPLAY_TOPICS] or data
+    s0, s_end = min(int(d[2][0]) for d in key), max(int(d[2][-1]) for d in data)
+    wall0, ev = time.time_ns(), 0
+    pos = [int(np.searchsorted(d[2], s0)) for d in data]  # skip the lead-in
+    while ev < len(meta_events) and meta_events[ev]["t_ns"] < s0:
+        ev += 1
+    while not feed.stop.is_set():
+        cursor = s0 + int((time.time_ns() - wall0) * speed)  # source-time reached so far
+        batch: live.Batch = {}
+        for i, (name, unit, t, v) in enumerate(data):
+            end = int(np.searchsorted(t, cursor, side="right"))
+            if end > pos[i]:
+                batch[name] = (wall0 + ((t[pos[i]:end] - s0) / speed).astype(np.int64), v[pos[i]:end], unit)
+                pos[i] = end
+        while ev < len(meta_events) and meta_events[ev]["t_ns"] <= cursor:
+            e = meta_events[ev]
+            feed.events.append({**e, "t_ns": wall0 + int((e["t_ns"] - s0) / speed)})
+            ev += 1
+        feed.flush(batch)
+        if cursor >= s_end:
+            with SessionLocal() as db:
+                run = db.get(Run, feed.run_id)
+                if run is not None and run.status == "live":
+                    live.finish(db, run, "replay complete")
+            return
+        feed.stop.wait(FLUSH_S)
+
+
+SOURCES = {"mavlink_udp": mavlink_udp, "opensky": opensky, "replay": replay}
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format='{"level":"%(levelname)s","logger":"%(name)s","msg":"%(message)s"}')
+    feeds: dict[uuid.UUID, Feed] = {}
+    retry_at: dict[uuid.UUID, float] = {}
+    log.info("live agent up; MAVLink UDP ports %s-%s", *live.MAV_PORTS)
+    while True:
+        try:
+            live._redis().set(live.HEARTBEAT_KEY, int(time.time()), ex=10)
+        except Exception as e:
+            log.warning("heartbeat failed: %s", e)
+        with SessionLocal() as db:
+            runs = db.scalars(select(Run).where(Run.status == "live"))
+            wanted = {r.id: (r.meta or {}).get("source", {}) for r in runs}
+        for rid, f in list(feeds.items()):
+            if rid not in wanted or not f.is_alive():
+                f.stop.set()
+                del feeds[rid]
+                if rid in wanted:  # crashed: back off before restarting (port in use, network down…)
+                    retry_at[rid] = time.monotonic() + 30
+        for rid, src in wanted.items():
+            if rid not in feeds and src.get("kind") in SOURCES and time.monotonic() >= retry_at.get(rid, 0):
+                log.info("starting %s feed %s", src["kind"], rid)
+                feeds[rid] = Feed(rid, src)
+                feeds[rid].start()
+        time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()

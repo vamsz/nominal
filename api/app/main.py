@@ -344,6 +344,8 @@ def get_run(run_id: uuid.UUID, c: Ctx = Depends(ctx), db: Session = Depends(get_
 def reparse_run(run_id: uuid.UUID, c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
     r, role = _run(db, c, run_id)
     _can_write(c, role)
+    if r.format == "live":
+        raise HTTPException(409, "live sessions are recorded directly; there is no raw file to re-parse")
     r.status, r.error = "queued", ""
     c.audit(db, "run.reparse", "run", r.id)
     db.commit()
@@ -356,7 +358,7 @@ def run_data(run_id: uuid.UUID, channels: str, t0: float | None = None, t1: floa
              max_points: int = Query(2000, ge=10, le=20000), c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
     """Min/max-downsampled samples. t0/t1 and returned t are seconds relative to run start."""
     r, _ = _run(db, c, run_id)
-    if r.status != "ready":
+    if r.status not in ("ready", "live"):
         raise HTTPException(409, f"run is {r.status}")
     try:
         ids = [uuid.UUID(x) for x in channels.split(",") if x][:20]
@@ -365,6 +367,8 @@ def run_data(run_id: uuid.UUID, channels: str, t0: float | None = None, t1: floa
     known = set(db.scalars(select(Channel.id).where(Channel.run_id == r.id, Channel.id.in_(ids))))
     if not ids or known != set(ids):
         raise HTTPException(404, "channel not found in this run")
+    if r.t_start_ns is None:  # live feed with no samples yet
+        return {"t0": 0, "t1": 0, "channels": {}}
     a = r.t_start_ns + int((t0 or 0) * 1e9)
     b = r.t_start_ns + int(t1 * 1e9) if t1 is not None else r.t_end_ns
     data = storage.downsample(r.id, ids, a, max(b, a + 1), max_points)
@@ -492,12 +496,13 @@ def fleet_trend(channel: str = Query(min_length=1, max_length=255), asset_id: uu
             for i, n, at, a, lo, mn, hi, u in db.execute(q)]
 
 
-from . import analysis, analyst, connections, rangetest  # noqa: E402
+from . import analysis, analyst, connections, live, rangetest  # noqa: E402
 
 app.include_router(rangetest.router)
 app.include_router(analysis.router)
 app.include_router(analyst.router)
 app.include_router(connections.router)
+app.include_router(live.router)
 
 
 @app.get("/metrics", include_in_schema=False)

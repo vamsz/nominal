@@ -72,3 +72,11 @@ The model only sees what the asking user can see; every question is in the audit
 ## Connecting other systems
 Program → **Connections**: API keys for rigs/CI/scripts, signed webhooks (Slack, Jira, n8n), PX4 Flight Review and
 URL imports. Receivers verify `X-Redline-Signature: sha256=HMAC(secret, body)`.
+
+## Live feeds
+**Live** page → Start a live feed:
+- MAVLink: forward telemetry to `udp://<server>:14550-14559` (QGC forwarding, `mavproxy --out=udp:<server>:14550`)
+- Telegraf / scripts: `POST /api/live/<feed>/write` with InfluxDB line protocol and a program API key
+- Python: `with client.live_stream(feed_id) as s: s.enqueue("engine.rpm", time.time_ns(), 7200.0)`
+- ADS-B (OpenSky) and replay of any recorded run
+Open test-point limits fire live redline alerts (+ `live.redline` webhooks). Stop & save → normal run.
