@@ -18,13 +18,22 @@ test("flight report + live ops: replay a real flight live, push feed, stop & sav
   const row = page.locator("tr", { hasText: "sample.ulg" });
   await expect(row.locator(".status-ready")).toBeVisible({ timeout: 60_000 });
 
-  // Flight report is the default view: estimate vs setpoint panels with legends, like PX4 Flight Review
+  // Summary first: headline numbers + what to look at (the real log's "no barometer found" error)
   await row.click();
   await expect(page.getByRole("button", { name: "Flight report" })).toHaveClass(/on/);
+  await expect(page.locator(".tile", { hasText: "Duration" })).toBeVisible();
+  await expect(page.locator(".tile", { hasText: "Vehicle messages" })).toContainText("error");
+  await expect(page.locator(".look")).toContainText("no barometer found");
+  await shot(page, "run-summary");
+
+  // plots are grouped; one section open at a time. Attitude: estimate vs setpoint, like PX4 Flight Review
+  await page.locator(".plot-group-head", { hasText: "Attitude & control" }).click();
   const roll = page.locator(".chart", { hasText: "Roll angle" });
   await expect(roll.locator("canvas")).toBeVisible();
   await expect(roll.locator(".u-legend")).toContainText("Roll estimated");
   await expect(roll.locator(".u-legend")).toContainText("Roll setpoint");
+  await expect(roll.locator(".chart-caption")).toContainText("Roll estimated");  // plain-language range line
+  await page.locator(".plot-group-head", { hasText: "Sensors" }).click();
   await expect(page.locator(".chart", { hasText: "Raw acceleration" })).toBeVisible();
   await expectNoHorizontalScroll(page);
   await shot(page, "flight-report");
@@ -42,6 +51,7 @@ test("flight report + live ops: replay a real flight live, push feed, stop & sav
   await page.getByRole("button", { name: "Start feed" }).click();
   await expect(page).toHaveURL(/#\/live\/[0-9a-f-]+$/);
   await expect(page.getByText("streaming")).toBeVisible({ timeout: 20_000 });
+  await page.locator(".plot-group-head", { hasText: /Flight plots|All plots/ }).click(); // expand beyond Flight
   const livePanel = page.locator(".chart", { hasText: "Roll angle" });
   await expect(livePanel.locator("canvas")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(".live-val").filter({ hasText: /\d/ }).first()).toBeVisible({ timeout: 30_000 }); // values ticking

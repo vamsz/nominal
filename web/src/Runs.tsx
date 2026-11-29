@@ -9,6 +9,7 @@ import { ago, Asset, Chan, fmtBytes, fmtDur, go, Run, toast } from "./lib";
 import { limitText } from "./Plans";
 import { TrackMap, useHasTracks } from "./Map";
 import { ProcedurePanel, stepBands, useExecutions } from "./Procedures";
+import { RunSummary } from "./Summary";
 import { Band, FlightReport, resolvePanels } from "./Views";
 
 type Series = { t: number[]; min: number[]; max: number[] };
@@ -240,6 +241,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
           <span className="chip muted">{Object.keys(r.info ?? {}).length} fields · hover for all</span>
         </div>
       )}
+      {r?.status === "ready" && <RunSummary run={r} chans={chans} onRange={setRange} onFocus={focus} />}
       {view === "report" && r && hasTracks && <TrackMap runIds={[r.id]} />}
       {view === "report" && r && <div className="run-layout report"><FlightReport runId={r.id} chans={chans} range={range} onZoom={setRange} extraBands={stepBands(execs.data)} /></div>}
       {view === "channels" && <div className="run-layout">
@@ -420,7 +422,7 @@ function ChecksAndEvents({ run, canWrite, onFocus }: { run: RunDetail; canWrite:
   return (
     <div className="two-col">
       {list.length > 0 && (
-        <section className="glass card">
+        <section className="glass card checks-events">
           <div className="section-head"><h3>Checks</h3><span className={failed ? "error small" : "ok small"}>{failed ? `${failed} failed` : "all passing"} · {list.length} limits</span></div>
           <table>
             <tbody>

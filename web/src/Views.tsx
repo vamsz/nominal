@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 
 import { api } from "./auth";
 import { Chan } from "./lib";
 
-// Series colours: Apple dark-mode system palette. Estimate = blue, setpoint = orange (stepped), like the tools engineers know.
-export const PALETTE = ["#0a84ff", "#ff9f0a", "#30d158", "#bf5af2", "#64d2ff", "#ffd60a", "#ff375f", "#ac8e68"];
+// Series colours, fixed order (never cycled): dark-surface categorical palette, validated for colour-blind separation
+// (worst adjacent CVD dE 10.1) and >=3:1 contrast on our card surface. Estimate = blue, setpoint = orange (stepped).
+export const PALETTE = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"];
 
 export type Line = { label: string; t: number[]; v: (number | null)[]; step?: boolean };
 export type Band = { t0: number; t1: number; label: string; color: string; bottom?: boolean };
@@ -15,8 +16,8 @@ const AXIS = { stroke: "#8e8e93", grid: { stroke: "rgba(255,255,255,0.06)" }, ti
 const mmss = (v: number) => { const s = Math.max(0, v); return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`; };
 
 /** Multi-series engineering plot: legend, units, synced cursor, drag-to-zoom, optional flight-mode bands. */
-export function Panel({ title, unit, lines, x, bands, onZoom, live, height = 220 }: {
-  title: string; unit?: string; lines: Line[]; x: [number, number]; bands?: Band[]; onZoom?: (r: [number, number]) => void; live?: boolean; height?: number;
+export function Panel({ title, unit, lines, x, bands, onZoom, live, height = 220, caption }: {
+  title: string; unit?: string; lines: Line[]; x: [number, number]; bands?: Band[]; onZoom?: (r: [number, number]) => void; live?: boolean; height?: number; caption?: string;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | null>(null);
@@ -86,6 +87,7 @@ export function Panel({ title, unit, lines, x, bands, onZoom, live, height = 220
   return (
     <div className="glass card chart">
       <div className="chart-title"><span>{title}</span>{unit && <span className="muted small"> [{unit}]</span>}</div>
+      {caption && <div className="chart-caption small">{caption}</div>}
       <div ref={el} />
     </div>
   );
@@ -94,6 +96,15 @@ export function Panel({ title, unit, lines, x, bands, onZoom, live, height = 220
 // ---------- preset views: what the source software shows, resolved against the channels a run actually has ----------
 
 type PanelDef = { title: string; unit?: string; series: [string, string, ("step" | undefined)?][]; dropConstant?: boolean };
+export const GROUPS = ["Flight", "Attitude & control", "Position", "Sensors", "Power & system"] as const;
+export type Group = (typeof GROUPS)[number];
+function groupOf(title: string): Group {
+  if (/^(Altitude|Velocity|Speed)/.test(title)) return "Flight";
+  if (/^Local position/.test(title)) return "Position";
+  if (/angle|angular rate|Manual control|Actuator|^Attitude/.test(title)) return "Attitude & control";
+  if (/^(Battery|CPU)/.test(title)) return "Power & system";
+  return "Sensors";
+}
 const xyz = (base: string, labels = ["X", "Y", "Z"]) => labels.map((l, i) => [`${base}[${i}]`, l] as [string, string]);
 
 // PX4 Flight Review's standard set (alternatives separated by "|": newer/older PX4 topic names).
@@ -119,17 +130,26 @@ export const PX4_PANELS: PanelDef[] = [
   { title: "Battery (MAVLink)", unit: "mV", series: [["SYS_STATUS.voltage_battery", "Voltage"]] },
 ];
 
-export type ResolvedPanel = { title: string; unit?: string; series: { chan: Chan; label: string; step: boolean }[] };
+export type ResolvedPanel = { title: string; unit?: string; group: Group; caption: string; series: { chan: Chan; label: string; step: boolean }[] };
+
+export const num = (v: number) => (Math.abs(v) >= 1000 || Number.isInteger(v) ? Math.round(v).toLocaleString() : v.toPrecision(3));
+
+/** One plain-language line with the numbers that matter, from the channel catalog (no extra queries). */
+function captionFor(series: ResolvedPanel["series"]): string {
+  const moving = series.filter((x) => x.chan.v_max !== x.chan.v_min);
+  return moving.slice(0, 2).map((x) => `${x.label} ${num(x.chan.v_min)} to ${num(x.chan.v_max)}${x.chan.unit ? ` ${x.chan.unit}` : ""}`).join(" · ");
+}
 
 export function resolvePanels(chans: Chan[]): ResolvedPanel[] {
   const byName = new Map(chans.map((c) => [c.name, c]));
-  return PX4_PANELS.map((p) => ({
-    title: p.title, unit: p.unit,
-    series: p.series.flatMap(([names, label, step]) => {
+  return PX4_PANELS.map((p) => {
+    const series = p.series.flatMap(([names, label, step]) => {
       const c = names.split("|").map((n) => byName.get(n)).find(Boolean);
-      return c && !(p.dropConstant && c.v_min === c.v_max) ? [{ chan: c, label, step: step === "step" }] : [];
-    }),
-  })).filter((p) => p.series.length > 0);
+      if (!c || c.sample_count < 10) return []; // a lone sample is not a signal (the "Manual control inputs" dot)
+      return p.dropConstant && c.v_min === c.v_max ? [] : [{ chan: c, label, step: step === "step" }];
+    });
+    return { title: p.title, unit: p.unit, group: groupOf(p.title), caption: captionFor(series), series };
+  }).filter((p) => p.series.some((x) => x.chan.v_min !== x.chan.v_max)); // all-flat or empty panels hidden
 }
 
 // PX4 vehicle_status.nav_state → flight mode (src/modules/commander, navigation_state enum).
@@ -138,7 +158,7 @@ const NAV_STATE: Record<number, string> = {
   8: "Land (engine fail)", 9: "Land (GPS fail)", 10: "Acro", 12: "Descend", 13: "Termination", 14: "Offboard", 15: "Stabilized",
   17: "Takeoff", 18: "Land", 19: "Follow target", 20: "Precision land", 21: "Orbit", 22: "VTOL takeoff",
 };
-const MODE_COLORS = ["#0a84ff", "#30d158", "#bf5af2", "#ff9f0a", "#64d2ff", "#ffd60a", "#ff375f", "#ac8e68"];
+const MODE_COLORS = PALETTE;
 
 export function modeBands(t: number[], v: number[]): Band[] {
   const out: Band[] = [];
@@ -184,7 +204,7 @@ function ReportPanel({ runId, panel, range, bands, onZoom }: { runId: string; pa
   // Unzoomed: fit the panel's own data (PX4 logs boot-only topics for minutes before flight topics start).
   const ts = lines.flatMap((l) => (l.t.length ? [l.t[0], l.t[l.t.length - 1]] : []));
   const x: [number, number] = range || !ts.length ? [q.data.t0, q.data.t1] : [Math.min(...ts), Math.max(...ts)];
-  return <Panel title={panel.title} unit={panel.unit} lines={lines} x={x} bands={bands} onZoom={onZoom} />;
+  return <Panel title={panel.title} unit={panel.unit} lines={lines} x={x} bands={bands} onZoom={onZoom} caption={panel.caption} />;
 }
 
 /** The flight report a PX4 user expects (Flight Review layout), from any ULog / tlog in REDline. */
@@ -201,6 +221,10 @@ export function FlightReport({ runId, chans, range, onZoom, extraBands = [] }: {
     return d ? modeBands(d.t, d.min) : [];
   }, [modes.data, nav]);
   const legend = [...new Map(bands.map((b) => [b.label, b.color])).entries()];
+  const groups = GROUPS.map((g) => ({ g, items: panels.filter((p) => p.group === g) })).filter((x) => x.items.length);
+  const [open, setOpen] = useState<Set<string>>(() => new Set()); // one section at a time stays readable
+  const shown = open.size ? open : new Set(groups.length ? [groups[0].g] : []);
+  const toggle = (g: string) => setOpen(() => { const n = new Set(shown); if (n.has(g)) n.delete(g); else n.add(g); return n; });
   return (
     <div className="charts">
       {legend.length > 0 && (
@@ -209,7 +233,17 @@ export function FlightReport({ runId, chans, range, onZoom, extraBands = [] }: {
           {legend.map(([l, c]) => <span key={l} className="mode-chip"><span className="sw" style={{ background: c }} />{l}</span>)}
         </div>
       )}
-      {panels.map((p) => <ReportPanel key={p.title} runId={runId} panel={p} range={range} bands={[...bands, ...extraBands]} onZoom={onZoom} />)}
+      {groups.map(({ g, items }) => (
+        <section key={g} className={`plot-group ${shown.has(g) ? "open" : ""}`}>
+          <button className="plot-group-head" onClick={() => toggle(g)} aria-expanded={shown.has(g)}>
+            <span className="chev">{shown.has(g) ? "\u25BE" : "\u25B8"}</span>
+            <b>{g}</b>
+            <span className="muted small">{items.length} plot{items.length > 1 ? "s" : ""}</span>
+            {!shown.has(g) && <span className="muted small clamp">{items.map((p) => p.title).join(" \u00B7 ")}</span>}
+          </button>
+          {shown.has(g) && items.map((p) => <ReportPanel key={p.title} runId={runId} panel={p} range={range} bands={[...bands, ...extraBands]} onZoom={onZoom} />)}
+        </section>
+      ))}
     </div>
   );
 }

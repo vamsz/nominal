@@ -244,7 +244,11 @@ export function LiveView({ id }: { id: string }) {
     for (const [cid, b] of Object.entries(bufs.current)) if (!m.has(cid)) m.set(cid, { id: cid, name: b.name, unit: b.unit, sample_count: b.t.length, v_min: Math.min(...b.v), v_max: Math.max(...b.v), v_mean: null });
     return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [run.data, Math.floor(tick / 8)]); // eslint-disable-line react-hooks/exhaustive-deps
-  const panels = useMemo(() => resolvePanels(all.map((c) => ({ ...c, v_min: 0, v_max: 1 }))), [all]);
+  // live: stats aren't final yet, so treat every streamed channel as a signal; show the Flight plots unless asked
+  const allPanels = useMemo(() => resolvePanels(all.map((c) => ({ ...c, v_min: 0, v_max: 1, sample_count: 10 }))), [all]);
+  const [allPlots, setAllPlots] = useState(false);
+  const flight = allPanels.filter((p) => p.group === "Flight");
+  const panels = allPlots || !flight.length ? allPanels : flight;
 
   const latest = Math.max(0, ...Object.values(bufs.current).map((b) => b.t[b.t.length - 1] ?? 0));
   const now = latest || Date.now() / 1000;
@@ -313,6 +317,13 @@ export function LiveView({ id }: { id: string }) {
             const c = all.find((x) => x.id === cid);
             return c ? <Panel key={cid} live title={c.name} unit={c.unit} lines={[line(cid, c.name)]} x={x} bands={bands} height={180} /> : null;
           })}
+          {flight.length > 0 && flight.length < allPanels.length && (
+            <button className="plot-group-head" onClick={() => setAllPlots((v) => !v)}>
+              <span className="chev">{allPlots ? "\u25BE" : "\u25B8"}</span>
+              <b>{allPlots ? "All plots" : "Flight plots"}</b>
+              <span className="muted small">{allPlots ? `${allPanels.length} plots · show Flight only` : `${allPanels.length - flight.length} more: attitude, sensors, power`}</span>
+            </button>
+          )}
           {panels.map((p) => <Panel key={p.title} live title={p.title} unit={p.unit} lines={p.series.map((s) => line(s.chan.id, s.label, s.step))} x={x} bands={bands} height={200} />)}
         </div>
       </div>
