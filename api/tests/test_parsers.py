@@ -61,3 +61,39 @@ def test_ulog(files):
     assert z.t_ns[1] - z.t_ns[0] == 10_000_000
     assert z.v.min() == pytest.approx(-60.0)
     assert np.allclose(chans["battery_status.voltage_v"].v[0], 16.8)
+
+
+def test_tlog(tmp_path):
+    p = tmp_path / "f.tlog"
+    make_testdata.make_tlog(p, 20)
+    chans = {c.name: c for c in parsers.parse(str(p), "tlog")}
+    roll = chans["ATTITUDE.roll"]
+    assert len(roll.v) == 200 and roll.unit == "rad"
+    assert roll.t_ns[0] == int(make_testdata.T0 * 1e9)  # wall clock from tlog record header
+    assert roll.t_ns[1] - roll.t_ns[0] == 100_000_000
+    alt = chans["GLOBAL_POSITION_INT.relative_alt"]
+    assert alt.unit == "mm" and alt.v.max() == 39800  # 2 m/s climb, last packet at 19.9 s
+    assert len(chans["HEARTBEAT.custom_mode"].v) == 20
+
+
+@pytest.mark.parametrize("fmt, maker, ext", [("candump", "make_candump", "log"), ("blf", "make_blf", "blf")])
+def test_can_with_dbc(tmp_path, fmt, maker, ext):
+    log, dbc = tmp_path / f"motor.{ext}", tmp_path / "motor.dbc"
+    getattr(make_testdata, maker)(log, 6)
+    dbc.write_text(make_testdata.DBC)
+    assert parsers.detect(log.name) == fmt
+    chans = {c.name: c for c in parsers.parse(str(log), fmt, str(dbc))}
+    assert set(chans) == {"MotorStatus.ChamberPressure", "MotorStatus.Thrust", "MotorStatus.NozzleTemp",
+                          "Battery.Voltage", "Battery.Current"}
+    thrust = chans["MotorStatus.Thrust"]
+    assert thrust.unit == "N" and len(thrust.v) == 600
+    assert thrust.v.max() == pytest.approx(1200) and thrust.v.min() == 0
+    assert chans["MotorStatus.NozzleTemp"].v.max() == pytest.approx(920)  # signed + offset decoded
+    assert chans["Battery.Voltage"].unit == "V"
+
+
+def test_can_without_dbc_fails_clearly(tmp_path):
+    p = tmp_path / "m.log"
+    make_testdata.make_candump(p, 1)
+    with pytest.raises(ValueError, match="DBC"):
+        list(parsers.parse(str(p), "candump"))

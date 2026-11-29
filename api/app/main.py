@@ -304,6 +304,7 @@ def _run_out(r: Run, duplicate: bool = False):
 
 @app.post("/programs/{program_id}/runs", status_code=201)
 def upload_run(program_id: uuid.UUID, response: Response, file: UploadFile = File(...),
+               dbc: UploadFile | None = File(None),
                name: str = Form("", max_length=200), c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
     p, role = _program(db, c, program_id)
     _can_write(c, role)
@@ -311,6 +312,8 @@ def upload_run(program_id: uuid.UUID, response: Response, file: UploadFile = Fil
     fmt = parsers.detect(filename)
     if fmt is None:
         raise HTTPException(415, f"unsupported file type; supported: {', '.join(sorted(parsers.FORMATS))}")
+    if fmt in parsers.NEEDS_DBC and not (dbc and dbc.filename):
+        raise HTTPException(422, "CAN logs (.log/.blf) need a DBC file to decode signals")
     h, size = hashlib.sha256(), 0
     while chunk := file.file.read(8 * 1024 * 1024):
         h.update(chunk)
@@ -326,6 +329,10 @@ def upload_run(program_id: uuid.UUID, response: Response, file: UploadFile = Fil
               sample_count=0, created_by=c.user.id)
     run.object_key = f"{c.org.id}/{p.id}/{run.id}/{re.sub(r'[^A-Za-z0-9._-]', '_', filename)}"
     storage.put_raw(run.object_key, file.file, size, sha)
+    if fmt in parsers.NEEDS_DBC:
+        raw = dbc.file.read()
+        run.dbc_key = f"{c.org.id}/{p.id}/{run.id}/decode.dbc"
+        storage.put_raw(run.dbc_key, io.BytesIO(raw), len(raw), hashlib.sha256(raw).hexdigest())
     db.add(run)
     c.audit(db, "run.upload", "run", run.id, program=str(p.id), filename=filename, sha256=sha, size=size)
     db.commit()

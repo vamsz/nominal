@@ -17,11 +17,15 @@ type Series = { t: number[]; min: number[]; max: number[] };
 const fmtBytes = (n: number) => (n > 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e3).toFixed(0)} KB`);
 const fmtDur = (s: number | null) => (s == null ? "—" : s > 3600 ? `${(s / 3600).toFixed(1)} h` : s > 60 ? `${(s / 60).toFixed(1)} min` : `${s.toFixed(1)} s`);
 
-async function uploadRun(programId: string, file: File, name: string): Promise<Run> {
+const ACCEPT = ".csv,.ulg,.tlog,.log,.blf";
+const isCan = (name: string) => /\.(log|blf)$/i.test(name);
+
+async function uploadRun(programId: string, file: File, name: string, dbc: File | null): Promise<Run> {
   const user = await oidc.getUser();
   const body = new FormData();
   body.append("file", file);
   body.append("name", name);
+  if (dbc) body.append("dbc", dbc);
   const res = await fetch(`/api/programs/${programId}/runs`, { method: "POST", body, headers: { authorization: `Bearer ${user?.access_token}` } });
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? res.statusText);
   return res.json();
@@ -35,16 +39,20 @@ export function RunsSection({ programId, canWrite, open }: { programId: string; 
     refetchInterval: (q) => (q.state.data?.some((r) => r.status === "queued" || r.status === "parsing") ? 1500 : false),
   });
   const upload = useMutation({
-    mutationFn: ({ file, name }: { file: File; name: string }) => uploadRun(programId, file, name),
+    mutationFn: ({ file, name, dbc }: { file: File; name: string; dbc: File | null }) => uploadRun(programId, file, name, dbc),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["runs", programId] }),
   });
+
+  const [needsDbc, setNeedsDbc] = useState(false);
 
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const file = f.get("file") as File;
-    if (file?.size) upload.mutate({ file, name: String(f.get("name") ?? "") });
+    const dbc = f.get("dbc") as File | null;
+    if (file?.size) upload.mutate({ file, name: String(f.get("name") ?? ""), dbc: dbc?.size ? dbc : null });
     e.currentTarget.reset();
+    setNeedsDbc(false);
   }
 
   return (
@@ -52,7 +60,8 @@ export function RunsSection({ programId, canWrite, open }: { programId: string; 
       <h3>Runs</h3>
       {canWrite && (
         <form className="row" onSubmit={submit}>
-          <input name="file" type="file" accept=".csv,.ulg" required />
+          <input name="file" type="file" accept={ACCEPT} required onChange={(e) => setNeedsDbc(isCan(e.target.files?.[0]?.name ?? ""))} />
+          {needsDbc && <label className="muted small">DBC <input name="dbc" type="file" accept=".dbc" required /></label>}
           <input name="name" placeholder="Run name (optional)" maxLength={200} />
           <button className="btn primary" disabled={upload.isPending}>{upload.isPending ? "Uploading…" : "Upload"}</button>
         </form>
@@ -75,7 +84,7 @@ export function RunsSection({ programId, canWrite, open }: { programId: string; 
               <td className="mono small muted">{new Date(r.created_at).toLocaleString()}</td>
             </tr>
           ))}
-          {runs.data?.length === 0 && <tr><td colSpan={6} className="muted">No runs yet. Upload a .csv or PX4 .ulg file.</td></tr>}
+          {runs.data?.length === 0 && <tr><td colSpan={6} className="muted">No runs yet. Upload CSV, PX4 .ulg, MAVLink .tlog, or CAN .log/.blf (+ DBC).</td></tr>}
         </tbody>
       </table>
     </section>

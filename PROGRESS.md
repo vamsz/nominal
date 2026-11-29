@@ -29,12 +29,12 @@
 - `GET /runs/{id}/data`: min/max downsampling per time bucket, any zoom
 - UI: runs table with live status, run view with channel search, stacked uPlot charts, synced cursor + drag-zoom across all charts
 - Access: upload = program lead / test engineer / org admin; external viewers blocked until grants (P5)
-- Measured on laptop Docker: 100 MB ULog (13.4M samples) ingested in 13.4 s; plot queries 18–69 ms at any zoom
+- Measured on laptop Docker: 100 MB ULog (13.4M samples) ingested in 8.7 s (packed RowBinary inserts, was 13.4 s) → 1 GB ≈ 1.6 min incl. upload; plot queries 18–69 ms at any zoom
+- Parsers: MAVLink .tlog (pymavlink, units from message defs), CAN candump .log / Vector .blf decoded via DBC (cantools + python-can, units from DBC); DBC stored immutably next to the log
 
 ### Next
-- Perf: 1 GB ULog extrapolates to ~2.5 min (budget 2 min) — UUID per-row serialization is the bottleneck; switch to Native/numpy insert or UInt64 ids
+- Perf: verify with a real 1 GB ULog (extrapolated 1.6 min, budget 2)
 - Chunked resumable upload (needed for multi-GB files + edge sync)
-- Parsers: MAVLink .tlog (pymavlink), CAN DBC + candump/BLF (cantools, python-can)
 - Assets (vehicles/serials), run metadata + tags, search
 - Run A vs B overlay
 - Per-dataset grants

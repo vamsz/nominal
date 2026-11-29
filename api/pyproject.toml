@@ -16,6 +16,9 @@ dependencies = [
     "arq>=0.26",
     "numpy>=1.26",
     "pyulog>=1.1",
+    "pymavlink>=2.4",
+    "cantools>=39",
+    "python-can>=4.4",
 ]
 
 [project.optional-dependencies]

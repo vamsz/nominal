@@ -88,10 +88,12 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "testdata")
 import make_testdata  # noqa: E402
 
 
-def upload(tok, pid, path):
+def upload(tok, pid, path, dbc=None):
     boundary = secrets.token_hex(12)
-    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{path.name}\"\r\n"
-            f"Content-Type: application/octet-stream\r\n\r\n").encode() + path.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+    parts = [("file", path)] + ([("dbc", dbc)] if dbc else [])
+    body = b"".join(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{f.name}\"\r\n"
+                    f"Content-Type: application/octet-stream\r\n\r\n".encode() + f.read_bytes() + b"\r\n"
+                    for field, f in parts) + f"--{boundary}--\r\n".encode()
     req = urllib.request.Request(f"{APP}/api/programs/{pid}/runs", data=body, method="POST", headers={
         "authorization": f"Bearer {tok}", "content-type": f"multipart/form-data; boundary={boundary}"})
     with urllib.request.urlopen(req) as r:
@@ -101,9 +103,14 @@ def upload(tok, pid, path):
 tmp = pathlib.Path(tempfile.mkdtemp())
 make_testdata.make_ulog(tmp / f"sortie-{secrets.token_hex(3)}.ulg", 600)
 make_testdata.make_csv(tmp / f"bench-{secrets.token_hex(3)}.csv", 600)
+make_testdata.make_tlog(tmp / f"gcs-{secrets.token_hex(3)}.tlog", 600)
+make_testdata.make_candump(tmp / f"motor-{secrets.token_hex(3)}.log", 60)
+make_testdata.make_blf(tmp / f"motor-{secrets.token_hex(3)}.blf", 60)
+dbc_file = tmp.parent / f"motor-{secrets.token_hex(3)}.dbc"
+dbc_file.write_text(make_testdata.DBC)
 for f in sorted(tmp.iterdir()):
     t_up = time.perf_counter()
-    s, run = upload(lead, p["id"], f)
+    s, run = upload(lead, p["id"], f, dbc_file if f.suffix in (".log", ".blf") else None)
     while (r := call(lead, "GET", f"/runs/{run['id']}")[1])["status"] in ("queued", "parsing"):
         time.sleep(0.3)
     took = time.perf_counter() - t_up

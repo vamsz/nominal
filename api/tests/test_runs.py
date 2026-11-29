@@ -121,3 +121,31 @@ def test_run_access_control(client, as_user, org, stores, ulog):
     outsider = as_user(org + "-other", "admin", "org_admin")
     assert client.get(f"/runs/{run['id']}", headers=outsider).status_code == 404
     assert client.get(f"/programs/{pid}/runs", headers=outsider).status_code == 404
+
+
+def test_can_upload_requires_and_stores_dbc(client, as_user, org, stores, tmp_path):
+    lead, pid = _setup(client, as_user, org)
+    log = tmp_path / "motor.log"
+    make_testdata.make_candump(log, 6)
+    no_dbc = client.post(f"/programs/{pid}/runs", files={"file": ("motor.log", log.read_bytes())}, headers=lead)
+    assert no_dbc.status_code == 422
+    r = client.post(f"/programs/{pid}/runs", headers=lead, files={
+        "file": ("motor.log", log.read_bytes()), "dbc": ("motor.dbc", make_testdata.DBC.encode())})
+    assert r.status_code == 201, r.text
+    assert len(stores.objects) == 2  # log + dbc, both immutable
+    worker.ingest(stores.queued[-1])
+    run = client.get(f"/runs/{r.json()['id']}", headers=lead).json()
+    assert run["status"] == "ready", run["error"]
+    units = {c["name"]: c["unit"] for c in run["channels"]}
+    assert units["MotorStatus.ChamberPressure"] == "bar" and units["MotorStatus.Thrust"] == "N"
+
+
+def test_tlog_upload_ingests(client, as_user, org, stores, tmp_path):
+    lead, pid = _setup(client, as_user, org)
+    p = tmp_path / "f.tlog"
+    make_testdata.make_tlog(p, 10)
+    r = client.post(f"/programs/{pid}/runs", files={"file": ("sortie.tlog", p.read_bytes())}, headers=lead).json()
+    worker.ingest(stores.queued[-1])
+    run = client.get(f"/runs/{r['id']}", headers=lead).json()
+    assert run["status"] == "ready" and run["format"] == "tlog", run["error"]
+    assert run["duration_s"] == pytest.approx(9.9, abs=0.01)

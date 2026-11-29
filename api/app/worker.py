@@ -30,12 +30,16 @@ def ingest(run_id: uuid.UUID) -> None:
         db.commit()
         try:
             with tempfile.TemporaryDirectory() as d:
-                path = os.path.join(d, "source")
+                path = os.path.join(d, "source" + os.path.splitext(run.filename)[1].lower())  # readers key off ext
                 storage.get_raw(run.object_key, path)
+                dbc = None
+                if run.dbc_key:
+                    dbc = os.path.join(d, "decode.dbc")
+                    storage.get_raw(run.dbc_key, dbc)
                 storage.delete_run_samples(run.id)
                 db.execute(delete(Channel).where(Channel.run_id == run.id))
                 t0, t1, total, seen = None, None, 0, set()
-                for c in parsers.parse(path, run.format):
+                for c in parsers.parse(path, run.format, dbc):
                     ok = np.isfinite(c.v)
                     t_ns, v = c.t_ns[ok], c.v[ok]
                     name = c.name[:255]

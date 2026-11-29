@@ -79,6 +79,7 @@ class Run(Base):
     sha256: Mapped[str] = mapped_column(String(64))
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     object_key: Mapped[str] = mapped_column(String(512))
+    dbc_key: Mapped[str | None] = mapped_column(String(512))  # CAN decode database, also immutable
     t_start_ns: Mapped[int | None] = mapped_column(BigInteger)
     t_end_ns: Mapped[int | None] = mapped_column(BigInteger)
     sample_count: Mapped[int] = mapped_column(BigInteger, default=0)
