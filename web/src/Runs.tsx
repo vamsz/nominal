@@ -8,7 +8,8 @@ import { api, oidc } from "./auth";
 import { ago, Asset, Chan, fmtBytes, fmtDur, go, Run, toast } from "./lib";
 import { limitText } from "./Plans";
 import { TrackMap, useHasTracks } from "./Map";
-import { FlightReport, resolvePanels } from "./Views";
+import { ProcedurePanel, stepBands, useExecutions } from "./Procedures";
+import { Band, FlightReport, resolvePanels } from "./Views";
 
 type Series = { t: number[]; min: number[]; max: number[] };
 type RunDetail = Run & { channels: Chan[]; info: Record<string, string>; events: { t: number; level: string; text: string }[] };
@@ -198,6 +199,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
   const r = run.data;
   const hasReport = useMemo(() => resolvePanels(chans).length >= 2, [chans]);
   const hasTracks = useHasTracks(r?.status === "ready" ? r.id : undefined);
+  const execs = useExecutions(r?.id);
   const [viewPick, setView] = useState<"report" | "channels" | null>(null);
   const view = viewPick ?? (hasReport && !params.get("ch") && !params.get("t0") ? "report" : "channels");
 
@@ -239,7 +241,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
         </div>
       )}
       {view === "report" && r && hasTracks && <TrackMap runIds={[r.id]} />}
-      {view === "report" && r && <div className="run-layout report"><FlightReport runId={r.id} chans={chans} range={range} onZoom={setRange} /></div>}
+      {view === "report" && r && <div className="run-layout report"><FlightReport runId={r.id} chans={chans} range={range} onZoom={setRange} extraBands={stepBands(execs.data)} /></div>}
       {view === "channels" && <div className="run-layout">
         <aside className="glass card chan-list">
           <input placeholder={`Search ${chans.length} channels`} value={filter} onChange={(e) => setFilter(e.target.value)} />
@@ -261,11 +263,12 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
             const bid = bByName[byId[cid]?.name];
             return s && byId[cid] ? (
               <Chart key={cid} title={byId[cid].name} unit={byId[cid].unit} s={s} sB={bid ? b.data?.channels[bid] : undefined}
-                x={[a.data!.t0, a.data!.t1]} onZoom={setRange} />
+                x={[a.data!.t0, a.data!.t1]} onZoom={setRange} bands={stepBands(execs.data)} />
             ) : null;
           })}
         </div>
       </div>}
+      {r && <ProcedurePanel runId={r.id} programId={r.program_id} live={false} canWrite={canWriteFor(r.program_id)} />}
       {r && <ChecksAndEvents run={r} canWrite={canWriteFor(r.program_id)} onFocus={focus} />}
       {r && <RunMeta run={r} canWrite={canWriteFor(r.program_id)} />}
     </>
@@ -318,11 +321,13 @@ function RunMeta({ run, canWrite }: { run: RunDetail; canWrite: boolean }) {
   );
 }
 
-function Chart({ title, unit, s, sB, x, onZoom }: { title: string; unit: string; s: Series; sB?: Series; x: [number, number]; onZoom: (r: [number, number]) => void }) {
+function Chart({ title, unit, s, sB, x, onZoom, bands }: { title: string; unit: string; s: Series; sB?: Series; x: [number, number]; onZoom: (r: [number, number]) => void; bands?: Band[] }) {
   const el = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | null>(null);
   const zoom = useRef(onZoom);
   zoom.current = onZoom;
+  const bandsRef = useRef(bands);
+  bandsRef.current = bands;
   const compare = !!sB;
 
   useEffect(() => {
@@ -347,6 +352,27 @@ function Chart({ title, unit, s, sB, x, onZoom }: { title: string; unit: string;
       axes: [{ ...axis }, { ...axis, size: 64 }],
       series, bands,
       hooks: {
+        drawClear: [(u) => { // procedure steps as bands, labelled at the bottom
+          const ctx = u.ctx, top = u.bbox.top, h = u.bbox.height;
+          ctx.save();
+          ctx.font = `${10 * devicePixelRatio}px Geist Variable`;
+          for (const b of bandsRef.current ?? []) {
+            const a = Math.max(u.bbox.left, u.valToPos(b.t0, "x", true)), z = Math.min(u.bbox.left + u.bbox.width, u.valToPos(b.t1, "x", true));
+            if (z <= a) continue;
+            ctx.fillStyle = b.color + "1f";
+            ctx.fillRect(a, top, z - a, h);
+            if (z - a > 24 * devicePixelRatio) { // label clipped to its own band
+              ctx.save(); ctx.beginPath(); ctx.rect(a, top, z - a, h); ctx.clip();
+              ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.fillStyle = b.color + "cc";
+              ctx.fillText(b.label, a + 4 * devicePixelRatio, top + h - 5 * devicePixelRatio); ctx.restore();
+            }
+          }
+          ctx.restore();
+        }],
+        setCursor: [(u) => { // procedure marks + map marker follow this cursor too
+          const left = u.cursor.left ?? -1;
+          if (left >= 0) window.dispatchEvent(new CustomEvent("redline:cursor", { detail: { t: u.posToVal(left, "x"), live: false } }));
+        }],
         setSelect: [(u) => {
           if (u.select.width < 4) return;
           const a = u.posToVal(u.select.left, "x"), b = u.posToVal(u.select.left + u.select.width, "x");
@@ -366,6 +392,9 @@ function Chart({ title, unit, s, sB, x, onZoom }: { title: string; unit: string;
     u.setData(data as uPlot.AlignedData, false);
     u.setScale("x", { min: x[0], max: x[1] });
   }, [s, sB, x]);
+
+  const bandKey = JSON.stringify(bands ?? []);
+  useEffect(() => { plot.current?.redraw(); }, [bandKey]);
 
   return (
     <div className="glass card chart">

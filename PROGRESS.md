@@ -1,6 +1,6 @@
 # Progress
 
-## Current phase: Live Ops done → next: procedures (Level 3), live maps (Cesium), live AI watch
+## Current phase: Level 3 done → next: P3 Static Fire, P9 avionics buses (IRIG 106/1553/429), P5 Share Portal
 
 ## P0 — Foundation ✅
 
@@ -113,6 +113,18 @@
 - Real data exposed + fixed: CAN decoding of J1939 DBCs (match by PGN, any source address; drop 0xFE/0xFF
   "error / not available" values), line protocol silently dropped invalid fields (now rejected with line number)
 - Smoke now ingests every real format through MinIO → worker → ClickHouse (all < 2 s, plot queries < 35 ms)
+
+### Done (2026-11-30) — Live map · AI watch · Procedures (Level 3)
+- **Live map** (CesiumJS engine, lazy, offline NaturalEarthII, monochrome + range grid): vehicle track per run
+  (fused > raw GPS, PX4 + MAVLink), every ADS-B aircraft, pushed lat/lon feeds; follows the plot cursor; on run
+  report, live view and one operations map of all live feeds. Zero external requests (asserted in e2e); strict CSP kept
+- **AI watch**: robust change (≥3σ vs baseline) + dropout detection over every channel in one ClickHouse query;
+  live agent posts WATCH events every 10 s; analyst tool `detect_anomalies`; `GET /runs/{id}/watch`;
+  "Ask AI what changed". SQL path == numpy reference on the real truck (asserted in smoke)
+- **Procedures**: define checklists per program; conduct on live feeds (server clock) or recorded runs (plot cursor);
+  step windows + pass/fail/skip + notes stamped on the run (STEP events, bands on every plot), audited; migration 0007
+- Fixed: programs created after login looked read-only until reload (shell now refetches unknown programs)
+- Tests: 90 API · Playwright 5 suites (journey, tour, live, map, procedures) — all on real recordings
 
 ### Next
 1. Real CAN / MAVLink / static-fire logs from your vehicles (needed to validate those decoders on real data)

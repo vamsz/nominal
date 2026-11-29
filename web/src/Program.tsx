@@ -4,6 +4,7 @@ import { FormEvent, useState } from "react";
 import { api } from "./auth";
 import { ago, go, label, Me, toast } from "./lib";
 import { Connections } from "./Connections";
+import { ProceduresTab } from "./Procedures";
 import { RunsSection } from "./Runs";
 
 type Program = { id: string; name: string; description: string; created_at: string; my_role: string | null };
@@ -19,7 +20,7 @@ type Formula = { id: string; name: string; unit: string; expression: string; inp
 type Workbook = { id: string; name: string; channels: string[]; created_at: string };
 
 const MEMBER_ROLES = ["program_lead", "test_engineer", "analyst", "external_viewer"];
-const TABS = [["runs", "Runs"], ["plans", "Test plans"], ["findings", "Findings"], ["analysis", "Formulas & workbooks"], ["connections", "Connections"], ["members", "Members"]] as const;
+const TABS = [["runs", "Runs"], ["plans", "Test plans"], ["findings", "Findings"], ["analysis", "Formulas & workbooks"], ["procedures", "Procedures"], ["connections", "Connections"], ["members", "Members"]] as const;
 
 export function ProgramDetail({ id, tab, me }: { id: string; tab?: string; me?: Me }) {
   const program = useQuery({ queryKey: ["program", id], queryFn: () => api<Program>(`/programs/${id}`) });
@@ -45,6 +46,7 @@ export function ProgramDetail({ id, tab, me }: { id: string; tab?: string; me?: 
       {active === "plans" && <Plans programId={id} canPlan={canPlan} />}
       {active === "findings" && <Findings programId={id} canWrite={canWrite} />}
       {active === "analysis" && <Analysis programId={id} canWrite={canWrite} />}
+      {active === "procedures" && <ProceduresTab programId={id} canWrite={canWrite} />}
       {active === "connections" && <Connections programId={id} canWrite={canWrite} canAdmin={canPlan} />}
       {active === "members" && <Members programId={id} canManage={canPlan} />}
     </>

@@ -348,3 +348,18 @@ a.stat:hover { background: var(--glass-hover); }
 .map .cesium-widget-credits { display: none; } /* bundled Natural Earth imagery is public domain; no Cesium ion services are used */
 .watch-box { margin-bottom: 14px; display: grid; gap: 4px; border-color: rgba(10, 132, 255, 0.35); }
 .event.lvl-watch .pill { color: #64d2ff; border-color: rgba(100, 210, 255, 0.35); }
+.proc-form { display: grid; gap: 10px; }
+.proc-form textarea { font: 13px var(--mono); }
+.proc summary { cursor: pointer; padding: 6px 0; }
+.proc ol { margin: 4px 0 10px; color: var(--ink-2); }
+.proc-panel { margin-bottom: 16px; }
+.proc-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; margin-bottom: 8px; }
+.proc-head h3 { margin: 0; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.step { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 12px; align-items: center; padding: 8px 10px; border-radius: var(--r-sm); border: 1px solid var(--line); }
+.step.now { border-color: rgba(100, 210, 255, 0.5); background: rgba(100, 210, 255, 0.06); }
+.step-main { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
+.step-n { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font: 600 11px var(--mono); background: var(--glass-2); flex: none; }
+.step.pass .step-n { background: rgba(48, 209, 88, 0.25); } .step.fail .step-n { background: var(--fail-bg); color: var(--fail); }
+.step-actions input { width: 140px; }
+.res-pass { color: #30d158; } .res-fail { color: var(--fail); } .res-skip { color: #8e8e93; }

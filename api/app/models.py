@@ -319,3 +319,35 @@ class Import(Base):
     run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id"))
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+# ---------- procedures: step-by-step test execution stamped onto the run's timeline ----------
+
+class Procedure(Base):
+    """Reusable checklist, e.g. "Arm" → "Hover 30 s" → "Step input roll" → "Land". steps: [{title, expected}]."""
+
+    __tablename__ = "procedures"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    program_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("programs.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    steps: Mapped[list] = mapped_column(JSON)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("program_id", "name"),)
+
+
+class Execution(Base):
+    """One procedure run against one run (live or recorded). steps: [{title, expected, t_start_ns, t_end_ns,
+    result: pass|fail|skip|None, note, by}] — the step windows are on the run's own time base."""
+
+    __tablename__ = "executions"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    procedure_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("procedures.id"), index=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="running")  # running | done | aborted
+    steps: Mapped[list] = mapped_column(JSON)
+    started_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

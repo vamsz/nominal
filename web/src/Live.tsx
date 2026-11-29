@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { api, oidc } from "./auth";
 import { Chan, go, Run, toast } from "./lib";
 import { TrackMap } from "./Map";
+import { ProcedurePanel, stepBands, useExecutions } from "./Procedures";
 import { Line, Panel, resolvePanels } from "./Views";
 
 type Source = { kind: string; port?: number; bbox?: number[]; source_run?: string; speed?: number; stop_reason?: string };
@@ -248,6 +249,8 @@ export function LiveView({ id }: { id: string }) {
   const latest = Math.max(0, ...Object.values(bufs.current).map((b) => b.t[b.t.length - 1] ?? 0));
   const now = latest || Date.now() / 1000;
   const x: [number, number] = [now - win, now];
+  const execs = useExecutions(id, true);
+  const bands = stepBands(execs.data, true, now);
   const line = (cid: string, label: string, step = false): Line => {
     const b = bufs.current[cid];
     if (!b) return { label, t: [], v: [], step };
@@ -281,6 +284,7 @@ export function LiveView({ id }: { id: string }) {
           {watchItems.slice(0, 4).map((e, i) => <div key={i} className="small"><span className="mono muted">{new Date(e.t * 1000).toLocaleTimeString()}</span> {e.text}</div>)}
         </div>
       )}
+      {r && <ProcedurePanel runId={id} programId={r.program_id} live={isLive} canWrite />}
       {alerts.length > 0 && (
         <div className="glass card alert-box">
           {alerts.slice(0, 5).map((a, i) => <div key={i} className="fail-text small"><b>{a.test_point}</b> {a.title}: <span className="mono">{a.channel}</span> {a.detail} <span className="muted">· {new Date(a.t_ns / 1e6).toLocaleTimeString()}</span></div>)}
@@ -307,9 +311,9 @@ export function LiveView({ id }: { id: string }) {
           {!picked.length && !panels.length && <p className="glass card muted">{conn === "open" ? "Waiting for samples… pick channels on the left as they appear." : "Connecting to the live stream…"}</p>}
           {picked.map((cid) => {
             const c = all.find((x) => x.id === cid);
-            return c ? <Panel key={cid} live title={c.name} unit={c.unit} lines={[line(cid, c.name)]} x={x} height={180} /> : null;
+            return c ? <Panel key={cid} live title={c.name} unit={c.unit} lines={[line(cid, c.name)]} x={x} bands={bands} height={180} /> : null;
           })}
-          {panels.map((p) => <Panel key={p.title} live title={p.title} unit={p.unit} lines={p.series.map((s) => line(s.chan.id, s.label, s.step))} x={x} height={200} />)}
+          {panels.map((p) => <Panel key={p.title} live title={p.title} unit={p.unit} lines={p.series.map((s) => line(s.chan.id, s.label, s.step))} x={x} bands={bands} height={200} />)}
         </div>
       </div>
       {(events.length > 0 || (r?.events?.length ?? 0) > 0) && (

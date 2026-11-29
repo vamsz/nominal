@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FormEvent } from "react";
+import { FormEvent, useRef } from "react";
 
 import { Assets } from "./Assets";
 import { api, oidc } from "./auth";
@@ -63,8 +63,16 @@ function Shell() {
   const isAdmin = !!me.data?.roles.includes("org_admin");
   const [page, id, sub] = route;
   const section = page === "runs" || page === "plans" ? "programs" : page ?? "";
-  const canWriteFor = (pid: string) =>
-    isAdmin || ["program_lead", "test_engineer"].includes(programs.data?.find((p) => p.id === pid)?.my_role ?? "");
+  const qc = useQueryClient();
+  const refetched = useRef(new Set<string>());
+  const canWriteFor = (pid: string) => {
+    const p = programs.data?.find((x) => x.id === pid);
+    if (programs.data && pid && !p && !refetched.current.has(pid)) { // created since login (other tab, API, colleague)
+      refetched.current.add(pid);
+      queueMicrotask(() => qc.invalidateQueries({ queryKey: ["programs"] }));
+    }
+    return isAdmin || ["program_lead", "test_engineer"].includes(p?.my_role ?? "");
+  };
   const NavLink = ({ to, children }: { to: string; children: string }) =>
     <a href={`#/${to}`} className={section === to ? "active" : ""}>{children}</a>;
 

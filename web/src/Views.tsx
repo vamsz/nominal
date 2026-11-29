@@ -9,7 +9,7 @@ import { Chan } from "./lib";
 export const PALETTE = ["#0a84ff", "#ff9f0a", "#30d158", "#bf5af2", "#64d2ff", "#ffd60a", "#ff375f", "#ac8e68"];
 
 export type Line = { label: string; t: number[]; v: (number | null)[]; step?: boolean };
-export type Band = { t0: number; t1: number; label: string; color: string };
+export type Band = { t0: number; t1: number; label: string; color: string; bottom?: boolean };
 
 const AXIS = { stroke: "#8e8e93", grid: { stroke: "rgba(255,255,255,0.06)" }, ticks: { stroke: "rgba(255,255,255,0.08)" }, font: "11px Geist Mono Variable" };
 const mmss = (v: number) => { const s = Math.max(0, v); return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`; };
@@ -49,7 +49,12 @@ export function Panel({ title, unit, lines, x, bands, onZoom, live, height = 220
             if (z <= a) continue;
             ctx.fillStyle = b.color + "1f";
             ctx.fillRect(a, top, z - a, h);
-            if (z - a > 40 * devicePixelRatio) { ctx.fillStyle = b.color + "cc"; ctx.fillText(b.label, a + 4 * devicePixelRatio, top + 12 * devicePixelRatio); }
+            const y = b.bottom ? top + h - 5 * devicePixelRatio : top + 12 * devicePixelRatio; // modes on top, procedure steps below
+            if (z - a > 24 * devicePixelRatio) { // label clipped to its own band
+              ctx.save(); ctx.beginPath(); ctx.rect(a, top, z - a, h); ctx.clip();
+              ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.fillStyle = b.color + "cc";
+              ctx.fillText(b.label, a + 4 * devicePixelRatio, y); ctx.restore();
+            }
           }
           ctx.restore();
         }],
@@ -183,7 +188,7 @@ function ReportPanel({ runId, panel, range, bands, onZoom }: { runId: string; pa
 }
 
 /** The flight report a PX4 user expects (Flight Review layout), from any ULog / tlog in REDline. */
-export function FlightReport({ runId, chans, range, onZoom }: { runId: string; chans: Chan[]; range: [number, number] | null; onZoom: (r: [number, number]) => void }) {
+export function FlightReport({ runId, chans, range, onZoom, extraBands = [] }: { runId: string; chans: Chan[]; range: [number, number] | null; onZoom: (r: [number, number]) => void; extraBands?: Band[] }) {
   const panels = useMemo(() => resolvePanels(chans), [chans]);
   const nav = chans.find((c) => c.name === "vehicle_status.nav_state");
   const modes = useQuery({
@@ -204,7 +209,7 @@ export function FlightReport({ runId, chans, range, onZoom }: { runId: string; c
           {legend.map(([l, c]) => <span key={l} className="mode-chip"><span className="sw" style={{ background: c }} />{l}</span>)}
         </div>
       )}
-      {panels.map((p) => <ReportPanel key={p.title} runId={runId} panel={p} range={range} bands={bands} onZoom={onZoom} />)}
+      {panels.map((p) => <ReportPanel key={p.title} runId={runId} panel={p} range={range} bands={[...bands, ...extraBands]} onZoom={onZoom} />)}
     </div>
   );
 }
