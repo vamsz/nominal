@@ -65,7 +65,7 @@ def ingest(run_id: uuid.UUID) -> None:
                 db.execute(delete(Channel).where(Channel.run_id == run.id))
                 t0, t1, total, seen = None, None, 0, set()
                 batch, batch_rows = [], 0
-                for c in parsers.parse(path, run.format, dbc):
+                for c in parsers.parse(path, run.format, dbc, (run.meta or {}).get("csv_mapping")):
                     ok = np.isfinite(c.v)
                     t_ns, v = c.t_ns[ok], c.v[ok]
                     name = c.name[:255]
@@ -84,7 +84,8 @@ def ingest(run_id: uuid.UUID) -> None:
                     t1 = int(t_ns.max()) if t1 is None else max(t1, int(t_ns.max()))
                     total += len(v)
                 storage.insert_many(run.id, batch)
-                run.meta = {**(run.meta or {}), **parsers.metadata(path, run.format)}  # keep provenance
+                mapping = (run.meta or {}).get("csv_mapping")
+                run.meta = {**(run.meta or {}), **parsers.metadata(path, run.format, mapping)}  # keep provenance
                 detect_asset(db, run)
             if not seen:
                 raise ValueError("no numeric channels found in file")

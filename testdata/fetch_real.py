@@ -25,6 +25,9 @@ Sources (all public):
                             telemetry (accelerometer, gyro); gopro/gpmf-parser samples (Apache-2.0)
   gopro_hero6_gps.mp4       real GoPro Hero 6 video with GPMF telemetry incl. a moving GPS track (Carlsbad, CA),
                             gopro/gpmf-parser samples (Apache-2.0)
+  hanaro_knsb_250220_*.csv  raw DAQ exports of a real KNSB solid rocket motor static fire (Seoul National University
+                            HANARO team, 2025-02-20; snu-hanaro/static-fire-toolkit, MIT): headerless transposed
+                            load-cell log (row 1 time s, row 2 amplifier V, ~100 Hz) + ';' pressure logger (bar, 10 Hz)
   ais_digitraffic_baltic.json a real live AIS snapshot of vessels in Finnish/Baltic waters (Fintraffic Digitraffic,
                             CC BY 4.0)
 Derived only from the real files above (format conversions, no values invented):
@@ -62,6 +65,10 @@ SOURCES = {
     "ais_gpsd_sample.aivdm": "https://gitlab.com/gpsd/gpsd/-/raw/master/test/sample.aivdm",
     "karma_drone.mp4": "https://raw.githubusercontent.com/gopro/gpmf-parser/main/samples/karma.mp4",
     "gopro_hero6_gps.mp4": "https://raw.githubusercontent.com/gopro/gpmf-parser/main/samples/hero6.mp4",
+    "hanaro_knsb_250220_thrust_raw.csv": "https://raw.githubusercontent.com/snu-hanaro/static-fire-toolkit/"
+                                         "main/examples/data/_thrust_raw/KNSB_250220_thrust_raw.csv",
+    "hanaro_knsb_250220_pressure_raw.csv": "https://raw.githubusercontent.com/snu-hanaro/static-fire-toolkit/"
+                                           "main/examples/data/_pressure_raw/KNSB_250220_pressure_raw.csv",
     "ais_digitraffic_baltic.json": "https://meri.digitraffic.fi/api/ais/v1/locations",
     "opensky_bengaluru.json": "https://opensky-network.org/api/states/all?lamin=12.8&lomin=77.4&lamax=13.4&lomax=78.0",
 }

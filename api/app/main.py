@@ -303,16 +303,20 @@ def audit_export(c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
 @app.post("/programs/{program_id}/runs", status_code=201)
 def upload_run(program_id: uuid.UUID, response: Response, file: UploadFile = File(...),
                dbc: UploadFile | None = File(None),
-               name: str = Form("", max_length=200), c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+               name: str = Form("", max_length=200), mapping: str = Form("", max_length=200_000),
+               c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
     p, role = _program(db, c, program_id)
     _can_write(c, role)
     filename = os.path.basename(file.filename or "upload")
     try:
+        csv_mapping = json.loads(mapping) if mapping else None  # from the Mapping Wizard
         run, dup = ingest.store_run(db, org_id=c.org.id, program_id=p.id, user_id=c.user.id, filename=filename,
-                                    fileobj=file.file, name=name,
+                                    fileobj=file.file, name=name, csv_mapping=csv_mapping,
                                     dbc_bytes=dbc.file.read() if dbc and dbc.filename else None)
     except ingest.IngestError as e:
         raise HTTPException(e.status, e.detail) from None
+    except ValueError as e:  # bad JSON or a mapping that fails validation
+        raise HTTPException(422, f"invalid mapping: {e}") from None
     if dup:
         response.status_code = 200
         return _run_out(run, duplicate=True)
@@ -579,7 +583,20 @@ def fleet_trend(channel: str = Query(min_length=1, max_length=255), asset_id: uu
             for i, n, at, a, lo, mn, hi, u in db.execute(q)]
 
 
-from . import analysis, analyst, config, connections, live, procedures, rangetest, tracks, verification, video, watch  # noqa: E402
+from . import (  # noqa: E402
+    analysis,
+    analyst,
+    config,
+    connections,
+    csvmap,
+    live,
+    procedures,
+    rangetest,
+    tracks,
+    verification,
+    video,
+    watch,
+)
 
 app.include_router(rangetest.router)
 app.include_router(analysis.router)
@@ -592,6 +609,7 @@ app.include_router(procedures.router)
 app.include_router(config.router)
 app.include_router(verification.router)
 app.include_router(video.router)
+app.include_router(csvmap.router)
 
 
 @app.get("/metrics", include_in_schema=False)

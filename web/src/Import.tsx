@@ -4,12 +4,14 @@ import { DragEvent, useRef, useState } from "react";
 import { api } from "./auth";
 import { ago, fmtBytes, go, Run } from "./lib";
 import { uploadRun } from "./Runs";
+import { Mapping, MappingWizard, needsMapping, Preview } from "./Wizard";
 
 type Program = { id: string; name: string; my_role: string | null };
 type Recent = Run & { program_name: string; asset_name: string | null; asset_detected: { by: string; value: string } | null; checks_failed: number; checks_total: number };
-type Item = { key: string; file: File; dbc: File | null; pct: number; runId?: string; state: "waiting" | "uploading" | "sent" | "error"; error?: string; duplicate?: boolean };
+type Item = { key: string; file: File; dbc: File | null; pct: number; runId?: string; state: "waiting" | "uploading" | "sent" | "error" | "mapping";
+  error?: string; duplicate?: boolean; mapping?: Mapping; preview?: Preview };
 
-const RUNNABLE = /\.(ulg|tlog|csv|log|blf|nmea|txt)$/i;
+const RUNNABLE = /\.(ulg|tlog|csv|log|blf|nmea|txt|dat|tsv|mp4)$/i;
 const CAN = /\.(log|blf)$/i;
 
 /** Walk dropped folders (DataTransfer entries) into a flat file list. */
@@ -63,7 +65,7 @@ export function Import() {
       for (let it = queue.current.shift(); it; it = queue.current.shift()) {
         patch(it.key, { state: "uploading" });
         try {
-          const run = await uploadRun(program, it.file, it.dbc, (pct) => patch(it!.key, { pct }));
+          const run = await uploadRun(program, it.file, it.dbc, (pct) => patch(it!.key, { pct }), it.mapping);
           patch(it.key, { state: "sent", pct: 100, runId: run.id, duplicate: !!run.duplicate });
           qc.invalidateQueries({ queryKey: ["recent"] });
         } catch (e) {
@@ -84,15 +86,30 @@ export function Import() {
       add.push({ key: `${f.name}:${f.size}:${f.lastModified}:${Math.random()}`, file: f, dbc: can ? dbc : null, pct: 0,
         state: can && !dbc ? "error" : "waiting", error: can && !dbc ? "CAN log needs a .dbc: drop it together with the log" : undefined });
     }
+    for (const it of add.filter((i) => i.state === "waiting")) { // unknown lab CSVs wait for the Mapping Wizard
+      try {
+        const preview = await needsMapping(program, it.file);
+        if (preview) Object.assign(it, { state: "mapping", preview });
+      } catch (e) { Object.assign(it, { state: "error", error: (e as Error).message }); }
+    }
     setItems((cur) => [...add, ...cur]);
     queue.current.push(...add.filter((i) => i.state === "waiting"));
     pump();
   }
+  const [mapping, setMapping] = useState<Item | null>(null);
+  const mapped = (it: Item, m: Mapping) => { // template saved by the wizard → same-layout files queued here map themselves
+    const next = { ...it, state: "waiting" as const, mapping: m };
+    setItems((cur) => cur.map((i) => (i.key === it.key ? next : i)));
+    queue.current.push(next);
+    setMapping(null);
+    pump();
+  };
 
   const onDrop = async (e: DragEvent) => { e.preventDefault(); setDrag(false); take(await filesFrom(e.dataTransfer.items)); };
   const statusOf = (i: Item) => {
     if (i.state === "error") return <span className="pill status-failed">{i.error}</span>;
     if (i.state === "waiting") return <span className="muted small">waiting</span>;
+    if (i.state === "mapping") return <button className="btn small" onClick={() => setMapping(i)}>Map columns</button>;
     if (i.state === "uploading") return <div className="bar"><div style={{ width: `${i.pct}%` }} /><span>{i.pct}%</span></div>;
     const r = i.runId ? byId.get(i.runId) : undefined;
     if (!r) return <span className="muted small">{i.duplicate ? "already imported" : "received"}</span>;
@@ -101,6 +118,8 @@ export function Import() {
 
   return (
     <>
+      {mapping?.preview && <MappingWizard file={mapping.file} preview={mapping.preview} programId={program}
+        onCancel={() => setMapping(null)} onDone={(m) => mapped(mapping, m)} />}
       <header className="page-head">
         <h2>Import</h2>
         <span className="muted small">Drop files or whole folders · checksum → format → asset → time → channels → checks → notify</span>

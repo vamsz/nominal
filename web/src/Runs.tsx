@@ -12,6 +12,7 @@ import { RunSummary } from "./Summary";
 import { ConfigPanel } from "./Config";
 import { Icon } from "./Icons";
 import { useVideos, VideoAttach, VideoPanel } from "./Video";
+import { Mapping, MappingWizard, needsMapping, Preview } from "./Wizard";
 import { envelope, Panel, ReportPanel, seekPlots, useReport } from "./Views";
 import { clock, LogsPanel, PanelFrame, Timeline, ValueTable } from "./Workbook";
 
@@ -22,7 +23,7 @@ type Check = { id: string; plan: string; plan_id: string; test_point: string; te
 type Workbook = { id: string; name: string; channels: string[] };
 type DataResp = { t0: number; t1: number; channels: Record<string, Series> };
 
-const ACCEPT = ".csv,.ulg,.tlog,.log,.blf,.nmea,.txt,.mp4";
+const ACCEPT = ".csv,.ulg,.tlog,.log,.blf,.nmea,.txt,.dat,.tsv,.mp4";
 // What engineers open first, per domain (PX4/MAVLink flight, CAN motor). Falls back to the most active signals.
 const PREFERRED = [
   "vehicle_local_position.z", "vehicle_local_position.vz", "battery_status.voltage_v", "battery_status.current_a",
@@ -38,11 +39,12 @@ function defaultChannels(chans: Chan[]): string[] {
 const isCan = (name: string) => /\.(log|blf)$/i.test(name);
 
 /** XHR (not fetch) so we get upload progress for multi-GB files. */
-export async function uploadRun(programId: string, file: File, dbc: File | null, onProgress: (pct: number) => void): Promise<Run> {
+export async function uploadRun(programId: string, file: File, dbc: File | null, onProgress: (pct: number) => void, mapping?: Mapping): Promise<Run> {
   const user = await oidc.getUser();
   const body = new FormData();
   body.append("file", file);
   if (dbc) body.append("dbc", dbc);
+  if (mapping) body.append("mapping", JSON.stringify(mapping));
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `/api/programs/${programId}/runs`);
@@ -71,7 +73,7 @@ export function RunsSection({ programId, canWrite }: { programId: string; canWri
   const dbcInput = useRef<HTMLInputElement>(null);
 
   const upload = useMutation({
-    mutationFn: ({ file, dbc }: { file: File; dbc: File | null }) => uploadRun(programId, file, dbc, setProgress),
+    mutationFn: ({ file, dbc, mapping }: { file: File; dbc: File | null; mapping?: Mapping }) => uploadRun(programId, file, dbc, setProgress, mapping),
     onSuccess: (r) => {
       toast(r.duplicate ? `${r.name}: identical file already uploaded` : `${r.name} uploaded, processing…`);
       qc.invalidateQueries({ queryKey: ["runs", programId] });
@@ -81,10 +83,15 @@ export function RunsSection({ programId, canWrite }: { programId: string; canWri
     onSettled: () => setProgress(null),
   });
 
-  function take(files: FileList | null) {
+  const [wizard, setWizard] = useState<{ file: File; preview: Preview } | null>(null);
+  async function take(files: FileList | null) {
     const file = files?.[0];
     if (!file) return;
     if (isCan(file.name)) { setPendingCan(file); setTimeout(() => dbcInput.current?.click(), 0); return; }
+    try {
+      const preview = await needsMapping(programId, file); // unknown lab CSV → Mapping Wizard first
+      if (preview) { setWizard({ file, preview }); return; }
+    } catch (e) { toast((e as Error).message, "err"); return; }
     upload.mutate({ file, dbc: null });
   }
   const onDrop = (e: DragEvent) => { e.preventDefault(); setDrag(false); if (canWrite) take(e.dataTransfer.files); };
@@ -95,6 +102,8 @@ export function RunsSection({ programId, canWrite }: { programId: string; canWri
         <h3>Runs</h3>
         {canWrite && <button className="btn primary small" onClick={() => fileInput.current?.click()} disabled={upload.isPending}>Upload file</button>}
       </div>
+      {wizard && <MappingWizard file={wizard.file} preview={wizard.preview} programId={programId} onCancel={() => setWizard(null)}
+        onDone={(mapping) => { upload.mutate({ file: wizard.file, dbc: null, mapping }); setWizard(null); }} />}
       <input ref={fileInput} type="file" accept={ACCEPT} hidden onChange={(e) => { take(e.target.files); e.target.value = ""; }} />
       <input ref={dbcInput} type="file" accept=".dbc" hidden onChange={(e) => {
         const dbc = e.target.files?.[0];

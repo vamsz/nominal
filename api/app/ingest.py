@@ -21,11 +21,22 @@ class IngestError(ValueError):
 
 
 def store_run(db: Session, *, org_id: uuid.UUID, program_id: uuid.UUID, user_id: uuid.UUID, filename: str, fileobj,
-              name: str = "", dbc_bytes: bytes | None = None, source: dict | None = None) -> tuple[Run, bool]:
-    """Returns (run, duplicate). fileobj must be seekable (UploadFile spool or temp file)."""
-    head = fileobj.read(4096)
+              name: str = "", dbc_bytes: bytes | None = None, source: dict | None = None,
+              csv_mapping: dict | None = None) -> tuple[Run, bool]:
+    """Returns (run, duplicate). fileobj must be seekable (UploadFile spool or temp file).
+    CSV: an explicit wizard mapping wins; otherwise a lab template with the same layout signature applies."""
+    from . import csvmap
+
+    head = fileobj.read(csvmap.HEAD)
     fileobj.seek(0)
-    fmt = parsers.detect(filename, head)
+    fmt = parsers.detect(filename, head[:4096])
+    meta: dict = {"source": source} if source else {}
+    if fmt == "csv" or (csv_mapping and fmt in (None, "nmea")):  # wizard can also read .txt/.dat exports
+        if csv_mapping:
+            meta["csv_mapping"] = csvmap.CsvMapping.model_validate(csv_mapping).model_dump()
+        elif tpl := csvmap.match_template(db, org_id, program_id, head):
+            meta["csv_mapping"], meta["csv_template"] = tpl.mapping, tpl.name
+        fmt = "csv" if csv_mapping else fmt
     if fmt == "ch10":
         raise IngestError(415, "IRIG 106 Chapter 10 recognised (sync 0xEB25); its 1553 / ARINC 429 decoder "
                                "is on the roadmap")
@@ -46,7 +57,7 @@ def store_run(db: Session, *, org_id: uuid.UUID, program_id: uuid.UUID, user_id:
     fileobj.seek(0)
     run = Run(id=uuid.uuid4(), org_id=org_id, program_id=program_id, name=(name or filename.rsplit(".", 1)[0])[:200],
               filename=filename[:255], format=fmt, sha256=sha, size_bytes=size, status="queued", error="",
-              sample_count=0, created_by=user_id, meta={"source": source} if source else None)
+              sample_count=0, created_by=user_id, meta=meta or None)
     run.object_key = f"{org_id}/{program_id}/{run.id}/{re.sub(r'[^A-Za-z0-9._-]', '_', filename)}"
     storage.put_raw(run.object_key, fileobj, size, sha)
     if dbc_bytes:

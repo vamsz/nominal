@@ -62,7 +62,11 @@ def detect(filename: str, head: bytes = b"") -> str | None:
     return fmt
 
 
-def parse(path: str, fmt: str, dbc_path: str | None = None) -> Iterator[Channel]:
+def parse(path: str, fmt: str, dbc_path: str | None = None, csv_mapping: dict | None = None) -> Iterator[Channel]:
+    if csv_mapping:  # Mapping Wizard / lab template
+        from .csvmap import parse_mapped
+
+        return parse_mapped(path, csv_mapping)
     if fmt in NEEDS_DBC:
         return parse_can(path, dbc_path)
     readers = {"csv": parse_csv, "ulog": parse_ulog, "tlog": parse_tlog, "nmea": parse_nmea, "gopro": parse_gopro}
@@ -234,8 +238,10 @@ def _nmea_meta(path: str) -> dict:
     return meta
 
 
-def metadata(path: str, fmt: str) -> dict:
+def metadata(path: str, fmt: str, csv_mapping: dict | None = None) -> dict:
     """Vehicle/firmware info, logged events (warnings, errors, mode changes) and UTC offset when known."""
+    if csv_mapping:  # wizard-mapped datetimes are converted to UTC epoch at parse time
+        return {"utc_offset_ns": 0} if csv_mapping.get("time_format") == "datetime" else {}
     if fmt == "nmea":
         return _nmea_meta(path)
     if fmt == "gopro":  # the MP4 is also the run's video: telemetry t=0 is the first video frame
