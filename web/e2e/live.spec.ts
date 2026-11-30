@@ -28,13 +28,13 @@ test("flight report + live ops: replay a real flight live, push feed, stop & sav
 
   // workbook tabs per group. Attitude: estimate vs setpoint, like PX4 Flight Review
   await page.getByRole("tab", { name: "Attitude & control" }).click();
-  const roll = page.locator(".chart", { hasText: "Roll angle" });
+  const roll = page.locator(".ts-chart", { hasText: "Roll angle" });
   await expect(roll.locator("canvas")).toBeVisible();
-  await expect(roll.locator(".u-legend")).toContainText("Roll estimated");
-  await expect(roll.locator(".u-legend")).toContainText("Roll setpoint");
-  await expect(roll.locator(".chart-caption")).toContainText("Roll estimated");  // plain-language range line
+  await expect(roll.locator(".ts-legend")).toContainText("Roll estimated");
+  await expect(roll.locator(".ts-legend")).toContainText("Roll setpoint");
+  await expect(roll.locator(".u-axis").first()).toBeVisible(); // wall-clock axis, Nominal style
   await page.getByRole("tab", { name: "Sensors" }).click();
-  await expect(page.locator(".chart", { hasText: "Raw acceleration" })).toBeVisible();
+  await expect(page.locator(".ts-chart", { hasText: "Raw acceleration" })).toBeVisible();
   await expectNoHorizontalScroll(page);
   await shot(page, "flight-report");
   await page.getByRole("tab", { name: "Channels" }).click();
@@ -52,7 +52,7 @@ test("flight report + live ops: replay a real flight live, push feed, stop & sav
   await expect(page).toHaveURL(/#\/live\/[0-9a-f-]+$/);
   await expect(page.getByText("streaming")).toBeVisible({ timeout: 20_000 });
   await page.locator(".plot-group-head", { hasText: /Motion plots|All plots/ }).click(); // expand beyond Motion
-  const livePanel = page.locator(".chart", { hasText: "Roll angle" });
+  const livePanel = page.locator(".ts-chart", { hasText: "Roll angle" });
   await expect(livePanel.locator("canvas")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(".live-val").filter({ hasText: /\d/ }).first()).toBeVisible({ timeout: 30_000 }); // values ticking
   await expectNoHorizontalScroll(page);
@@ -77,7 +77,7 @@ test("flight report + live ops: replay a real flight live, push feed, stop & sav
   await page.goto(`/#/live/${liveId}`);
   await page.getByRole("button", { name: /Stop & save run/ }).click();
   await expect(page).toHaveURL(new RegExp(`#/runs/${liveId}`));
-  await expect(page.locator(".chart").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".ts-chart").first()).toBeVisible({ timeout: 30_000 });
   const feeds = await api<{ feeds: { id: string; status: string; name: string }[] }>(page, "/live");
   expect(feeds.feeds.find((f) => f.id === liveId)?.status).toBe("ready");
   for (const f of feeds.feeds.filter((x) => x.status === "live" && x.name === "Thrust stand push")) {

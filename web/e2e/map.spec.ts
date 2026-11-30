@@ -28,7 +28,7 @@ test("map: real flight track, plot-synced, live ops map, fully offline", async (
   await expect(map).toHaveAttribute("data-tracks", "1", { timeout: 30_000 });
   await expect(map.locator("canvas")).toBeVisible();
   await expect(page.locator(".map-card")).toContainText("vehicle");
-  const alt = page.locator(".chart", { hasText: "Altitude estimate" }).locator(".u-over");
+  const alt = page.locator(".ts-chart", { hasText: "Altitude estimate" }).locator(".u-over");
   await alt.hover({ position: { x: 300, y: 40 } }); // plot cursor → map marker
   await page.waitForTimeout(1500); // let the globe imagery settle before the screenshot
   await expectNoHorizontalScroll(page);

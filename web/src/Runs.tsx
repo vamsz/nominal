@@ -2,7 +2,6 @@ import "uplot/dist/uPlot.min.css";
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DragEvent, FormEvent, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import uPlot from "uplot";
 
 import { api, oidc } from "./auth";
 import { ago, Asset, Chan, fmtBytes, fmtDur, go, Run, toast } from "./lib";
@@ -12,7 +11,7 @@ import { ProcedurePanel, stepBands, useExecutions } from "./Procedures";
 import { RunSummary } from "./Summary";
 import { ConfigPanel } from "./Config";
 import { Icon } from "./Icons";
-import { Band, plotRegistry, ReportPanel, seekPlots, useReport } from "./Views";
+import { envelope, Panel, ReportPanel, seekPlots, useReport } from "./Views";
 import { clock, LogsPanel, PanelFrame, Timeline, ValueTable } from "./Workbook";
 
 type Series = { t: number[]; min: number[]; max: number[] };
@@ -213,6 +212,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
     .flatMap((p) => p.series.slice(0, 1).map((x) => ({ chan: x.chan, label: x.label }))).slice(0, 8), [report.panels]);
   const valueChans = keyChans.length ? keyChans : selected.map((cid) => byId[cid]).filter(Boolean).slice(0, 8).map((c) => ({ chan: c, label: c.name.split(".").pop() ?? c.name }));
   const allBands = [...report.bands, ...stepBands(execs.data)];
+  const startEpoch = r?.started_at_utc ? new Date(r.started_at_utc).getTime() / 1000 : null; // x axes in wall-clock UTC
   const firstKey = keyChans[0]?.chan.id;
   const start = useQuery({ queryKey: ["data-start", id, firstKey], enabled: !!firstKey && r?.status === "ready",
     queryFn: () => api<DataResp>(`/runs/${id}/data?channels=${firstKey}&max_points=10`) });
@@ -301,12 +301,12 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
                 <ValueTable runId={r.id} chans={valueChans} cursor={cursor} />
               </PanelFrame>}
             </div>
-            {(report.groups.find((g) => g.g === "Motion")?.items ?? []).map((p) => <ReportPanel key={p.title} runId={r.id} panel={p} range={range} bands={allBands} onZoom={setRange} />)}
+            {(report.groups.find((g) => g.g === "Motion")?.items ?? []).map((p) => <ReportPanel key={p.title} runId={r.id} panel={p} range={range} bands={allBands} onZoom={setRange} startEpoch={startEpoch} events={r.events} />)}
             <PanelFrame title="Logs"><LogsPanel events={r.events} onSeek={setCursorState} /></PanelFrame>
           </>}
           {r && report.groups.filter((g) => g.g === tab).map(({ g, items }) => (
             <div key={g} className="panel-grid">
-              {items.map((p) => <ReportPanel key={p.title} runId={r.id} panel={p} range={range} bands={allBands} onZoom={setRange} />)}
+              {items.map((p) => <ReportPanel key={p.title} runId={r.id} panel={p} range={range} bands={allBands} onZoom={setRange} startEpoch={startEpoch} events={r.events} />)}
             </div>
           ))}
           {tab === "channels" && <div className="charts">
@@ -316,8 +316,10 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
               const s = a.data?.channels[cid];
               const bid = bByName[byId[cid]?.name];
               return s && byId[cid] ? (
-                <Chart key={cid} title={byId[cid].name} unit={byId[cid].unit} s={s} sB={bid ? b.data?.channels[bid] : undefined}
-                  x={[a.data!.t0, a.data!.t1]} onZoom={setRange} bands={stepBands(execs.data)} />
+                <Panel key={cid} title={byId[cid].name} unit={byId[cid].unit} x={[a.data!.t0, a.data!.t1]} onZoom={setRange} bands={stepBands(execs.data)}
+                  startEpoch={startEpoch} events={r?.events} height={200}
+                  lines={[{ label: compareId ? r?.name ?? "A" : byId[cid].name, ...envelope(s) },
+                    ...(bid && b.data?.channels[bid] ? [{ label: other.data?.name ?? "B", ...envelope(b.data.channels[bid]) }] : [])]} />
               ) : null;
             })}
           </div>}
@@ -387,92 +389,6 @@ function RunMeta({ run, canWrite }: { run: RunDetail; canWrite: boolean }) {
     </section>
   );
 }
-
-function Chart({ title, unit, s, sB, x, onZoom, bands }: { title: string; unit: string; s: Series; sB?: Series; x: [number, number]; onZoom: (r: [number, number]) => void; bands?: Band[] }) {
-  const el = useRef<HTMLDivElement>(null);
-  const plot = useRef<uPlot | null>(null);
-  const zoom = useRef(onZoom);
-  zoom.current = onZoom;
-  const bandsRef = useRef(bands);
-  bandsRef.current = bands;
-  const compare = !!sB;
-
-  useEffect(() => {
-    const axis = { stroke: "#6b6b74", grid: { stroke: "rgba(128,128,128,0.16)" }, ticks: { stroke: "rgba(128,128,128,0.3)" }, font: "11px Geist Mono Variable" };
-    const fmt = (_u: uPlot, v: number | null) => (v == null ? "—" : v.toPrecision(6));
-    const series: uPlot.Series[] = [
-      { label: "t [s]", value: (_u, v) => (v == null ? "—" : v.toFixed(3)) },
-      { label: "min", stroke: "#257de0", width: 1.25, value: fmt },
-      { label: "max", stroke: "#257de0", width: 1.25, value: fmt },
-    ];
-    const bands: uPlot.Band[] = [{ series: [2, 1], fill: "rgba(37,125,224,0.14)" }];
-    if (compare) {
-      series.push({ label: "B min", stroke: "#f47230", width: 1.25, value: fmt, spanGaps: true, dash: [4, 3] }, { label: "B max", stroke: "#f47230", width: 1.25, value: fmt, spanGaps: true, dash: [4, 3] });
-      series[1].spanGaps = series[2].spanGaps = true;
-      bands.push({ series: [4, 3], fill: "rgba(244,114,48,0.12)" });
-    }
-    const u = new uPlot({
-      width: el.current!.clientWidth, height: 200,
-      cursor: { sync: { key: "run" }, drag: { x: true, y: false, setScale: false } },
-      scales: { x: { time: false } },
-      legend: { show: true, live: true },
-      axes: [{ ...axis }, { ...axis, size: 64 }],
-      series, bands,
-      hooks: {
-        drawClear: [(u) => { // procedure steps as bands, labelled at the bottom
-          const ctx = u.ctx, top = u.bbox.top, h = u.bbox.height;
-          ctx.save();
-          ctx.font = `${10 * devicePixelRatio}px Geist Variable`;
-          for (const b of bandsRef.current ?? []) {
-            const a = Math.max(u.bbox.left, u.valToPos(b.t0, "x", true)), z = Math.min(u.bbox.left + u.bbox.width, u.valToPos(b.t1, "x", true));
-            if (z <= a) continue;
-            ctx.fillStyle = b.color + "1f";
-            ctx.fillRect(a, top, z - a, h);
-            if (z - a > 24 * devicePixelRatio) { // label clipped to its own band
-              ctx.save(); ctx.beginPath(); ctx.rect(a, top, z - a, h); ctx.clip();
-              ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.fillStyle = b.color + "cc";
-              ctx.fillText(b.label, a + 4 * devicePixelRatio, top + h - 5 * devicePixelRatio); ctx.restore();
-            }
-          }
-          ctx.restore();
-        }],
-        setCursor: [(u) => { // procedure marks + map marker follow this cursor too
-          const left = u.cursor.left ?? -1;
-          if (left >= 0) window.dispatchEvent(new CustomEvent("redline:cursor", { detail: { t: u.posToVal(left, "x"), live: false } }));
-        }],
-        setSelect: [(u) => {
-          if (u.select.width < 4) return;
-          const a = u.posToVal(u.select.left, "x"), b = u.posToVal(u.select.left + u.select.width, "x");
-          u.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false);
-          zoom.current([a, b]);
-        }],
-      },
-    }, compare ? [[], [], [], [], []] : [[], [], []], el.current!);
-    plot.current = u;
-    plotRegistry.add(u);
-    const ro = new ResizeObserver(() => plot.current?.setSize({ width: el.current!.clientWidth, height: 200 }));
-    ro.observe(el.current!);
-    return () => { ro.disconnect(); plotRegistry.delete(u); u.destroy(); };
-  }, [compare]);
-
-  useEffect(() => {
-    const u = plot.current!;
-    const data = sB ? uPlot.join([[s.t, s.min, s.max], [sB.t, sB.min, sB.max]]) : [s.t, s.min, s.max];
-    u.setData(data as uPlot.AlignedData, false);
-    u.setScale("x", { min: x[0], max: x[1] });
-  }, [s, sB, x]);
-
-  const bandKey = JSON.stringify(bands ?? []);
-  useEffect(() => { plot.current?.redraw(); }, [bandKey]);
-
-  return (
-    <div className="glass card chart">
-      <div className="chart-title"><span className="mono">{title}</span>{unit && <span className="muted small"> [{unit}]</span>}</div>
-      <div ref={el} />
-    </div>
-  );
-}
-
 
 function ChecksAndEvents({ run, canWrite, onFocus }: { run: RunDetail; canWrite: boolean; onFocus: (ch: string, t0: number | null, t1: number | null) => void }) {
   const checks = useQuery({ queryKey: ["checks", run.id], queryFn: () => api<Check[]>(`/runs/${run.id}/checks`), refetchInterval: 5000 });
