@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import live
+from . import defense, live
 from .access import _can_write, _deny_external, _program, _run
 from .auth import Ctx, ctx
 from .db import get_db
@@ -114,6 +114,7 @@ def list_executions(run_id: uuid.UUID, c: Ctx = Depends(ctx), db: Session = Depe
 
 class ExecIn(BaseModel):
     procedure_id: uuid.UUID
+    override_expired: bool = False
 
 
 @router.post("/runs/{run_id}/executions", status_code=201)
@@ -123,11 +124,21 @@ def start_execution(run_id: uuid.UUID, body: ExecIn, c: Ctx = Depends(ctx), db: 
     proc = db.scalar(select(Procedure).where(Procedure.id == body.procedure_id, Procedure.program_id == r.program_id))
     if proc is None:
         raise HTTPException(404, "procedure not found in this run's program")
+    expired = defense.expired_certs_for_run(db, r)
+    if expired:
+        if not body.override_expired:
+            certs = ", ".join(f"{x.sensor_name} ({x.cert_number})" for x in expired)
+            raise HTTPException(409, f"expired sensor calibration(s): {certs}")
+        if "org_admin" not in c.roles and role != "program_lead":
+            raise HTTPException(403, "only org_admin or program_lead can override expired calibrations")
     e = Execution(procedure_id=proc.id, run_id=r.id, started_by=c.user.id,
                   steps=[{**s, "t_start_ns": None, "t_end_ns": None, "result": None, "note": "", "by": None}
                          for s in proc.steps])
     db.add(e)
     db.flush()
+    if expired:
+        c.audit(db, "calibration.override", "execution", e.id, run=str(r.id),
+                certs=[x.cert_number for x in expired])
     c.audit(db, "procedure.start", "execution", e.id, procedure=proc.name, run=str(r.id))
     db.commit()
     return _exec_out(e, r, proc.name)

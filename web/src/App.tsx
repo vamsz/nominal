@@ -1,4 +1,5 @@
 import { SharedWithMe } from "./Share";
+import { AutonomyStudio } from "./Autonomy";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 
@@ -74,7 +75,7 @@ class Guard extends Component<{ children: ReactNode; label: string }, { error: E
   }
 }
 
-const SECTION: Record<string, string> = { "": "Home", import: "Import", live: "Live", programs: "Programs", assets: "Assets",
+const SECTION: Record<string, string> = { "": "Home", import: "Import", live: "Live", programs: "Programs", autonomy: "Autonomy", assets: "Assets",
   people: "People", audit: "Audit log", system: "System" };
 const initials = (n: string) => n.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("");
 
@@ -190,6 +191,7 @@ function Shell() {
           <RailLink to="import" icon="import" label="Import" />
           <RailLink to="live" icon="live" label="Live" />
           <RailLink to="programs" icon="programs" label="Programs" />
+          <RailLink to="autonomy" icon="autonomy" label="Autonomy" />
           <RailLink to="assets" icon="assets" label="Assets & fleet" />
           <RailLink to="shared" icon="share" label="Shared with me" />
           {isAdmin && <>
@@ -209,6 +211,7 @@ function Shell() {
         {page === "plans" && id && <PlanView id={id} me={me.data} />}
         {page === "runs" && id && <RunView id={id} canWriteFor={canWriteFor} me={me.data} />}
         {page === "shared" && <SharedWithMe id={id} />}
+        {page === "autonomy" && <AutonomyStudio />}
         {page === "assets" && <Assets me={me.data} />}
         {page === "import" && <Import />}
         {page === "live" && !id && <LiveOps />}
@@ -216,7 +219,7 @@ function Shell() {
         {page === "people" && isAdmin && <People />}
         {page === "audit" && isAdmin && <AuditLog />}
         {page === "system" && isAdmin && <System />}
-        {page && !["import", "live", "programs", "runs", "plans", "assets", "people", "audit", "system", "shared"].includes(page) && (
+        {page && !["import", "live", "programs", "runs", "plans", "autonomy", "assets", "people", "audit", "system", "shared"].includes(page) && (
           <div className="empty glass card"><h2>Not found</h2><p className="muted">No page at #/{route.join("/")}. <a href="#/">Go home</a></p></div>
         )}
         </Guard>

@@ -4,6 +4,8 @@ import { FormEvent, useState } from "react";
 import { api } from "./auth";
 import { ago, go, label, Me, toast } from "./lib";
 import { Connections } from "./Connections";
+import { CalibrationTab, FracasTab, HilBenchesTab, TestCardsTab } from "./DefenseOps";
+import { AutonomyTab } from "./Autonomy";
 import { ProceduresTab } from "./Procedures";
 import { DevicesTab } from "./Devices";
 import { IcdsTab } from "./Icds";
@@ -25,7 +27,7 @@ type Formula = { id: string; name: string; unit: string; expression: string; inp
 type Workbook = { id: string; name: string; channels: string[]; created_at: string };
 
 const MEMBER_ROLES = ["program_lead", "test_engineer", "analyst", "external_viewer"];
-const TABS = [["runs", "Runs"], ["tracker", "Tracker"], ["requirements", "Requirements"], ["plans", "Test plans"], ["findings", "Findings"], ["analysis", "Formulas & workbooks"], ["procedures", "Procedures"], ["icds", "Avionics ICDs"], ["devices", "Edge devices"], ["shares", "Shares"], ["connections", "Connections"], ["members", "Members"]] as const;
+const TABS = [["runs", "Runs"], ["tracker", "Tracker"], ["requirements", "Requirements"], ["plans", "Test plans"], ["test-cards", "Test cards"], ["findings", "Findings"], ["fracas", "FRACAS"], ["calibration", "Calibration"], ["hil", "HIL benches"], ["autonomy", "Autonomy"], ["analysis", "Formulas & workbooks"], ["procedures", "Procedures"], ["icds", "Avionics ICDs"], ["devices", "Edge devices"], ["shares", "Shares"], ["connections", "Connections"], ["members", "Members"]] as const;
 
 export function ProgramDetail({ id, tab, me }: { id: string; tab?: string; me?: Me }) {
   const program = useQuery({ queryKey: ["program", id], queryFn: () => api<Program>(`/programs/${id}`) });
@@ -51,7 +53,12 @@ export function ProgramDetail({ id, tab, me }: { id: string; tab?: string; me?: 
       {active === "tracker" && <TrackerTab programId={id} canPlan={canPlan} />}
       {active === "requirements" && <VerificationTab programId={id} canPlan={canPlan} />}
       {active === "plans" && <Plans programId={id} canPlan={canPlan} />}
+      {active === "test-cards" && <TestCardsTab programId={id} canWrite={canWrite} />}
       {active === "findings" && <Findings programId={id} canWrite={canWrite} />}
+      {active === "fracas" && <FracasTab programId={id} canWrite={canWrite} />}
+      {active === "calibration" && <CalibrationTab programId={id} canWrite={canWrite} isAdmin={isAdmin} />}
+      {active === "hil" && <HilBenchesTab programId={id} canWrite={canWrite} />}
+      {active === "autonomy" && <AutonomyTab programId={id} canWrite={canWrite} />}
       {active === "analysis" && <Analysis programId={id} canWrite={canWrite} />}
       {active === "procedures" && <ProceduresTab programId={id} canWrite={canWrite} />}
       {active === "icds" && <IcdsTab programId={id} canWrite={canWrite} />}

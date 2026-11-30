@@ -587,9 +587,11 @@ def fleet_trend(channel: str = Query(min_length=1, max_length=255), asset_id: uu
 from . import (  # noqa: E402
     analysis,
     analyst,
+    autonomy,
     config,
     connections,
     csvmap,
+    defense,
     edge,
     icd,
     live,
@@ -621,6 +623,8 @@ app.include_router(icd.router)
 app.include_router(share.router)
 app.include_router(tracker.router)
 app.include_router(edge.router)
+app.include_router(defense.router)
+app.include_router(autonomy.router)
 
 
 @app.get("/metrics", include_in_schema=False)

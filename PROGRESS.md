@@ -1,6 +1,14 @@
 # Progress
 
-## Current phase: P3–P9 + P11 done → next: external pen test, real 1 GB ingest run, P10 Autonomy Data, P12 hardening of Analyst AI
+## Current phase: P3–P11 done → next: external pen test, real 1 GB ingest run, P12 hardening of Analyst AI
+
+## 2026-11-30 (3) — Remaining Defense Apps + P10 Autonomy Data
+- **Flight Test Cards**: sortie cards (`FTC-001`) with preflight checklist, test points, limits, abort criteria, status state machine (`draft → briefed → active → debriefed → closed`), check-result sync onto card points, printable HTML sortie card (`migration 0014`)
+- **FRACAS**: failure → root cause → corrective action → retest/waiver → closed state machine (`closed` requires `root_cause`, `corrective_action`, and either a `ready` `retest_run_id` or audited `waiver_reason`), printable HTML report
+- **Calibration Manager**: sensor certificates (`channel_pattern` globs + asset link + expiry), run calibration audit (`GET /programs/{id}/calibration-check`), blocks procedure execution start (`409`) when active/linked sensor calibration is expired unless `override_expired=true` by `org_admin`/`program_lead` (audited)
+- **HIL Bench Manager**: HIL bench inventory + bookings with overlap conflict detection (`409`), HIL-vs-flight comparison (`RMS error`, `peak diff`, `mean bias` across shared channels)
+- **P10 Autonomy Data**: label schemas, time-series `DataSegment` annotation + band overlays on plots, auto-proposal from real telemetry (PX4 `nav_state`/climb/descent, J1939 CAN overspeed & ABS braking, STANAG 4609 target lock, static-fire burn), curated dataset locking approved segments with per-segment raw SHA-256 lineage, real sample export (`export.json` / `export.jsonl`)
+- **UI**: `DefenseOps.tsx` + `Autonomy.tsx` wired into `Program.tsx` tabs, `#/autonomy` Autonomy Data Studio sidebar link, and `Runs.tsx` inline segment labeling + calibration status badge
 
 ## 2026-11-30 (2) — six more slices
 - P5 Share Portal: grants to a person / external org, channels + time window, expiry, revoke, watermark (view + CSV),
