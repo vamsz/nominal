@@ -380,6 +380,12 @@ def create_finding(program_id: uuid.UUID, body: FindingIn, c: Ctx = Depends(ctx)
     _can_write(c, role)
     if body.run_id and db.scalar(select(Run.id).where(Run.id == body.run_id, Run.program_id == p.id)) is None:
         raise HTTPException(404, "run not found in this program")
+    if body.test_point_id and db.scalar(
+        select(TestPoint.id)
+        .join(TestPlan, TestPlan.id == TestPoint.plan_id)
+        .where(TestPoint.id == body.test_point_id, TestPlan.program_id == p.id)
+    ) is None:
+        raise HTTPException(404, "test point not found in this program")
     if body.check_result_id:
         cr = db.get(CheckResult, body.check_result_id)
         if cr is None or db.scalar(select(Run.program_id).where(Run.id == cr.run_id)) != p.id:

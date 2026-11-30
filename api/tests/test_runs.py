@@ -27,7 +27,13 @@ class FakeStores:
         self.samples = {k: v for k, v in self.samples.items() if k[0] != run_id}
 
     def insert_samples(self, run_id, channel_id, t_ns, v):
-        self.samples[(run_id, channel_id)] = (t_ns, v)
+        import numpy as np
+        key = (run_id, channel_id)
+        if key in self.samples:
+            pt, pv = self.samples[key]
+            self.samples[key] = (np.concatenate([pt, t_ns]), np.concatenate([pv, v]))
+        else:
+            self.samples[key] = (t_ns, v)
 
     def insert_many(self, run_id, items):
         for cid, t, v in items:

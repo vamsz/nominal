@@ -1,6 +1,21 @@
 # Progress
 
-## Current phase: P3–P9 + P11 done → next: external pen test, real 1 GB ingest run, P10 Autonomy Data, P12 hardening of Analyst AI
+## Current phase: P3–P9 + P11 + P12 done → next: P10 Autonomy Data, external CERT-In pen test
+
+## 2026-11-30 (3) — P12 Analyst AI Hardening, 1 GB Streaming Ingest & Pen-Test Security Hardening
+- **P12 Analyst AI Hardening** (migration `0014_analyst_hardening`):
+  - Persistent multi-turn sessions (`AnalystSession`, `AnalystMessage`): `GET /analyst/sessions`, `GET /analyst/sessions/{id}`, `DELETE /analyst/sessions/{id}`, `POST /analyst/ask` (plus `/analyst/chat`), strictly scoped to `(org_id, user_id)` (404 to other users/orgs) with bounded turn window.
+  - Air-gapped BM25 RAG (`api/app/analyst_rag.py`) across `Requirement`, `TestPlan`, `TestPoint`, `Procedure`, `Finding`, and `Run` notes/tags, plus 5 new read-only tools: `search_specs`, `get_run_events`, `get_verification_matrix`, `get_procedure_executions`, `suggest_workbook`.
+  - Prompt-injection & untrusted data defense (`<untrusted_telemetry>` delimiters, tag-breakout stripping, `injection_flags`, per-user sliding-window rate limit, `AuditLog` tracking `session_id`, `tools_called`, `grounding`) and citation/numeric grounding verifier (`verified_ids`, `unverified_ids`, `grounded`).
+  - Upgraded `web/src/Analyst.tsx` + `styles.css` with session history selector, New/Delete session controls, grounding verification pills, clickable citations, and 1-click "Save workbook".
+- **1 GB Streaming Ingest Verification**:
+  - Bounded-memory streaming parsers (`parse_stream`, `parse_csv_stream`, `parse_can_stream`, `parse_ulog_stream`) + `FLUSH_BATCH_SAMPLES = 500_000` batch flushing in `worker.py` & `storage.py` with exact `t_start_ns`, `t_end_ns`, `sample_count`, and per-channel `(v_min, v_max, v_mean)`.
+  - `deploy/bench_1gb.py` on 1,074.5 MB real `sample_imu.csv` (456×, 46,703,520 samples, 6 channels, 94 flushes): **41.27 s** (26.0 MB/s, 1.13 M samples/s), **132.4 MB** peak Python heap, **286.5 MB** peak OS RSS (`docs/bench-1gb.json`).
+- **Pen-Test & ASVS L2/L3 Security Hardening** (`api/app/security.py`):
+  - CSV formula injection neutralization (`sanitize_csv_cell`) across `/audit/export.csv`, `/programs/{id}/verification.csv`, `/shared/{id}/export.csv`.
+  - Enhanced SSRF guard (`validate_external_url`) blocking obfuscated IPv4 (`2130706433`, `0x7f000001`, `0177.0.0.1`, `127.1`), IPv4-mapped IPv6 (`::ffff:127.0.0.1`), credentials, and non-HTTP schemes.
+  - Strict filename/path-traversal sanitization (`safe_filename`), `Cache-Control: no-store` on sensitive endpoints, generic 500 error handler (no trace/SQL leaks), and cross-program `test_point_id` IDOR fix in `rangetest.py`.
+- Tests: **165 API passed** (1 Postgres-only trigger test skipped on sqlite), `ruff check` clean, `web` `tsc && vite build` clean.
 
 ## 2026-11-30 (2) — six more slices
 - P5 Share Portal: grants to a person / external org, channels + time window, expiry, revoke, watermark (view + CSV),

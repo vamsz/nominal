@@ -20,6 +20,7 @@ from fastapi.responses import HTMLResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import security
 from .auth import Ctx, ctx
 from .db import get_db
 from .models import CheckResult, Requirement, Run, TestPlan, TestPoint, User
@@ -91,13 +92,15 @@ def verification_csv(program_id: uuid.UUID, c: Ctx = Depends(ctx), db: Session =
     for r in m["rows"]:
         for t in r["test_points"] or [None]:
             ev = (t or {}).get("evidence") or {}
-            w.writerow([f"{r['code']} {r['title']}", r["category"], r["reference"], r["target"], r["status"],
+            row_vals = [f"{r['code']} {r['title']}", r["category"], r["reference"], r["target"], r["status"],
                         f"{t['code']} {t['title']}" if t else "", (t or {}).get("latest_verdict", ""),
-                        (t or {}).get("closed_by") or "", ev.get("run", ""), ev.get("sha256", "")])
+                        (t or {}).get("closed_by") or "", ev.get("run", ""), ev.get("sha256", "")]
+            w.writerow([security.sanitize_csv_cell(x) for x in row_vals])
     c.audit(db, "verification.export", "program", p.id, format="csv")
     db.commit()
+    fname = security.safe_filename(f"verification-{p.name}", "verification") + ".csv"
     return Response(buf.getvalue(), media_type="text/csv",
-                    headers={"content-disposition": f'attachment; filename="verification-{p.name}.csv"'})
+                    headers={"content-disposition": f'attachment; filename="{fname}"'})
 
 
 @router.get("/programs/{program_id}/verification/report", response_class=HTMLResponse)

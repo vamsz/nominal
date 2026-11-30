@@ -84,6 +84,27 @@ def parse(path: str, fmt: str, dbc_path: str | None = None, csv_mapping: dict | 
     return readers[fmt](path)
 
 
+def parse_stream(path: str, fmt: str, dbc_path: str | None = None, csv_mapping: dict | None = None,
+                 icd_rows: list[dict] | None = None, chunk_rows: int = 500_000) -> Iterator[Channel]:
+    """Bounded-memory streaming parser: yields Channel chunks of at most chunk_rows samples."""
+    if not csv_mapping and fmt == "csv":
+        yield from parse_csv_stream(path, chunk_rows=min(chunk_rows, 200_000))
+        return
+    if not csv_mapping and fmt in NEEDS_DBC:
+        yield from parse_can_stream(path, dbc_path, chunk_frames=min(chunk_rows, 200_000))
+        return
+    if not csv_mapping and fmt == "ulog":
+        yield from parse_ulog_stream(path, chunk_rows=chunk_rows)
+        return
+    for ch in parse(path, fmt, dbc_path, csv_mapping, icd_rows):
+        n = len(ch.v)
+        if n <= chunk_rows:
+            yield ch
+        else:
+            for i in range(0, n, chunk_rows):
+                yield Channel(ch.name, ch.unit, ch.t_ns[i:i + chunk_rows], ch.v[i:i + chunk_rows])
+
+
 def _rasp(path: str) -> tuple[dict, list[tuple[float, float]]]:
     """RASP .eng (static-fire thrust curve, the format of motor certification data): ';' comments, a header
     `name diameter_mm length_mm delays propellant_kg total_kg mfg`, then `t_s thrust_N` pairs from ignition."""
@@ -168,33 +189,87 @@ def _time_ns(cell: str) -> int:
         return int(dt.timestamp()) * 1_000_000_000 + dt.microsecond * 1000
 
 
+def _parse_csv_chunk_fallback(lines: list[str], start_lineno: int, ncols: int) -> tuple[np.ndarray, list[np.ndarray]]:
+    t: list[int] = []
+    cols: list[list[float]] = [[] for _ in range(ncols - 1)]
+    for offset, row in enumerate(csv.reader(lines)):
+        if not row:
+            continue
+        lineno = start_lineno + offset
+        try:
+            t.append(_time_ns(row[0]))
+        except ValueError:
+            raise ValueError(f"line {lineno}: bad time value {row[0]!r}") from None
+        for i, col in enumerate(cols):
+            cell = row[i + 1].strip() if i + 1 < len(row) else ""
+            try:
+                col.append(float(cell) if cell else np.nan)
+            except ValueError:
+                col.append(np.nan)  # non-numeric cell (e.g. a mode string) — not a plottable sample
+    return np.asarray(t, dtype=np.int64), [np.asarray(c, dtype=np.float64) for c in cols]
+
+
+def parse_csv_stream(path: str, chunk_rows: int = 200_000) -> Iterator[Channel]:
+    """Streaming CSV reader with bounded memory: yields Channel chunks of <= chunk_rows rows."""
+    from itertools import islice
+
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        header_line = f.readline()
+        if not header_line:
+            return
+        header = next(csv.reader([header_line]))
+        ncols = len(header)
+        if ncols < 2:
+            return
+        specs = []
+        for h in header[1:]:
+            m = _UNIT.match(h)
+            specs.append((m.group(1) if m else h.strip(), m.group(2) if m else ""))
+        lineno = 2
+        while True:
+            raw_lines = list(islice(f, chunk_rows))
+            if not raw_lines:
+                break
+            nonempty = [ln for ln in raw_lines if ln.strip()]
+            if not nonempty:
+                lineno += len(raw_lines)
+                continue
+            t_ns = None
+            cols_arr: list[np.ndarray] | None = None
+            joined = "".join(nonempty)
+            if '"' not in joined and "'" not in joined:
+                try:
+                    arr = np.fromstring(joined.replace(",", " "), sep=" ", dtype=np.float64)
+                except ValueError:
+                    arr = np.empty(0, dtype=np.float64)
+                if arr.size == len(nonempty) * ncols:
+                    mat = arr.reshape(len(nonempty), ncols)
+                    if np.isfinite(mat[:, 0]).all():
+                        t_ns = np.rint(mat[:, 0] * 1e9).astype(np.int64)
+                        cols_arr = [mat[:, i + 1] for i in range(ncols - 1)]
+            if t_ns is None or cols_arr is None:
+                t_ns, cols_arr = _parse_csv_chunk_fallback(raw_lines, lineno, ncols)
+            for (name, unit), v in zip(specs, cols_arr, strict=True):
+                ok = ~np.isnan(v)
+                if ok.any():
+                    yield Channel(name, unit, t_ns[ok], v[ok])
+            lineno += len(raw_lines)
+
+
 def parse_csv(path: str) -> Iterator[Channel]:
     """First column = time (seconds or ISO-8601). Other columns = numeric channels; blanks skipped."""
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        rows = csv.reader(f)
-        header = next(rows)
-        t, cols = [], [[] for _ in header[1:]]
-        for lineno, row in enumerate(rows, start=2):
-            if not row:
-                continue
-            try:
-                t.append(_time_ns(row[0]))
-            except ValueError:
-                raise ValueError(f"line {lineno}: bad time value {row[0]!r}") from None
-            for i, col in enumerate(cols):
-                cell = row[i + 1].strip() if i + 1 < len(row) else ""
-                try:
-                    col.append(float(cell) if cell else np.nan)
-                except ValueError:
-                    col.append(np.nan)  # non-numeric cell (e.g. a mode string) — not a plottable sample
-    t_ns = np.asarray(t, dtype=np.int64)
-    for h, col in zip(header[1:], cols, strict=True):
-        v = np.asarray(col, dtype=np.float64)
-        ok = ~np.isnan(v)
-        if not ok.any():
-            continue
-        m = _UNIT.match(h)
-        yield Channel(m.group(1) if m else h.strip(), m.group(2) if m else "", t_ns[ok], v[ok])
+    chunks: dict[str, tuple[str, list[np.ndarray], list[np.ndarray]]] = {}
+    for ch in parse_csv_stream(path):
+        entry = chunks.get(ch.name)
+        if entry is None:
+            chunks[ch.name] = (ch.unit, [ch.t_ns], [ch.v])
+        else:
+            entry[1].append(ch.t_ns)
+            entry[2].append(ch.v)
+    for name, (unit, ts_list, vs_list) in chunks.items():
+        t_ns = ts_list[0] if len(ts_list) == 1 else np.concatenate(ts_list)
+        v = vs_list[0] if len(vs_list) == 1 else np.concatenate(vs_list)
+        yield Channel(name, unit, t_ns, v)
 
 
 # PX4 uORB naming conventions → units (ULog itself carries no units).
@@ -230,6 +305,17 @@ def parse_ulog(path: str) -> Iterator[Channel]:
                 continue  # timestamp_sample, ref_timestamp…: time bookkeeping, not signals
             yield Channel(f"{topic}.{field}", px4_unit(field), t_ns, values.astype(np.float64))
         yield from _px4_derived(d.name, topic, d.data, t_ns)
+
+
+def parse_ulog_stream(path: str, chunk_rows: int = 500_000) -> Iterator[Channel]:
+    """Streaming ULog reader: slices oversized topics into <= chunk_rows batches."""
+    for ch in parse_ulog(path):
+        n = len(ch.v)
+        if n <= chunk_rows:
+            yield ch
+        else:
+            for i in range(0, n, chunk_rows):
+                yield Channel(ch.name, ch.unit, ch.t_ns[i:i + chunk_rows], ch.v[i:i + chunk_rows])
 
 
 def _euler_deg(q: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -376,8 +462,8 @@ def parse_tlog(path: str) -> Iterator[Channel]:
     return acc.channels()
 
 
-def parse_can(path: str, dbc_path: str | None) -> Iterator[Channel]:
-    """CAN log (candump -l .log or Vector .blf) decoded with a DBC. Channel = Message.Signal, unit from DBC."""
+def parse_can_stream(path: str, dbc_path: str | None, chunk_frames: int = 200_000) -> Iterator[Channel]:
+    """Bounded-memory CAN decoder: flushes decoded channel batches every chunk_frames."""
     import can
     import cantools
 
@@ -387,6 +473,7 @@ def parse_can(path: str, dbc_path: str | None) -> Iterator[Channel]:
     by_id = {m.frame_id: m for m in db.messages}
     by_pgn = {j1939_pgn(m.frame_id): m for m in db.messages if m.is_extended_frame}
     first_sa: dict[str, int] = {}
+    decoded = 0
     with can.LogReader(path) as frames:
         for frame in frames:
             if frame.is_error_frame or frame.is_remote_frame:
@@ -412,7 +499,18 @@ def parse_can(path: str, dbc_path: str | None) -> Iterator[Channel]:
                 if j1939 and sig.length >= 8 and r >= 0xFE << (sig.length - 8):
                     continue  # J1939: 0xFE.. = error indicator, 0xFF.. = not available; never a measurement
                 acc.add(f"{name}.{sig_name}", sig.unit or "", t_ns, r * sig.scale + sig.offset)
-    return acc.channels()
+            decoded += 1
+            if chunk_frames and decoded >= chunk_frames:
+                yield from acc.channels()
+                acc.data.clear()
+                decoded = 0
+    if acc.data:
+        yield from acc.channels()
+
+
+def parse_can(path: str, dbc_path: str | None) -> Iterator[Channel]:
+    """CAN log (candump -l .log or Vector .blf) decoded with a DBC. Channel = Message.Signal, unit from DBC."""
+    return parse_can_stream(path, dbc_path, chunk_frames=0)
 
 
 def j1939_pgn(can_id: int) -> int:

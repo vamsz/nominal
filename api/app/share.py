@@ -17,7 +17,7 @@ from pydantic import BaseModel, EmailStr, Field, model_validator
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from . import storage
+from . import security, storage
 from .access import _program, _run, _utc_start
 from .auth import Ctx, ctx
 from .db import get_db
@@ -286,8 +286,9 @@ def shared_export(
     chans = _allowed(db, s, r, channels)
     w0, w1 = _window(s, r)
     buf = io.StringIO()
+    safe_run = r.name.replace("\r", " ").replace("\n", " ")
     buf.write(f"# CONTROLLED DATA · {_watermark(s, c)} · exported {datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}\n")
-    buf.write(f"# source {r.name} sha256 {r.sha256} · window {w0:.3f}-{w1:.3f} s · do not redistribute\n")
+    buf.write(f"# source {safe_run} sha256 {r.sha256} · window {w0:.3f}-{w1:.3f} s · do not redistribute\n")
     w = csv.writer(buf)
     w.writerow(["t_s", "channel", "unit", "value"])
     rows = 0
@@ -296,12 +297,13 @@ def shared_export(
         t = (np.asarray(t_ns) - r.t_start_ns) / 1e9
         keep = (t >= w0) & (t <= w1)
         for ti, vi in zip(t[keep], np.asarray(v)[keep], strict=False):
-            w.writerow([f"{ti:.9f}", ch.name, ch.unit, repr(float(vi))])
+            w.writerow([security.sanitize_csv_cell(x) for x in (f"{ti:.9f}", ch.name, ch.unit, repr(float(vi)))])
             rows += 1
             if rows >= MAX_EXPORT_ROWS:
                 break
+    fname = security.safe_filename(f"{r.name}-share-{str(s.id)[:8]}", "share") + ".csv"
     return Response(
         buf.getvalue(),
         media_type="text/csv",
-        headers={"content-disposition": f'attachment; filename="{r.name}-share-{str(s.id)[:8]}.csv"'},
+        headers={"content-disposition": f'attachment; filename="{fname}"'},
     )
