@@ -1,49 +1,198 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { api } from "./auth";
 import { useRoute } from "./lib";
 
 type Trace = { tool: string; args: Record<string, unknown>; ok: boolean; preview: string };
-type Reply = { reply: string; trace: Trace[]; run_ids: string[]; model: string };
-type Turn = { role: "user" | "assistant"; content: string; trace?: Trace[]; run_ids?: string[] };
+type Citation = { type: "run" | "channel"; id: string; run_id?: string | null; label: string };
+type Grounding = {
+  verified_ids: string[];
+  unverified_ids: string[];
+  injection_flags: string[];
+  grounded: boolean;
+};
+type SuggestedWorkbook = { name: string; program_id: string; channels: string[] };
+type Reply = {
+  session_id: string;
+  reply: string;
+  trace: Trace[];
+  run_ids: string[];
+  citations: Citation[];
+  grounding: Grounding;
+  suggested_workbook?: SuggestedWorkbook | null;
+  model: string;
+};
+type SessionSummary = {
+  id: string;
+  title: string;
+  program_id: string | null;
+  run_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+type SessionDetail = SessionSummary & {
+  messages: {
+    id: string;
+    role: "user" | "assistant";
+    content: string;
+    tool_calls: Trace[];
+    citations: Citation[];
+    grounding: Grounding;
+    created_at: string;
+  }[];
+};
+type Turn = {
+  role: "user" | "assistant";
+  content: string;
+  trace?: Trace[];
+  run_ids?: string[];
+  citations?: Citation[];
+  grounding?: Grounding;
+  suggested_workbook?: SuggestedWorkbook | null;
+};
 
-const SUGGEST_RUN = ["Summarize this run: anything abnormal?", "Did any limit check fail? Where?", "What are the dominant vibration frequencies on the gyro?"];
-const SUGGEST_LIVE = ["What changed in the last minute?", "Is anything abnormal on this feed right now?", "Which channels stopped reporting?"];
-const SUGGEST_ANY = ["Which runs failed checks?", "Compare the last two runs on altitude", "Show the battery voltage trend across runs"];
+const SUGGEST_RUN = [
+  "Summarize this run: anything abnormal?",
+  "Did any limit check fail? Where?",
+  "What are the dominant vibration frequencies on the gyro?",
+];
+const SUGGEST_LIVE = [
+  "What changed in the last minute?",
+  "Is anything abnormal on this feed right now?",
+  "Which channels stopped reporting?",
+];
+const SUGGEST_ANY = [
+  "Which runs failed checks?",
+  "Compare the last two runs on altitude",
+  "Show the battery voltage trend across runs",
+];
 
 /** Slide-over AI analyst. Runs on the site's local model; every tool call is done as the signed-in user. */
 export function Analyst() {
+  const qc = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [sessionId, setSessionId] = useState<string | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
+  const [savedWorkbooks, setSavedWorkbooks] = useState<Record<number, string>>({});
   const route = useRoute();
   const runId = route[0] === "runs" || route[0] === "live" ? route[1] : undefined;
   const programId = route[0] === "programs" ? route[1] : undefined;
-  const status = useQuery({ queryKey: ["analyst-status"], enabled: open, queryFn: () => api<{ online: boolean; model: string | null; reason: string | null }>("/analyst/status"), refetchInterval: open ? 30000 : false });
+  const status = useQuery({
+    queryKey: ["analyst-status"],
+    enabled: open,
+    queryFn: () => api<{ online: boolean; model: string | null; reason: string | null }>("/analyst/status"),
+    refetchInterval: open ? 30000 : false,
+  });
+  const sessions = useQuery({
+    queryKey: ["analyst-sessions"],
+    enabled: open,
+    queryFn: () => api<SessionSummary[]>("/analyst/sessions"),
+  });
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth" }); }, [turns]); // braces: never return the Promise
+  useEffect(() => {
+    end.current?.scrollIntoView({ behavior: "smooth" });
+  }, [turns]); // braces: never return the Promise
+
+  const loadSession = async (id: string) => {
+    if (!id) {
+      setSessionId(null);
+      setTurns([]);
+      setSavedWorkbooks({});
+      return;
+    }
+    const detail = await api<SessionDetail>(`/analyst/sessions/${id}`);
+    setSessionId(detail.id);
+    setSavedWorkbooks({});
+    setTurns(
+      detail.messages.map((m) => ({
+        role: m.role,
+        content: m.content,
+        trace: m.tool_calls,
+        citations: m.citations,
+        grounding: m.grounding,
+      }))
+    );
+  };
+
+  const delSession = useMutation({
+    mutationFn: (id: string) => api<void>(`/analyst/sessions/${id}`, { method: "DELETE" }),
+    onSuccess: () => {
+      setSessionId(null);
+      setTurns([]);
+      setSavedWorkbooks({});
+      qc.invalidateQueries({ queryKey: ["analyst-sessions"] });
+    },
+  });
+
+  const saveWb = useMutation({
+    mutationFn: async ({ idx, wb }: { idx: number; wb: SuggestedWorkbook }) => {
+      await api(`/programs/${wb.program_id}/workbooks`, {
+        method: "POST",
+        body: JSON.stringify({ name: wb.name, channels: wb.channels }),
+      });
+      return { idx, wb };
+    },
+    onSuccess: ({ idx, wb }) => {
+      setSavedWorkbooks((prev) => ({ ...prev, [idx]: `✓ Saved "${wb.name}"` }));
+      qc.invalidateQueries({ queryKey: ["workbooks", wb.program_id] });
+    },
+    onError: (e, { idx }) => {
+      setSavedWorkbooks((prev) => ({ ...prev, [idx]: `⚠ ${e.message}` }));
+    },
+  });
 
   const ask = useMutation({
-    mutationFn: (history: Turn[]) => api<Reply>("/analyst/chat", { method: "POST", body: JSON.stringify({
-      messages: history.map(({ role, content }) => ({ role, content })), run_id: runId ?? null, program_id: programId ?? null }) }),
-    onSuccess: (r) => setTurns((t) => [...t, { role: "assistant", content: r.reply || "(no answer)", trace: r.trace, run_ids: r.run_ids }]),
+    mutationFn: (question: string) =>
+      api<Reply>("/analyst/ask", {
+        method: "POST",
+        body: JSON.stringify({
+          session_id: sessionId,
+          question,
+          run_id: runId ?? null,
+          program_id: programId ?? null,
+        }),
+      }),
+    onSuccess: (r) => {
+      setSessionId(r.session_id);
+      qc.invalidateQueries({ queryKey: ["analyst-sessions"] });
+      setTurns((t) => [
+        ...t,
+        {
+          role: "assistant",
+          content: r.reply || "(no answer)",
+          trace: r.trace,
+          run_ids: r.run_ids,
+          citations: r.citations,
+          grounding: r.grounding,
+          suggested_workbook: r.suggested_workbook ?? null,
+        },
+      ]);
+    },
     onError: (e) => setTurns((t) => [...t, { role: "assistant", content: `⚠ ${e.message}` }]),
   });
+
   const send = (text: string) => {
-    if (!text.trim() || ask.isPending) return;
-    const history = [...turns, { role: "user" as const, content: text.trim() }];
-    setTurns(history); setInput(""); ask.mutate(history);
+    const q = text.trim();
+    if (!q || ask.isPending) return;
+    setTurns((t) => [...t, { role: "user" as const, content: q }]);
+    setInput("");
+    ask.mutate(q);
   };
   const sendRef = useRef(send);
   sendRef.current = send;
-  useEffect(() => { // the top bar's Ask AI button opens / closes the panel
+
+  useEffect(() => {
     const toggle = () => setOpen((o) => !o);
     window.addEventListener("redline:ai", toggle);
     return () => window.removeEventListener("redline:ai", toggle);
   }, []);
-  useEffect(() => { // other screens can hand the analyst a question ("Ask AI what changed")
-    const onAsk = (e: Event) => { setOpen(true); sendRef.current((e as CustomEvent<string>).detail); };
+  useEffect(() => {
+    const onAsk = (e: Event) => {
+      setOpen(true);
+      sendRef.current((e as CustomEvent<string>).detail);
+    };
     window.addEventListener("redline:ask", onAsk);
     return () => window.removeEventListener("redline:ask", onAsk);
   }, []);
@@ -53,38 +202,186 @@ export function Analyst() {
       {open && (
         <aside className="glass analyst">
           <div className="analyst-head">
-            <div><b>AI Analyst</b> <span className="muted small">{status.data?.online ? `local · ${status.data.model}` : "offline"}</span></div>
+            <div>
+              <b>AI Analyst</b>{" "}
+              <span className="muted small">
+                {status.data?.online ? `local · ${status.data.model}` : "offline"}
+              </span>
+            </div>
             <div className="row">
-              {turns.length > 0 && <button className="btn ghost small" onClick={() => setTurns([])}>New</button>}
-              <button className="btn ghost small" onClick={() => setOpen(false)}>✕</button>
+              {(turns.length > 0 || sessionId) && (
+                <button
+                  className="btn ghost small"
+                  onClick={() => {
+                    setSessionId(null);
+                    setTurns([]);
+                    setSavedWorkbooks({});
+                  }}
+                >
+                  New
+                </button>
+              )}
+              {sessionId && (
+                <button
+                  className="btn ghost small"
+                  disabled={delSession.isPending}
+                  onClick={() => delSession.mutate(sessionId)}
+                  title="Delete session"
+                >
+                  Delete
+                </button>
+              )}
+              <button className="btn ghost small" onClick={() => setOpen(false)}>
+                ✕
+              </button>
             </div>
           </div>
-          {status.data && !status.data.online && <div className="notice small" style={{ padding: "8px 12px" }}>Model offline: {status.data.reason}</div>}
+
+          {sessions.data && sessions.data.length > 0 && (
+            <div className="analyst-sessions">
+              <select
+                aria-label="Analyst session history"
+                value={sessionId ?? ""}
+                onChange={(e) => loadSession(e.target.value)}
+              >
+                <option value="">New conversation…</option>
+                {sessions.data.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title || "Untitled session"}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {status.data && !status.data.online && (
+            <div className="notice small" style={{ padding: "8px 12px" }}>
+              Model offline: {status.data.reason}
+            </div>
+          )}
+
           <div className="analyst-body">
             {turns.length === 0 && (
               <div className="muted small">
-                <p>Ask about your test data in plain language. Answers come from your data via tools, computed on this site's local model. Nothing leaves your network.</p>
-                <p>{runId ? "Context: this run." : programId ? "Context: this program." : "Context: all programs you can access."}</p>
-                {(route[0] === "live" && runId ? SUGGEST_LIVE : runId ? SUGGEST_RUN : SUGGEST_ANY).map((s) => <button key={s} className="suggest" onClick={() => send(s)}>{s}</button>)}
+                <p>
+                  Ask about your test data in plain language. Answers come from your data via tools, computed on
+                  this site&apos;s local model. Nothing leaves your network.
+                </p>
+                <p>
+                  {runId
+                    ? "Context: this run."
+                    : programId
+                      ? "Context: this program."
+                      : "Context: all programs you can access."}
+                </p>
+                {(route[0] === "live" && runId ? SUGGEST_LIVE : runId ? SUGGEST_RUN : SUGGEST_ANY).map((s) => (
+                  <button key={s} className="suggest" onClick={() => send(s)}>
+                    {s}
+                  </button>
+                ))}
               </div>
             )}
+
             {turns.map((t, i) => (
               <div key={i} className={`turn ${t.role}`}>
                 <div className="turn-text">{t.content}</div>
+
+                {t.role === "assistant" && t.grounding && (
+                  <div className="grounding-row small">
+                    {t.grounding.grounded === false || (t.grounding.unverified_ids?.length ?? 0) > 0 ? (
+                      <span className="pill badge-warn">
+                        ⚠ Unverified refs ({t.grounding.unverified_ids?.length ?? 0})
+                      </span>
+                    ) : (
+                      ((t.grounding.verified_ids?.length ?? 0) > 0 || (t.trace?.length ?? 0) > 0) && (
+                        <span className="pill badge-ok">✓ Verified against data</span>
+                      )
+                    )}
+                    {(t.grounding.injection_flags?.length ?? 0) > 0 && (
+                      <span className="pill badge-sec">🛡 Untrusted metadata sanitized</span>
+                    )}
+                  </div>
+                )}
+
                 {t.trace && t.trace.length > 0 && (
-                  <details className="trace small"><summary>{t.trace.length} tool call{t.trace.length > 1 ? "s" : ""}: {t.trace.map((x) => x.tool).join(", ")}</summary>
-                    {t.trace.map((x, j) => <div key={j} className="mono"><span className={x.ok ? "ok" : "error"}>{x.ok ? "✓" : "✗"}</span> {x.tool}({JSON.stringify(x.args)})<div className="muted">{x.preview}</div></div>)}
+                  <details className="trace small">
+                    <summary>
+                      {t.trace.length} tool call{t.trace.length > 1 ? "s" : ""}:{" "}
+                      {t.trace.map((x) => x.tool).join(", ")}
+                    </summary>
+                    {t.trace.map((x, j) => (
+                      <div key={j} className="mono">
+                        <span className={x.ok ? "ok" : "error"}>{x.ok ? "✓" : "✗"}</span> {x.tool}(
+                        {JSON.stringify(x.args)})<div className="muted">{x.preview}</div>
+                      </div>
+                    ))}
                   </details>
                 )}
-                {t.run_ids && t.run_ids.length > 0 && <div className="small run-links">{t.run_ids.map((r, i) => <a key={r} href={`#/runs/${r}`} className="tag">open run {t.run_ids!.length > 1 ? i + 1 : ""}</a>)}</div>}
+
+                {((t.citations && t.citations.length > 0) || (t.run_ids && t.run_ids.length > 0)) && (
+                  <div className="small run-links">
+                    {t.citations && t.citations.length > 0
+                      ? t.citations.map((c, ci) => {
+                          const href = c.type === "run" ? `#/runs/${c.id}` : c.run_id ? `#/runs/${c.run_id}` : null;
+                          return href ? (
+                            <a key={`${c.type}-${c.id}-${ci}`} href={href} className="tag">
+                              {c.type === "run" ? `run · ${c.label}` : `ch · ${c.label}`}
+                            </a>
+                          ) : (
+                            <span key={`${c.type}-${c.id}-${ci}`} className="tag">
+                              {c.label}
+                            </span>
+                          );
+                        })
+                      : t.run_ids?.map((r, ri) => (
+                          <a key={r} href={`#/runs/${r}`} className="tag">
+                            open run {t.run_ids!.length > 1 ? ri + 1 : ""}
+                          </a>
+                        ))}
+                  </div>
+                )}
+
+                {t.suggested_workbook && (
+                  <div className="wb-suggest small">
+                    <div>
+                      <b>Suggested workbook:</b> {t.suggested_workbook.name}
+                    </div>
+                    <div className="muted mono">{t.suggested_workbook.channels.join(", ")}</div>
+                    <div className="row" style={{ marginTop: 6 }}>
+                      <button
+                        className="btn small primary"
+                        disabled={saveWb.isPending || savedWorkbooks[i]?.startsWith("✓")}
+                        onClick={() => saveWb.mutate({ idx: i, wb: t.suggested_workbook! })}
+                      >
+                        {savedWorkbooks[i]?.startsWith("✓") ? "Saved workbook" : "Save workbook"}
+                      </button>
+                      {savedWorkbooks[i] && <span className="muted">{savedWorkbooks[i]}</span>}
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
+
             {ask.isPending && <div className="turn assistant muted small">Analyzing your data…</div>}
             <div ref={end} />
           </div>
-          <form className="analyst-input" onSubmit={(e) => { e.preventDefault(); send(input); }}>
-            <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="e.g. What was the max vertical speed?" maxLength={4000} />
-            <button className="btn primary" disabled={ask.isPending}>Ask</button>
+
+          <form
+            className="analyst-input"
+            onSubmit={(e) => {
+              e.preventDefault();
+              send(input);
+            }}
+          >
+            <input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="e.g. What was the max vertical speed?"
+              maxLength={4000}
+            />
+            <button className="btn primary" disabled={ask.isPending}>
+              Ask
+            </button>
           </form>
         </aside>
       )}

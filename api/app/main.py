@@ -13,12 +13,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field, StringConstraints
 from sqlalchemy import String, cast, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import ingest, keycloak, storage, worker
+from . import ingest, keycloak, security, storage, worker
 from .access import _can_write, _deny_external, _program, _readable_programs, _run, _run_out
 from .auth import Ctx, ctx
 from .db import get_db
@@ -46,20 +47,32 @@ def _observe(method: str, status: int, seconds: float):
 
 @app.middleware("http")
 async def access_log(request: Request, call_next):
-    """Structured JSON access log + X-Request-ID echoed back (correlate UI errors with server logs)."""
-    rid = request.headers.get("x-request-id", "")[:64] or uuid.uuid4().hex
+    """Structured JSON access log + X-Request-ID + ASVS Cache-Control/nosniff headers."""
+    hdr_rid = security.safe_filename(request.headers.get("x-request-id", "")[:64], "", allow_spaces=False)
+    rid = hdr_rid or uuid.uuid4().hex
     t0 = time.perf_counter()
     status = 500
     try:
         response = await call_next(request)
         status = response.status_code
         response.headers["x-request-id"] = rid
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        if security.is_sensitive_path(request.url.path):
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Pragma"] = "no-cache"
         return response
     finally:
         _observe(request.method, status, time.perf_counter() - t0)
         log.info(json.dumps({"ts": time.time(), "rid": rid, "method": request.method, "path": request.url.path,
                              "status": status, "ms": round((time.perf_counter() - t0) * 1000, 1),
                              "ip": request.client.host if request.client else ""}))
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Never leak stack traces, SQL, or ClickHouse internals to API clients."""
+    log.exception("unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
+    return JSONResponse(status_code=500, content={"detail": "internal server error"})
 
 CLICKHOUSE_URL = os.environ.get("CLICKHOUSE_URL", "http://localhost:8123")
 MINIO_URL = os.environ.get("MINIO_URL", "http://localhost:9000")
@@ -290,7 +303,7 @@ def audit_export(c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
     w = csv.writer(buf)
     w.writerow(AUDIT_COLS)
     for a in rows:
-        w.writerow([getattr(a, k) for k in AUDIT_COLS])
+        w.writerow([security.sanitize_csv_cell(getattr(a, k)) for k in AUDIT_COLS])
     c.audit(db, "audit.export", rows=len(rows))
     db.commit()
     return Response(buf.getvalue(), media_type="text/csv",
@@ -307,7 +320,7 @@ def upload_run(program_id: uuid.UUID, response: Response, file: UploadFile = Fil
                c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
     p, role = _program(db, c, program_id)
     _can_write(c, role)
-    filename = os.path.basename(file.filename or "upload")
+    filename = security.safe_filename(file.filename or "upload", "upload", allow_spaces=True)
     try:
         csv_mapping = json.loads(mapping) if mapping else None  # from the Mapping Wizard
         run, dup = ingest.store_run(db, org_id=c.org.id, program_id=p.id, user_id=c.user.id, filename=filename,

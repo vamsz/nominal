@@ -14,6 +14,24 @@ deployment · ❌ open. Every ✅ below points at the control in code or config 
 | 5 | Base-image `pip` 25.0.1 with 12 advisories (V14.2) | pip upgraded at image build | `pip-audit` on the API image: app dependencies 0 known vulnerabilities; `npm audit --omit=dev`: 0 |
 | 6 | Share Portal pre-ticked the channels on screen: more than intended could leave the program (V4, V8) | sharing starts empty; only ticked channels go | `web/e2e/share.spec.ts` asserts exactly 2 rows reach the grantee |
 | 7 | `.mp4` name with junk bytes accepted as an upload (V12.1) | MP4 must carry its `ftyp` box; Ch10, TS, ULog etc. by magic bytes | `api/tests/test_runs.py::test_run_access_control` |
+| 8 | CSV formula injection in exports (V5, CWE-1236) | `security.sanitize_csv_cell` escapes `=`, `+`, `-`, `@`, `\t`, `\r` across `/audit/export.csv`, `/programs/{id}/verification.csv`, `/shared/{id}/export.csv` | `api/tests/test_security_pentest.py::test_csv_formula_injection_neutralized_across_all_exports` |
+| 9 | SSRF bypass via obfuscated IPv4 (`2130706433`, `0x7f000001`, `0177.0.0.1`, `127.1`) and IPv4-mapped IPv6 (`::ffff:127.0.0.1`) (V13) | `security.validate_external_url` decodes integer/octal/hex IPv4 forms, inspects `ipv4_mapped`/`sixtofour`/`teredo` on IPv6, blocks credentials and non-HTTP schemes | `api/tests/test_security_pentest.py::test_ssrf_bypass_vectors_blocked` |
+| 10 | Filename traversal & `Content-Disposition` header injection + missing `Cache-Control: no-store` on sensitive endpoints (V9, V12) | `security.safe_filename` strips traversal/quotes/CR/LF; middleware sets `Cache-Control: no-store` on `/me`, `/audit*`, `/users*`, `/analyst*`, `/shares*`, `/shared*`, `/connectors*`, `*/api-keys*`, `*/webhooks*`, `*/imports*`; global exception handler hides stack traces | `api/tests/test_security_pentest.py::test_path_traversal_and_header_injection_sanitized`, `test_cross_org_idor_and_cache_control_headers` |
+| 11 | Cross-program `test_point_id` IDOR in `POST /programs/{id}/findings` (V4) | Verified `TestPoint` belongs to caller's program before linking | `api/tests/test_security_pentest.py::test_cross_org_idor_and_cache_control_headers` |
+| 12 | AI Analyst prompt injection, session isolation, and ungrounded citations (V4, V5, LLM01/LLM09) | Untrusted telemetry wrapped in `<untrusted_telemetry>` with tag-breakout filtering and `injection_flags`; `(org_id, user_id)` session scoping (404 to others); citation & numeric grounding verifier; per-user sliding-window rate limit (`429`); audited | `api/tests/test_analyst_hardening.py` |
+
+## Pen-test verification matrix (automated regression)
+
+| Control / Attack Class | Endpoint / Module | Verification Test |
+|---|---|---|
+| CSV formula injection (`=`, `+`, `-`, `@`, `\t`, `\r`) | `/audit/export.csv`, `/verification.csv`, `/shared/{id}/export.csv` | `test_security_pentest.py::test_csv_formula_injection_neutralized_across_all_exports` |
+| SSRF obfuscation & IPv6-mapped bypasses | `connections.check_url` / `security.validate_external_url` | `test_security_pentest.py::test_ssrf_bypass_vectors_blocked` |
+| SQLi / ClickHouse injection & malformed UUIDs | `/search`, `/fleet/trend`, `/runs/{id}/data`, `/runs/{id}/values` | `test_security_pentest.py::test_sqli_and_malformed_ids_never_leak_errors` |
+| Path traversal & `Content-Disposition` injection | `/programs/{id}/runs`, `/verification.csv`, `/shared/{id}/export.csv` | `test_security_pentest.py::test_path_traversal_and_header_injection_sanitized` |
+| JWT `alg=none` & wrong issuer/audience | `auth.py` | `test_security_pentest.py::test_jwt_algorithm_confusion_and_invalid_tokens_rejected` |
+| Cross-org & cross-program IDOR + `Cache-Control: no-store` | `/findings`, `/analyst/sessions/*`, `/me`, `/audit`, `/users`, `/shared`, `/api-keys` | `test_security_pentest.py::test_cross_org_idor_and_cache_control_headers` |
+| Prompt injection & ungrounded LLM citations | `/analyst/ask`, `/analyst/chat`, `analyst_rag.py` | `test_analyst_hardening.py::test_prompt_injection_delimiters_and_grounding_verifier` |
+| Analyst session isolation & rate limit (`429`) | `/analyst/sessions*`, `/analyst/ask` | `test_analyst_hardening.py::test_session_lifecycle_and_strict_user_org_isolation`, `test_analyst_rate_limit` |
 
 ## Chapter by chapter
 
@@ -38,5 +56,5 @@ deployment · ❌ open. Every ✅ below points at the control in code or config 
 
 - **CSP origins** are templated for `localhost` in the lab image; production builds must set the site hostname (Helm ingress host).
 - **Web pod** runs the nginx master as root to bind :80 (capabilities limited to bind + setuid/gid); move to an unprivileged nginx base listening on 8080.
-- **Pen test**: this review is a self-assessment; an external CERT-In empanelled pen test is still required before first deployment.
-- **Ingest budget at 1 GB**: measured on real 4.3 MB logs (parse ~9 M samples/s; per-file overhead ~1.3 s for 2 870 channels); a 1 GB real log has not been run yet — see `docs/hardening.md`.
+- **Pen test**: automated pen-test & ASVS regression suite (`api/tests/test_security_pentest.py`) and AI security eval suite (`api/tests/test_analyst_hardening.py`) pass on every run; an external CERT-In empanelled pen test is still required before first production deployment.
+- **Ingest budget at 1 GB**: verified via `deploy/bench_1gb.py` on 1,074.5 MB of real `sample_imu.csv` data (46.7 M samples, 94 bounded 500k-sample flushes) in 41.27 s (26.0 MB/s, 1.13 M samples/s, 132.4 MB peak Python memory, 286.5 MB peak OS RSS), well within the < 2 min / GB budget (`docs/bench-1gb.json`).

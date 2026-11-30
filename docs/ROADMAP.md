@@ -64,6 +64,6 @@ Pipeline on every file: ① checksum (duplicates skipped) → ② format from fi
 Unknown CSV → **Mapping Wizard** (time column + format, asset, column → name + unit, save as lab template).
 Asset QR labels: scan to link a run to the right vehicle / vessel.
 
-## Hardening (P11)
+## Hardening (P11) & AI Hardening (P12)
 - [x] Helm chart (app tier; HA data stores via operators) · [x] offline install bundle · [x] backup + monthly restore drill
-- [x] load test vs budgets · [x] OWASP ASVS L2 self-review + fixes (docs/security-review.md) · [ ] external pen test
+- [x] load test vs budgets · [x] 1 GB streaming ingest verification (`deploy/bench_1gb.py`) · [x] OWASP ASVS L2/L3 review + automated pen-test suite (`docs/security-review.md`) · [x] P12 Analyst AI hardening (persistent sessions, air-gapped BM25 RAG, prompt-injection defense, grounding verifier) · [ ] external CERT-In pen test

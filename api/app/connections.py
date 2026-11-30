@@ -7,12 +7,10 @@
 
 import hashlib
 import hmac
-import ipaddress
 import json
 import os
 import re
 import secrets
-import socket
 import tempfile
 import time
 import urllib.error
@@ -27,7 +25,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import ingest, worker
+from . import ingest, security, worker
 from .access import _deny_external, _program
 from .auth import Ctx, ctx
 from .db import SessionLocal, get_db
@@ -59,20 +57,8 @@ def _member(db, c, program_id):
 # ---------- SSRF guard (imports + webhooks) ----------
 
 def check_url(url: str) -> str:
-    """http(s) only; refuse loopback, link-local (cloud metadata), multicast, unspecified. Private LAN ranges are
-    allowed on purpose: on-prem targets (Jira, Slack proxies, file servers) live there."""
-    u = urllib.parse.urlparse(url)
-    if u.scheme not in ("http", "https") or not u.hostname:
-        raise ValueError("URL must be http(s)://host/…")
-    try:
-        infos = socket.getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80))
-    except socket.gaierror:
-        raise ValueError(f"cannot resolve {u.hostname}") from None
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
-            raise ValueError(f"{u.hostname} resolves to a blocked address ({ip})")
-    return url
+    """http(s) only; refuse loopback, link-local (cloud metadata), multicast, unspecified, and obfuscated forms."""
+    return security.validate_external_url(url)
 
 
 class _SafeRedirect(urllib.request.HTTPRedirectHandler):
@@ -382,7 +368,9 @@ def create_import(program_id: uuid.UUID, body: ImportIn, c: Ctx = Depends(ctx), 
 def _filename(headers, fallback: str) -> str:
     cd = headers.get("content-disposition", "")
     m = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', cd)
-    return os.path.basename(urllib.parse.unquote(m.group(1))) if m else fallback
+    if m:
+        return security.safe_filename(urllib.parse.unquote(m.group(1)), fallback)
+    return security.safe_filename(fallback, "download")
 
 
 def run_import(import_id: uuid.UUID) -> None:

@@ -65,11 +65,10 @@ def _ch_uuid(u: uuid.UUID) -> bytes:
     return b[7::-1] + b[15:7:-1]
 
 
-def insert_many(run_id: uuid.UUID, items: list[tuple[uuid.UUID, np.ndarray, np.ndarray]]):
-    """Many channels in one INSERT (real PX4 logs have 2,000+ channels; one request each is too slow)."""
-    n = sum(len(t) for _, t, _ in items)
-    if not n:
-        return
+FLUSH_BATCH_SAMPLES = 500_000
+
+
+def _flush_many(run_id: uuid.UUID, items: list[tuple[uuid.UUID, np.ndarray, np.ndarray]], n: int):
     rec = np.empty(n, dtype=[("c", "V16"), ("t", "<i8"), ("v", "<f8")])
     i = 0
     for cid, t, v in items:
@@ -78,6 +77,24 @@ def insert_many(run_id: uuid.UUID, items: list[tuple[uuid.UUID, np.ndarray, np.n
         i += len(t)
     ch().command(f"INSERT INTO samples SELECT toUUID('{uuid.UUID(str(run_id))}'), c, fromUnixTimestamp64Nano(t), v "
                  "FROM input('c UUID, t Int64, v Float64') FORMAT RowBinary", data=rec.tobytes())
+
+
+def insert_many(run_id: uuid.UUID, items: list[tuple[uuid.UUID, np.ndarray, np.ndarray]]):
+    """Many channels in bounded RowBinary batches (real PX4 logs have 2,000+ channels; 1 GB logs stream)."""
+    chunk: list[tuple[uuid.UUID, np.ndarray, np.ndarray]] = []
+    chunk_n = 0
+    for cid, t, v in items:
+        pos = 0
+        while pos < len(t):
+            take = min(len(t) - pos, FLUSH_BATCH_SAMPLES - chunk_n)
+            chunk.append((cid, t[pos:pos + take], v[pos:pos + take]))
+            chunk_n += take
+            pos += take
+            if chunk_n >= FLUSH_BATCH_SAMPLES:
+                _flush_many(run_id, chunk, chunk_n)
+                chunk, chunk_n = [], 0
+    if chunk_n:
+        _flush_many(run_id, chunk, chunk_n)
 
 
 def fetch_channel(run_id: uuid.UUID, channel_id: uuid.UUID) -> tuple[np.ndarray, np.ndarray]:

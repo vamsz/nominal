@@ -21,6 +21,7 @@ from .models import AuditLog, Channel, Icd, Run
 
 REDIS = RedisSettings(host=os.environ.get("REDIS_HOST", "localhost"))
 APP_URL = os.environ.get("APP_URL", "http://localhost:3000")
+FLUSH_BATCH_SAMPLES = 500_000  # bounded-memory ClickHouse flush threshold (~16 MB per batch)
 
 
 ASSET_IDS = ("sys_uuid",)  # board-unique IDs logged by the autopilot (PX4: MCU UUID); model names are not unique
@@ -90,31 +91,49 @@ def ingest(run_id: uuid.UUID) -> None:
                     storage.get_raw(run.dbc_key, dbc)
                 storage.delete_run_samples(run.id)
                 db.execute(delete(Channel).where(Channel.run_id == run.id))
-                t0, t1, total, seen = None, None, 0, set()
+                t0, t1, total = None, None, 0
+                channels: dict[str, dict] = {}
                 batch, batch_rows = [], 0
                 icds = None  # Chapter 10: the program's ICDs at parse time (re-parse after importing a new one)
                 if run.format == "ch10":
                     icds = [row for i in db.scalars(select(Icd).where(Icd.program_id == run.program_id))
                             for row in i.rows]
-                for c in parsers.parse(path, run.format, dbc, (run.meta or {}).get("csv_mapping"), icds):
+                for c in parsers.parse_stream(path, run.format, dbc, (run.meta or {}).get("csv_mapping"), icds,
+                                              chunk_rows=FLUSH_BATCH_SAMPLES):
                     ok = np.isfinite(c.v)
                     t_ns, v = c.t_ns[ok], c.v[ok]
                     name = c.name[:255]
-                    if not len(v) or name in seen:
+                    if not len(v):
                         continue
-                    seen.add(name)
-                    ch = Channel(id=uuid.uuid4(), run_id=run.id, name=name, unit=c.unit[:32], sample_count=len(v),
-                                 v_min=float(v.min()), v_max=float(v.max()), v_mean=float(v.mean()))
-                    db.add(ch)
-                    batch.append((ch.id, t_ns, v))
-                    batch_rows += len(v)
-                    if batch_rows >= 2_000_000:  # bounded memory, few large inserts
-                        storage.insert_many(run.id, batch)
-                        batch, batch_rows = [], 0
+                    info = channels.get(name)
+                    if info is None:
+                        info = {"id": uuid.uuid4(), "unit": c.unit[:32], "count": 0,
+                                "v_min": float(v.min()), "v_max": float(v.max()), "v_sum": 0.0}
+                        channels[name] = info
+                    else:
+                        info["v_min"] = min(info["v_min"], float(v.min()))
+                        info["v_max"] = max(info["v_max"], float(v.max()))
+                    info["count"] += len(v)
+                    info["v_sum"] += float(np.sum(v, dtype=np.float64))
+                    pos = 0
+                    while pos < len(v):
+                        take = min(len(v) - pos, FLUSH_BATCH_SAMPLES - batch_rows)
+                        batch.append((info["id"], t_ns[pos:pos + take], v[pos:pos + take]))
+                        batch_rows += take
+                        pos += take
+                        if batch_rows >= FLUSH_BATCH_SAMPLES:  # bounded memory, bounded insert payloads
+                            storage.insert_many(run.id, batch)
+                            batch, batch_rows = [], 0
                     t0 = int(t_ns.min()) if t0 is None else min(t0, int(t_ns.min()))
                     t1 = int(t_ns.max()) if t1 is None else max(t1, int(t_ns.max()))
                     total += len(v)
-                storage.insert_many(run.id, batch)
+                if batch:
+                    storage.insert_many(run.id, batch)
+                for name, info in channels.items():
+                    db.add(Channel(id=info["id"], run_id=run.id, name=name, unit=info["unit"],
+                                   sample_count=info["count"], v_min=info["v_min"], v_max=info["v_max"],
+                                   v_mean=info["v_sum"] / info["count"]))
+                seen = set(channels)
                 mapping = (run.meta or {}).get("csv_mapping")
                 run.meta = {**(run.meta or {}), **parsers.metadata(path, run.format, mapping)}  # keep provenance
                 detect_asset(db, run)
