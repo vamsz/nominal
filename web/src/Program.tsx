@@ -8,6 +8,7 @@ import { ProceduresTab } from "./Procedures";
 import { IcdsTab } from "./Icds";
 import { RunsSection } from "./Runs";
 import { SharesTab } from "./Share";
+import { TrackerTab } from "./Tracker";
 import { VerificationTab } from "./Verification";
 
 type Program = { id: string; name: string; description: string; created_at: string; my_role: string | null };
@@ -23,7 +24,7 @@ type Formula = { id: string; name: string; unit: string; expression: string; inp
 type Workbook = { id: string; name: string; channels: string[]; created_at: string };
 
 const MEMBER_ROLES = ["program_lead", "test_engineer", "analyst", "external_viewer"];
-const TABS = [["runs", "Runs"], ["requirements", "Requirements"], ["plans", "Test plans"], ["findings", "Findings"], ["analysis", "Formulas & workbooks"], ["procedures", "Procedures"], ["icds", "Avionics ICDs"], ["shares", "Shares"], ["connections", "Connections"], ["members", "Members"]] as const;
+const TABS = [["runs", "Runs"], ["tracker", "Tracker"], ["requirements", "Requirements"], ["plans", "Test plans"], ["findings", "Findings"], ["analysis", "Formulas & workbooks"], ["procedures", "Procedures"], ["icds", "Avionics ICDs"], ["shares", "Shares"], ["connections", "Connections"], ["members", "Members"]] as const;
 
 export function ProgramDetail({ id, tab, me }: { id: string; tab?: string; me?: Me }) {
   const program = useQuery({ queryKey: ["program", id], queryFn: () => api<Program>(`/programs/${id}`) });
@@ -46,6 +47,7 @@ export function ProgramDetail({ id, tab, me }: { id: string; tab?: string; me?: 
         {TABS.filter(([k]) => k !== "shares" || canPlan).map(([k, l]) => <a key={k} href={`#/programs/${id}/${k}`} className={active === k ? "on" : ""}>{l}</a>)}
       </div>
       {active === "runs" && <RunsSection programId={id} canWrite={canWrite} />}
+      {active === "tracker" && <TrackerTab programId={id} canPlan={canPlan} />}
       {active === "requirements" && <VerificationTab programId={id} canPlan={canPlan} />}
       {active === "plans" && <Plans programId={id} canPlan={canPlan} />}
       {active === "findings" && <Findings programId={id} canWrite={canWrite} />}

@@ -17,7 +17,7 @@ Status of the original phases lives in `PROGRESS.md`.
 - [ ] **HIL Bench Manager**: bench bookings, setups, HIL results
 - [ ] **Autonomy Data**: label segments, curate, export training datasets with lineage
 - [x] **Vendor ↔ Govt Share Portal**: scoped grants (channels, time window), expiry, revoke, watermark, audit
-- [ ] **Program Tracker**: milestones, risk, test progress per program
+- [x] **Program Tracker**: milestones (gated on test plans), 5×5 risks, test progress per program from real check results
 - [ ] **Low-bandwidth Sync**: edge box at the range, resumable chunks, store-and-forward
 - Protocols: [x] MAVLink · [x] MIL-STD-1553 · [x] ARINC 429 · [x] IRIG 106 Ch10 (+ ICD import) · [x] STANAG 4609 video (MISB 0601 KLV, footprint, remux)
 - [x] **Video Sync**: GoPro MP4 (GPMF GPS/IMU) is its own synced video; range/onboard videos attached with offset
