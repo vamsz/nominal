@@ -5,10 +5,13 @@ Idempotent: every attempt first clears the run's previous samples/channels.
 """
 
 import asyncio
+import multiprocessing
 import os
 import tempfile
 import time
 import uuid
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 
 import numpy as np
 from arq import Retry, create_pool
@@ -206,8 +209,26 @@ def _emit_run_events(db, run: Run, summary: dict) -> list:
     return ids
 
 
+def _procs() -> ProcessPoolExecutor:
+    # spawn, not fork: a forked child would inherit the parent's open Postgres / ClickHouse connections
+    return ProcessPoolExecutor(WorkerSettings.max_jobs, mp_context=multiprocessing.get_context("spawn"))
+
+
 async def parse_run(ctx, run_id: str):
-    await asyncio.to_thread(ingest, uuid.UUID(run_id))
+    """Each ingest in its own process: parsing is Python + numpy, and threads would share one core (GIL)."""
+    try:
+        await asyncio.get_running_loop().run_in_executor(ctx["procs"], ingest, uuid.UUID(run_id))
+    except BrokenProcessPool:  # a child died (e.g. OOM-killed): fresh pool, and arq retries the job
+        ctx["procs"] = _procs()
+        raise Retry(defer=5) from None
+
+
+async def startup(ctx):
+    ctx["procs"] = _procs()
+
+
+async def shutdown(ctx):
+    ctx["procs"].shutdown(cancel_futures=True)
 
 
 async def refresh_run(ctx, run_id: str):
@@ -241,6 +262,7 @@ def enqueue(run_id: uuid.UUID, job: str = "parse_run"):
 
 class WorkerSettings:
     functions = [parse_run, refresh_run, deliver_webhook, run_import]
+    on_startup, on_shutdown = startup, shutdown
     max_tries = 7
     redis_settings = REDIS
     job_timeout = 3600

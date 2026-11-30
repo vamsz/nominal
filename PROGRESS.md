@@ -1,7 +1,16 @@
 # Progress
 
-## Current phase: P3–P12 done on `main` (three feature branches merged 2026-11-30) → next: real 1 GB ULog ingest run, external CERT-In pen test, ROS2 bags
+## Current phase: P3–P12 done on `main` (three feature branches merged 2026-11-30) → next: single-file parallel ULog parse, external CERT-In pen test, ROS2 bags
 
+
+## 2026-11-30 (4) — Real 1 GB ULog ingest benchmark + Connect status
+- `deploy/bench_ulog.py`: 4 genuine PX4 Flight Review logs (2 h VTOL/quad flights, 4 airframes, SHA-256 pinned in
+  `testdata/bench/SHA256SUMS`, files gitignored; public logs cap at ~300 MB so no single real 1 GB ULog exists).
+- Found: ingest jobs ran as threads in one process → GIL → 4 uploads shared ONE core (131 s, FAIL).
+  Fix: `worker.parse_run` runs ingest in a spawned process pool (crashed child → fresh pool + retry).
+- Result, worker capped at 8 CPUs: **1,249 MB / 285 M samples in 89.1 s → PASS (< 120 s)** (`docs/bench-ulog-1gb.json`).
+  Single 314 MB log: 40.5 s (one core) → a single 1 GB file would be ~2.1 min: next is parsing one file's topics in parallel.
+- Connect page: app cards show Waiting → Connected (data in last 10 s) → No data → Disconnect; survives reload.
 
 ## 2026-11-30 (3) — P12 Analyst AI Hardening, 1 GB Streaming Ingest & Pen-Test Security Hardening
 - **P12 Analyst AI Hardening** (migration `0014_analyst_hardening`):

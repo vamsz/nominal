@@ -14,3 +14,4 @@ web/test-results/
 web/playwright-report/
 web/public/cesium/
 backups/
+testdata/bench/*.ulg

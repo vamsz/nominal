@@ -1,0 +1,64 @@
+{
+  "date": "2026-11-30 22:57:13",
+  "worker_cpus": 8.0,
+  "host": "Windows-11-10.0.26300-SP0",
+  "single": {
+    "file": "cda63f05-d835-4f31-b9f1-aa61fc032dc3.ulg",
+    "mb": 313.7,
+    "channels": 527,
+    "samples": 47713613,
+    "upload_s": 3.1,
+    "ingest_s": 37.4,
+    "total_s": 40.5,
+    "run_id": "e9f326e1-2f2e-46ec-92c2-9859ad799f86"
+  },
+  "batch": {
+    "wall_s": 89.1,
+    "mb": 1249.4,
+    "samples": 285358006,
+    "runs": [
+      {
+        "file": "cda63f05-d835-4f31-b9f1-aa61fc032dc3.ulg",
+        "mb": 313.7,
+        "channels": 527,
+        "samples": 47713613,
+        "upload_s": 8.6,
+        "ingest_s": 59.2,
+        "total_s": 67.7,
+        "run_id": "1145b733-bc88-41be-b789-613ec608e354"
+      },
+      {
+        "file": "81e8a427-3409-4035-9223-32972b79c951.ulg",
+        "mb": 313.6,
+        "channels": 2376,
+        "samples": 66282479,
+        "upload_s": 8.6,
+        "ingest_s": 67.6,
+        "total_s": 76.2,
+        "run_id": "1f7444dd-a939-4847-8641-f1bea56828ac"
+      },
+      {
+        "file": "f67cc7c0-3e98-4fab-86e6-8da91ba8b02f.ulg",
+        "mb": 313.4,
+        "channels": 2062,
+        "samples": 103687481,
+        "upload_s": 6.2,
+        "ingest_s": 82.9,
+        "total_s": 89.1,
+        "run_id": "7161d997-30db-466b-99fc-fec629030ab8"
+      },
+      {
+        "file": "52011bbb-0bd3-40f7-93b5-95971760fd72.ulg",
+        "mb": 308.7,
+        "channels": 1922,
+        "samples": 67674433,
+        "upload_s": 8.7,
+        "ingest_s": 64.8,
+        "total_s": 73.5,
+        "run_id": "cbf9037e-3586-48d4-b447-ad7c5b6bd194"
+      }
+    ]
+  },
+  "budget_s": 120,
+  "pass": true
+}
