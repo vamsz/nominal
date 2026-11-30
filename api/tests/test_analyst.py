@@ -88,3 +88,31 @@ def test_text_tool_calls_and_string_numbers_are_accepted():
     assert analyst._calls_in_text("Max altitude was 40 m.") == []
     assert analyst._num("0") == 0.0 and analyst._num("") is None and analyst._num(2) == 2.0
     assert analyst._num("null") is None and analyst._num("None") is None
+
+
+def test_runs_with_failed_checks_tool_on_real_truck(client, as_user, org, stores, monkeypatch):  # noqa: F811
+    lead, pid = _setup(client, as_user, org)
+    plan = client.post(f"/programs/{pid}/test-plans", headers=lead, json={"name": "Yard"}).json()
+    client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={
+        "code": "TP-SPD", "title": "Yard speed", "limits": [{"channel": "CCVS1.WheelBasedVehicleSpeed", "kind": "max",
+                                                           "hi": 50}]})
+    run = client.post(f"/programs/{pid}/runs", headers=lead, files={
+        "file": ("truck.log", (REAL / "kenworth_t660_drive.log").read_bytes()),
+        "dbc": ("j1939.dbc", (REAL / "j1939_demo.dbc").read_bytes())}).json()
+    worker.ingest(stores.queued[-1])
+
+    def scripted(messages, tools):
+        tool = [m for m in messages if m["role"] == "tool"]
+        if not tool:
+            return {"content": "", "tool_calls": [{"id": "1", "function": {"name": "runs_with_failed_checks",
+                                                                           "arguments": "{}"}}]}
+        r = json.loads(tool[-1]["content"])[0]
+        f = r["failures"][0]
+        return {"content": f"{r['run']}: {f['test_point']} failed ({f['detail']})"}
+
+    monkeypatch.setattr(analyst, "LLM_URL", "http://model.local/v1")
+    monkeypatch.setattr(analyst, "_llm", scripted)
+    q = {"messages": [{"role": "user", "content": "Which runs failed?"}]}
+    out = client.post("/analyst/chat", headers=lead, json=q)
+    assert out.json()["reply"].startswith("truck: TP-SPD failed")
+    assert run["id"] in out.json()["run_ids"]

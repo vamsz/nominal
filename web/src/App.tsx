@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { Component, FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 
 import { Assets } from "./Assets";
 import { api, oidc } from "./auth";
@@ -53,6 +53,23 @@ function Banner({ text }: { text?: string }) {
 
 const SHORTCUTS: [string, string][] = [["/", "Search runs, channels, assets"], ["Z", "Reset zoom (run page)"], ["\u2190 \u2192", "Pan the time window"],
   ["C", "Compare with another run"], ["?", "Show this help"], ["Esc", "Close"]];
+
+/** One broken panel must never blank the whole app: show the error where it happened, keep everything else. */
+class Guard extends Component<{ children: ReactNode; label: string }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  componentDidCatch(error: Error) { console.error(`[${this.props.label}]`, error); }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="glass card guard" role="alert">
+        <b>{this.props.label} hit an error</b>
+        <div className="muted small mono">{this.state.error.message}</div>
+        <button className="btn small" onClick={() => this.setState({ error: null })}>Try again</button>
+      </div>
+    );
+  }
+}
 
 function Logo() {
   return (
@@ -141,6 +158,7 @@ function Shell() {
         <button className="btn ghost small" onClick={() => setHelp(true)} title="Keyboard shortcuts">?</button>
       </div>
       <main key={route.join("/")}>
+        <Guard label="This page">
         {!page && <Home me={me.data} />}
         {page === "programs" && !id && <Programs me={me.data} programs={programs.data} loading={programs.isLoading} />}
         {page === "programs" && id && <ProgramDetail id={id} tab={sub} me={me.data} />}
@@ -156,10 +174,11 @@ function Shell() {
         {page && !["import", "live", "programs", "runs", "plans", "assets", "people", "audit", "system"].includes(page) && (
           <div className="empty glass card"><h2>Not found</h2><p className="muted">No page at #/{route.join("/")}. <a href="#/">Go home</a></p></div>
         )}
+        </Guard>
       </main>
       </div>
       <Palette />
-      <Analyst />
+      <Guard label="AI Analyst"><Analyst /></Guard>
       <Toasts />
       {help && (
         <div className="help-overlay" onClick={() => setHelp(false)}>
@@ -369,20 +388,20 @@ function AuditLog() {
         <button className="btn ghost" onClick={exportCsv}>Export CSV</button>
       </header>
       <section className="glass card">
-        <table>
+        <div className="table-wrap"><table>
           <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>IP</th></tr></thead>
           <tbody>
             {audit.data?.map((a) => (
               <tr key={a.id}>
                 <td className="mono small">{new Date(a.at).toLocaleString()}</td>
-                <td>{a.actor_email}</td>
+                <td className="small">{a.actor_email}</td>
                 <td><span className="pill">{a.action}</span></td>
                 <td className="mono small" title={JSON.stringify(a.detail)}>{a.target_type} {a.target_id.slice(0, 8)}</td>
                 <td className="mono small">{a.ip}</td>
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </section>
     </>
   );

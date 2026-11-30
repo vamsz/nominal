@@ -303,7 +303,7 @@ function RunMeta({ run, canWrite }: { run: RunDetail; canWrite: boolean }) {
   const assets = useQuery({ queryKey: ["assets"], queryFn: () => api<Asset[]>("/assets") });
   const [notes, setNotes] = useState(run.notes);
   const [tag, setTag] = useState("");
-  useEffect(() => setNotes(run.notes), [run.notes]);
+  useEffect(() => { setNotes(run.notes); }, [run.notes]);
   const patch = useMutation({
     mutationFn: (body: Partial<Pick<Run, "tags" | "notes" | "asset_id">>) => api<Run>(`/runs/${run.id}`, { method: "PATCH", body: JSON.stringify(body) }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["run", run.id] }); toast("Saved"); },

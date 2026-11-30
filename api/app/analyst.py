@@ -63,6 +63,8 @@ TOOLS = [
         {"run_id": S, "at_s": N, "baseline_s": N, "recent_s": N}, ["run_id"]),
     _fn("fleet_trend", "Per-run min/mean/max of a channel across runs, optionally for one asset.",
         {"channel": S, "asset_id": S}, ["channel"]),
+    _fn("runs_with_failed_checks", "Every recent run (all programs you can read) that has failed limit checks, "
+        "with which test points failed, how, and when. Use for 'which runs failed?' questions.", {}),
     _fn("run_checks", "Pass/fail results of test-plan limit checks on a run.", {"run_id": S}, ["run_id"]),
     _fn("test_plan_status", "Test plans of a program with closure progress and verdicts.",
         {"program_id": S}, ["program_id"]),
@@ -161,6 +163,17 @@ def run_tool(name: str, args: dict, c: Ctx, db: Session):
     if name == "fleet_trend":
         aid = uuid.UUID(args["asset_id"]) if args.get("asset_id") else None
         return main.fleet_trend(args["channel"], aid, c, db)
+    if name == "runs_with_failed_checks":
+        out = []
+        for r in main.recent_runs(200, c, db):
+            if not r["checks_failed"]:
+                continue
+            fails = [x for x in rangetest.run_checks(r["id"], c, db) if x["passed"] is False]
+            out.append({"run_id": str(r["id"]), "run": r["name"], "program": r["program_name"],
+                        "failed": r["checks_failed"], "of": r["checks_total"],
+                        "failures": [{"test_point": f["test_point"], "channel": f["limit"]["channel"],
+                                      "detail": f["detail"], "t0_s": f["t0"]} for f in fails][:5]})
+        return out or {"result": "no run has failed checks"}
     if name == "run_checks":
         return [{k: x[k] for k in ("plan", "test_point", "test_point_title", "limit", "passed", "detail", "t0", "t1")}
                 for x in rangetest.run_checks(uuid.UUID(args["run_id"]), c, db)]

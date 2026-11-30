@@ -89,7 +89,7 @@ services:
       # AI Analyst: any OpenAI-compatible model server on the site network (Ollama / vLLM). Nothing leaves the site.
       LLM_URL: ${LLM_URL:-http://host.docker.internal:11434/v1}
       LLM_MODEL: ${LLM_MODEL:-llama3.1:8b}
-      CLASSIFICATION: ${CLASSIFICATION:-UNCLASSIFIED}  # banner on every screen: e.g. RESTRICTED, CONFIDENTIAL, SECRET
+      CLASSIFICATION: ${CLASSIFICATION:-}  # optional banner on every screen, e.g. RESTRICTED; empty = none
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:
       postgres: { condition: service_healthy }

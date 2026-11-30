@@ -22,7 +22,7 @@ export function Analyst() {
   const programId = route[0] === "programs" ? route[1] : undefined;
   const status = useQuery({ queryKey: ["analyst-status"], enabled: open, queryFn: () => api<{ online: boolean; model: string | null; reason: string | null }>("/analyst/status"), refetchInterval: open ? 30000 : false });
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => end.current?.scrollIntoView({ behavior: "smooth" }), [turns]);
+  useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth" }); }, [turns]); // braces: never return the Promise
 
   const ask = useMutation({
     mutationFn: (history: Turn[]) => api<Reply>("/analyst/chat", { method: "POST", body: JSON.stringify({
@@ -72,7 +72,7 @@ export function Analyst() {
                     {t.trace.map((x, j) => <div key={j} className="mono"><span className={x.ok ? "ok" : "error"}>{x.ok ? "✓" : "✗"}</span> {x.tool}({JSON.stringify(x.args)})<div className="muted">{x.preview}</div></div>)}
                   </details>
                 )}
-                {t.run_ids && t.run_ids.length > 0 && <div className="small">{t.run_ids.map((r) => <a key={r} href={`#/runs/${r}`} className="tag">open run</a>)}</div>}
+                {t.run_ids && t.run_ids.length > 0 && <div className="small run-links">{t.run_ids.map((r, i) => <a key={r} href={`#/runs/${r}`} className="tag">open run {t.run_ids!.length > 1 ? i + 1 : ""}</a>)}</div>}
               </div>
             ))}
             {ask.isPending && <div className="turn assistant muted small">Analyzing your data…</div>}

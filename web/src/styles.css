@@ -286,9 +286,9 @@ a.stat:hover { background: var(--glass-hover); }
   border: 1px solid var(--line-2); border-radius: 999px; padding: 10px 18px; cursor: pointer; box-shadow: var(--hl), 0 10px 30px rgba(0, 0, 0, 0.5);
 }
 .analyst-fab:hover { background: rgba(60, 60, 66, 0.7); }
-.analyst { position: fixed; top: 14px; right: 14px; bottom: 14px; width: min(440px, 94vw); z-index: 45; border-radius: 22px; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; overflow: hidden; background: rgba(22, 22, 24, 0.78); }
+.analyst { position: fixed; top: 14px; right: 14px; bottom: 14px; width: min(440px, 94vw); z-index: 45; border-radius: 22px; display: flex; flex-direction: column; overflow: hidden; background: rgba(22, 22, 24, 0.78); }
 .analyst-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--line); }
-.analyst-body { overflow: auto; padding: 16px; display: grid; gap: 14px; align-content: start; }
+.analyst-body { flex: 1; min-height: 0; overflow: auto; padding: 16px; display: grid; gap: 14px; align-content: start; } /* conversation takes the space, with or without the offline notice */
 .analyst-input { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--line); }
 .analyst-input input { flex: 1; }
 .suggest { display: block; width: 100%; text-align: left; font: inherit; font-size: 13px; color: var(--ink); background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); border-radius: 11px; padding: 9px 12px; margin: 6px 0; cursor: pointer; }
@@ -420,3 +420,16 @@ table.queue td { vertical-align: middle; }
 .config { margin-bottom: 16px; display: grid; gap: 10px; }
 .cfg-block { display: grid; gap: 8px; }
 .cfg-scroll { max-height: 320px; overflow-y: auto; }
+
+/* error boundary + narrow windows: tables scroll sideways inside their card instead of breaking words */
+.guard { display: grid; gap: 8px; border-color: rgba(235, 98, 99, 0.45); }
+.table-wrap { overflow-x: auto; }
+.table-wrap td, .table-wrap th { overflow-wrap: normal; word-break: normal; }
+td.mono, td.small, td .pill, th { white-space: nowrap; }
+.topbar .search-btn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1000px) {
+  .shell { grid-template-columns: 180px minmax(0, 1fr); gap: 12px; padding: 10px; }
+  .prog-switch { max-width: 160px; }
+}
+
+.run-links { display: flex; flex-wrap: wrap; gap: 6px; }
