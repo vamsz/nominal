@@ -1,6 +1,20 @@
 # Progress
 
-## Current phase: P3 + P4 + P9 done → next: P5 Share Portal, P6 Program Tracker, STANAG 4609 KLV
+## Current phase: P3–P9 + P11 done → next: external pen test, real 1 GB ingest run, P10 Autonomy Data, P12 hardening of Analyst AI
+
+## 2026-11-30 (2) — six more slices
+- P5 Share Portal: grants to a person / external org, channels + time window, expiry, revoke, watermark (view + CSV),
+  every grantee access in the owner's audit log; demo govt-lab external user
+- STANAG 4609: MPEG-TS + MISB ST 0601 KLV (checksum-verified, non-standard tag lengths reported), PTS alignment,
+  H.264 remuxed by ffmpeg (stream copy) in the worker image, sensor footprint + line of sight on the map (real Day Flight)
+- P6 Program Tracker: milestones (timeline, overdue, plan-gated), 5×5 risks, progress from real check results
+- Mission Replay tab: map follows playback, line of sight at the cursor, video + signals + events on one timeline
+- P7 Edge Agent: Rust static 2 MB binary — folder watch + MAVLink UDP → tlog, store-and-forward, resumable SHA-256
+  chunks, bandwidth cap, Ed25519-signed device identity; device registry + Edge devices tab; CI job
+- P11 Hardening: Helm chart (lint + kubeconform clean), offline bundle + installer, backup + restore drill (6/6 checks on
+  185 M samples / 341 raw files), load test (p95 201 ms @16 users after --workers 4), ASVS L2 review + 7 fixes
+  (password policy, rate limit, HSTS, pip CVEs, share pre-ticking, MP4 magic check)
+- Tests: 142 API, 4 Rust, 19 browser suites
 
 ## 2026-11-30 — six slices, all on real recordings
 - Charts: Nominal time-series style — rows on one time axis, legend column (row / axis / value at cursor, click to

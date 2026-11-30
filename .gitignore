@@ -13,3 +13,4 @@ web/e2e-shots/
 web/test-results/
 web/playwright-report/
 web/public/cesium/
+backups/

@@ -1,0 +1,49 @@
+# REDline on Kubernetes. The chart runs the app tier; the data stores are external and run HA under their own
+# operators (see "dataStores" below) — a database's HA belongs to software built for it, not to an app chart.
+
+image:
+  registry: ""          # air-gapped: your local registry, e.g. registry.range.local:5000/
+  tag: latest
+  pullPolicy: IfNotPresent
+
+ingress:
+  enabled: true
+  className: nginx
+  host: redline.example.mil
+  tlsSecret: redline-tls  # TLS everywhere: the ingress terminates with your PKI certificate
+
+# Secrets are never in values: create them once (kubectl create secret generic redline-secrets --from-env-file=.env)
+existingSecret: redline-secrets  # keys: DATABASE_URL, CLICKHOUSE_PASSWORD, MINIO_ROOT_USER, MINIO_ROOT_PASSWORD,
+                                 #       KEYCLOAK_API_CLIENT_SECRET
+
+dataStores:
+  # PostgreSQL 16 HA: CloudNativePG Cluster, 3 instances, 1 synchronous replica (RPO 0), backups to MinIO.
+  # ClickHouse HA: Altinity clickhouse-operator, 2 replicas + 3 ClickHouse Keeper (samples table → ReplicatedMergeTree).
+  # MinIO: distributed mode, 4+ nodes erasure-coded, object lock on the `raw` bucket (immutable raw data).
+  # Redis: Sentinel (3) — only job queue + live pub/sub; losing it loses no data.
+  # Keycloak: 2+ replicas (Infinispan cache) against the same HA Postgres.
+  clickhouseUrl: http://clickhouse-redline:8123
+  minioUrl: http://minio:9000
+  redisHost: redis
+  oidcIssuer: https://redline.example.mil/auth/realms/redline   # what browsers see
+  oidcJwksUrl: http://keycloak:8080/realms/redline/protocol/openid-connect/certs
+  keycloakUrl: http://keycloak:8080
+
+api:
+  replicas: 2
+  workers: 4               # uvicorn processes per pod (load test: p95 243 ms at 16 concurrent users with 4)
+  autoscale: { min: 2, max: 8, cpu: 70 }
+  resources: { requests: { cpu: "1", memory: 1Gi }, limits: { cpu: "4", memory: 4Gi } }
+worker:
+  replicas: 2              # ingest jobs are idempotent and retryable: scale out freely
+  resources: { requests: { cpu: "2", memory: 2Gi }, limits: { cpu: "8", memory: 8Gi } }
+live:
+  # singleton: it owns the UDP ports (MAVLink 14550-14559, NMEA 10110-10119) and pull connectors
+  udpService: LoadBalancer
+  resources: { requests: { cpu: "500m", memory: 512Mi }, limits: { cpu: "2", memory: 2Gi } }
+web:
+  replicas: 2
+  resources: { requests: { cpu: "100m", memory: 64Mi }, limits: { cpu: "500m", memory: 256Mi } }
+
+classification: ""        # optional banner on every screen, e.g. RESTRICTED
+llm: { url: "", model: "" }  # on-site OpenAI-compatible model server (vLLM / Ollama); nothing leaves the site

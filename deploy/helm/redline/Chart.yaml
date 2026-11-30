@@ -1,0 +1,6 @@
+apiVersion: v2
+name: redline
+description: REDline hardware test & telemetry data platform (app tier). Data stores run HA via their operators.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

@@ -63,3 +63,7 @@ Pipeline on every file: ① checksum (duplicates skipped) → ② format from fi
 
 Unknown CSV → **Mapping Wizard** (time column + format, asset, column → name + unit, save as lab template).
 Asset QR labels: scan to link a run to the right vehicle / vessel.
+
+## Hardening (P11)
+- [x] Helm chart (app tier; HA data stores via operators) · [x] offline install bundle · [x] backup + monthly restore drill
+- [x] load test vs budgets · [x] OWASP ASVS L2 self-review + fixes (docs/security-review.md) · [ ] external pen test

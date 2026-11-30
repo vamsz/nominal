@@ -1,0 +1,48 @@
+{
+  "when": "2026-11-30T17:37:16+0530",
+  "host": "Windows-11-10.0.26300-SP0",
+  "cpus": 32,
+  "file": "px4_v6x_hexa_flight.ulg",
+  "file_mb": 4.3,
+  "channels": 2870,
+  "samples": 905901,
+  "ingest_s": 2.14,
+  "ingest_mb_per_s": 2.01,
+  "queries": 400,
+  "threads": 16,
+  "errors": 0,
+  "throughput_qps": 161.1,
+  "p95_ms": 201.2,
+  "budget_ms": 300,
+  "within_budget": true,
+  "by_zoom": {
+    "full run": {
+      "n": 100,
+      "p50_ms": 109.5,
+      "p95_ms": 201.2,
+      "p99_ms": 249.4,
+      "max_ms": 260.8
+    },
+    "10 %": {
+      "n": 100,
+      "p50_ms": 89.7,
+      "p95_ms": 210.8,
+      "p99_ms": 261.0,
+      "max_ms": 295.1
+    },
+    "1 %": {
+      "n": 100,
+      "p50_ms": 78.9,
+      "p95_ms": 164.9,
+      "p99_ms": 263.4,
+      "max_ms": 264.6
+    },
+    "0.1 %": {
+      "n": 100,
+      "p50_ms": 70.6,
+      "p95_ms": 180.1,
+      "p99_ms": 212.0,
+      "max_ms": 222.9
+    }
+  }
+}

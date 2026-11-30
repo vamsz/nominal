@@ -1,0 +1,100 @@
+{{- range $svc := list "api" "web" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $svc }}  # the web image's nginx proxies to http://api:8000
+  labels: {{- include "redline.labels" $ | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/name: redline-{{ $svc }} }
+  ports: [{ name: http, port: {{ if eq $svc "api" }}8000{{ else }}80{{ end }}, targetPort: http }]
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: redline-live-udp
+  labels: {{- include "redline.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.live.udpService }}
+  selector: { app.kubernetes.io/name: redline-live }
+  ports:
+    {{- range $p := until 10 }}
+    - { name: mav-{{ $p }}, port: {{ add 14550 $p }}, protocol: UDP }
+    - { name: nmea-{{ $p }}, port: {{ add 10110 $p }}, protocol: UDP }
+    {{- end }}
+---
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: redline
+  labels: {{- include "redline.labels" . | nindent 4 }}
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "0"          # multi-GB uploads stream straight through
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"    # live WebSockets
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  tls: [{ hosts: [{{ .Values.ingress.host | quote }}], secretName: {{ .Values.ingress.tlsSecret }} }]
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths: [{ path: /, pathType: Prefix, backend: { service: { name: web, port: { name: http } } } }]
+---
+{{- end }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: redline-api
+  labels: {{- include "redline.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: redline-api }
+  minReplicas: {{ .Values.api.autoscale.min }}
+  maxReplicas: {{ .Values.api.autoscale.max }}
+  metrics: [{ type: Resource, resource: { name: cpu, target: { type: Utilization, averageUtilization: {{ .Values.api.autoscale.cpu }} } } }]
+---
+{{- range $svc := list "api" "worker" "web" }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: redline-{{ $svc }}
+  labels: {{- include "redline.labels" $ | nindent 4 }}
+spec:
+  minAvailable: 1  # node drains / upgrades never take the service down
+  selector: { matchLabels: { app.kubernetes.io/name: redline-{{ $svc }} } }
+---
+{{- end }}
+# default deny inside the namespace; then only the paths REDline needs
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redline-default-deny
+  labels: {{- include "redline.labels" . | nindent 4 }}
+spec: { podSelector: {}, policyTypes: [Ingress] }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redline-web-from-ingress
+  labels: {{- include "redline.labels" . | nindent 4 }}
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: redline-web } }
+  ingress: [{ ports: [{ port: 80 }] }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redline-api-from-web
+  labels: {{- include "redline.labels" . | nindent 4 }}
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: redline-api } }
+  ingress: [{ from: [{ podSelector: { matchLabels: { app.kubernetes.io/name: redline-web } } }], ports: [{ port: 8000 }] }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redline-live-udp
+  labels: {{- include "redline.labels" . | nindent 4 }}
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: redline-live } }
+  ingress: [{ ports: [{ port: 14550, endPort: 14559, protocol: UDP }, { port: 10110, endPort: 10119, protocol: UDP }] }]

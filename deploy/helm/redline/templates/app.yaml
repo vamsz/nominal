@@ -1,0 +1,91 @@
+{{- $root := . -}}
+# ---------- migrations: once per install/upgrade, before new pods start (replicas never race on schema) ----------
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: redline-migrate-{{ .Release.Revision }}
+  labels: {{- include "redline.labels" . | nindent 4 }}
+  annotations: { "helm.sh/hook": "pre-install,pre-upgrade", "helm.sh/hook-delete-policy": before-hook-creation }
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      {{- include "redline.podSecurity" . | nindent 6 }}
+      containers:
+        - name: migrate
+          image: {{ include "redline.image" (dict "name" "api" "Values" .Values) }}
+          command: ["alembic", "upgrade", "head"]
+          env: {{- include "redline.env" . | nindent 12 }}
+          {{- include "redline.containerSecurity" . | nindent 10 }}
+---
+{{- range $svc := list "api" "worker" "live" }}
+{{- $v := index $root.Values $svc }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redline-{{ $svc }}
+  labels: {{- include "redline.labels" $root | nindent 4 }}
+    app.kubernetes.io/name: redline-{{ $svc }}
+spec:
+  replicas: {{ if eq $svc "live" }}1{{ else }}{{ $v.replicas }}{{ end }}
+  {{- if eq $svc "live" }}
+  strategy: { type: Recreate }  # one owner of the UDP ports and pull connectors at a time
+  {{- end }}
+  selector: { matchLabels: { app.kubernetes.io/name: redline-{{ $svc }} } }
+  template:
+    metadata: { labels: { app.kubernetes.io/name: redline-{{ $svc }}, app.kubernetes.io/part-of: redline } }
+    spec:
+      {{- include "redline.podSecurity" $root | nindent 6 }}
+      containers:
+        - name: {{ $svc }}
+          image: {{ include "redline.image" (dict "name" $svc "Values" $root.Values) }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          {{- if eq $svc "api" }}
+          command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "{{ $v.workers }}",
+                    "--proxy-headers", "--forwarded-allow-ips", "*", "--root-path", "/api"]
+          ports: [{ name: http, containerPort: 8000 }]
+          readinessProbe: { httpGet: { path: /health/ready, port: http }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /health, port: http }, periodSeconds: 10, failureThreshold: 6 }
+          {{- else if eq $svc "worker" }}
+          command: ["arq", "app.worker.WorkerSettings"]
+          {{- else }}
+          command: ["python", "-m", "app.liveagent"]
+          ports:
+            {{- range $p := until 10 }}
+            - { name: mav-{{ $p }}, containerPort: {{ add 14550 $p }}, protocol: UDP }
+            - { name: nmea-{{ $p }}, containerPort: {{ add 10110 $p }}, protocol: UDP }
+            {{- end }}
+          {{- end }}
+          env: {{- include "redline.env" $root | nindent 12 }}
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          {{- include "redline.containerSecurity" $root | nindent 10 }}
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]  # ingest temp files, ffmpeg remux
+      volumes: [{ name: tmp, emptyDir: { sizeLimit: 50Gi } }]
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redline-web
+  labels: {{- include "redline.labels" . | nindent 4 }}
+    app.kubernetes.io/name: redline-web
+spec:
+  replicas: {{ .Values.web.replicas }}
+  selector: { matchLabels: { app.kubernetes.io/name: redline-web } }
+  template:
+    metadata: { labels: { app.kubernetes.io/name: redline-web, app.kubernetes.io/part-of: redline } }
+    spec:
+      securityContext: { seccompProfile: { type: RuntimeDefault } }  # nginx master binds :80 then drops to nginx user
+      containers:
+        - name: web
+          image: {{ include "redline.image" (dict "name" "web" "Values" .Values) }}
+          ports: [{ name: http, containerPort: 80 }]
+          readinessProbe: { httpGet: { path: /, port: http } }
+          resources: {{- toYaml .Values.web.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL], add: [NET_BIND_SERVICE, CHOWN, SETUID, SETGID] }
+          volumeMounts: [{ name: cache, mountPath: /var/cache/nginx }, { name: run, mountPath: /var/run }]
+      volumes: [{ name: cache, emptyDir: {} }, { name: run, emptyDir: {} }]
