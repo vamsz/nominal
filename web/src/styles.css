@@ -653,3 +653,15 @@ main > .wb-panel { margin-bottom: 12px; }
 .ts-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ts-val { font-size: 11px; color: var(--ink-2); }
 @media (max-width: 1400px) { .panel-grid .ts-body { grid-template-columns: minmax(0, 1fr) 150px; } }
+.ts-rows { min-width: 0; padding: 4px 0 6px 4px; }
+.ts-rowplot { position: relative; }
+.ts-rowplot + .ts-rowplot { border-top: 1px solid var(--line); }
+.ts-tip { position: absolute; left: 0; top: 0; display: none; pointer-events: none; z-index: 5; background: var(--panel); border: 1px solid var(--line-2);
+  border-radius: 6px; padding: 5px 8px; font: 11px var(--mono); color: var(--ink); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); white-space: nowrap; }
+.ts-tip b { display: block; font-weight: 600; color: var(--ink-2); margin-bottom: 2px; }
+.ts-tip span { display: flex; align-items: center; gap: 6px; }
+.ts-tip i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.ts-group + .ts-group { margin-top: 10px; }
+.ts-row-title { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--ink-3); }
+.ts-row { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.add-chan input { width: 220px; padding: 4px 8px; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); }

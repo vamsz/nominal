@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { MutableRefObject, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 
 import { api } from "./auth";
@@ -37,55 +37,127 @@ const LEVEL_COLOR: Record<string, string> = { critical: "#e5484d", error: "#e548
 const css = (v: string) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 export type PlotEvent = { t: number; level: string; text: string };
 
-/** Nominal-style time series chart: step / mode strip and event markers above the plot, wall-clock x axis,
- * axis label in the series colour, legend column on the right (row · axis · channels with the value at the cursor). */
-export function Panel({ title, unit, lines, x, bands, onZoom, live, height = 220, caption, startEpoch, events }: {
-  title: string; unit?: string; lines: Line[]; x: [number, number]; bands?: Band[]; onZoom?: (r: [number, number]) => void; live?: boolean; height?: number; caption?: string;
-  startEpoch?: number | null; events?: PlotEvent[];
+export type Row = { title?: string; unit?: string; lines: Line[] };
+type ChartProps = {
+  title: string; unit?: string; lines?: Line[]; rows?: Row[]; x: [number, number]; bands?: Band[]; onZoom?: (r: [number, number]) => void;
+  live?: boolean; height?: number; caption?: string; startEpoch?: number | null; events?: PlotEvent[]; actions?: ReactNode;
+};
+
+/** Nominal-style time series chart: rows stacked on one shared time axis, step / mode strip and grouped event
+ * badges above the first row, wall-clock x axis on the last row, hover tooltip, and a legend column on the right
+ * (row · axis · channels with the value at the cursor; click to hide). */
+export function Panel({ title, unit, lines, rows, x, bands, onZoom, live, height, caption, startEpoch, events, actions }: ChartProps) {
+  const all: Row[] = rows ?? [{ unit, lines: lines ?? [] }];
+  const plots = useRef<(uPlot | null)[]>([]);
+  const vals = useRef<Record<string, HTMLSpanElement | null>>({});
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const colors = palette();
+  const rowH = height ?? (all.length > 1 ? 150 : 220);
+  let k = 0; // colour index runs across rows, fixed order
+  const colored = all.map((r) => r.lines.map(() => colors[k++ % 8]));
+
+  const toggle = (ri: number, li: number) => setHidden((h) => {
+    const id = `${ri}:${li}`, n = new Set(h);
+    if (n.has(id)) n.delete(id); else n.add(id);
+    plots.current[ri]?.setSeries(li + 1, { show: !n.has(id) });
+    return n;
+  });
+
+  return (
+    <section className="wb-panel ts-chart">
+      <header className="wb-panel-head"><span className="grip">⠿</span><span className="wb-panel-title">{title}</span>
+        {!rows && unit && <span className="muted small mono">{unit}</span>}{actions}</header>
+      {caption && <div className="chart-caption small">{caption}</div>}
+      <div className="ts-body">
+        <div className="ts-rows">
+          {all.map((r, ri) => (
+            <RowPlot key={ri} row={r} rowIdx={ri} colors={colored[ri]} x={x} height={rowH + (ri === 0 && (bands?.length || events?.length) ? 16 : 0) + (ri === all.length - 1 ? 42 : 0)}
+              first={ri === 0} last={ri === all.length - 1} bands={bands} events={ri === 0 ? events : undefined} live={live} startEpoch={startEpoch}
+              onZoom={onZoom} vals={vals} plots={plots} hidden={hidden} />
+          ))}
+        </div>
+        <aside className="ts-legend">
+          {all.map((r, ri) => (
+            <div key={ri} className="ts-group">
+              <div className="ts-row">Row {ri + 1}{r.title && <span className="ts-row-title"> · {r.title}</span>}</div>
+              <div className="ts-axis">Axis {ri}{r.unit ? ` · ${r.unit}` : ""}</div>
+              {r.lines.map((l, li) => (
+                <button key={l.label + li} className={`ts-item${hidden.has(`${ri}:${li}`) ? " off" : ""}`} onClick={() => toggle(ri, li)} title={hidden.has(`${ri}:${li}`) ? "Show" : "Hide"}>
+                  <span className="ts-sw" style={{ background: colored[ri][li] }} />
+                  <span className="ts-name">{l.label}</span>
+                  <span className="ts-val mono" ref={(e) => { vals.current[`${ri}:${li}`] = e; }} />
+                </button>
+              ))}
+            </div>
+          ))}
+        </aside>
+      </div>
+    </section>
+  );
+}
+
+const fmtV = (v: number) => (Math.abs(v) >= 1e5 ? v.toExponential(3) : String(+v.toPrecision(5)));
+
+/** Group events closer than ~28 px into one badge (Nominal shows "⚠ 4"), worst level wins the colour. */
+function clusterEvents(u: uPlot, evs: PlotEvent[], gap: number) {
+  const rank = (l: string) => (LEVEL_COLOR[l] ? (l === "warning" ? 1 : 2) : 0);
+  const out: { px: number; n: number; level: string }[] = [];
+  for (const e of [...evs].sort((a, b) => a.t - b.t)) {
+    const px = u.valToPos(e.t, "x", true);
+    if (px < u.bbox.left || px > u.bbox.left + u.bbox.width) continue;
+    const last = out[out.length - 1];
+    if (last && px - last.px < gap) { last.n++; if (rank(e.level) > rank(last.level)) last.level = e.level; continue; }
+    out.push({ px, n: 1, level: e.level });
+  }
+  return out;
+}
+
+function RowPlot({ row, rowIdx, colors, x, height, first, last, bands, events, live, startEpoch, onZoom, vals, plots, hidden }: {
+  row: Row; rowIdx: number; colors: string[]; x: [number, number]; height: number; first: boolean; last: boolean; bands?: Band[]; events?: PlotEvent[];
+  live?: boolean; startEpoch?: number | null; onZoom?: (r: [number, number]) => void;
+  vals: MutableRefObject<Record<string, HTMLSpanElement | null>>; plots: MutableRefObject<(uPlot | null)[]>; hidden: Set<string>;
 }) {
   const el = useRef<HTMLDivElement>(null);
-  const vals = useRef<(HTMLSpanElement | null)[]>([]);
+  const tip = useRef<HTMLDivElement>(null);
+  const over = useRef(false); // tooltip only on the row under the mouse; synced rows just move their cursor line
   const plot = useRef<uPlot | null>(null);
   const zoom = useRef(onZoom);
   zoom.current = onZoom;
   const bandsRef = useRef(bands);
   bandsRef.current = bands;
-  const xWin = useRef(x);
-  xWin.current = x;
   const evRef = useRef(events);
   evRef.current = events;
-  const [hidden, setHidden] = useState<Set<number>>(new Set());
+  const xWin = useRef(x);
+  xWin.current = x;
+  const lines = row.lines;
   const shape = lines.map((l) => l.label + (l.step ? "~" : "")).join("|");
-  const strip = !!(bands?.length || events?.length);
-  const colors = palette();
+  const strip = first && !!(bands?.length || events?.length);
 
   useEffect(() => {
     const dpr = devicePixelRatio;
     const t0 = live ? 0 : startEpoch ?? null; // live x is epoch s; recorded x is run-relative s -> wall clock when the run knows its start
     const wall = (v: number) => new Date((t0! + v) * 1000).toISOString();
     const xAxis: uPlot.Axis = {
-      ...AXIS, incrs: TIME_INCRS, space: 70,
+      ...AXIS, incrs: TIME_INCRS, space: 70, show: last, size: last ? 28 : 0,
       splits: t0 == null ? undefined : (_u, _i, min, max, incr) => { // ticks on round wall-clock times, like Nominal
         const out: number[] = [];
         for (let v = Math.ceil((t0 + min) / incr) * incr - t0; v <= max + 1e-9; v += incr) out.push(v);
         return out;
       },
       values: (_u, ticks, _i, _s, incr) => ticks.map((v) => t0 == null ? mmss(v) : wall(v).slice(11, incr < 1 ? 23 : 19)),
-      ...(t0 != null ? { label: `${wall(xWin.current[0]).slice(0, 10)} UTC`, labelSize: 14, labelGap: 0 } : {}),
+      ...(t0 != null && last ? { label: `${wall(xWin.current[0]).slice(0, 10)} UTC`, labelSize: 14, labelGap: 0 } : {}),
     };
-    const one = lines.length === 1;
     const u = new uPlot({
       width: el.current!.clientWidth, height,
-      padding: [strip ? 26 : 10, 12, 0, 0],
-      cursor: { sync: { key: live ? "live" : "run" }, drag: { x: !live, y: false, setScale: false }, points: { size: 6 } },
+      padding: [strip ? 26 : 8, 12, last ? 0 : 6, 0],
+      cursor: { sync: { key: live ? "live" : "run" }, drag: { x: !live, y: false, setScale: false }, points: { size: 6 }, y: false },
       scales: { x: { time: false, range: () => [xWin.current[0], xWin.current[1]] } },
       legend: { show: false },
-      axes: [{ ...xAxis, size: 28 },
-        { ...AXIS, size: 54, label: `Axis 0${unit ? ` - ${unit}` : ""}`, labelSize: 16, labelGap: 2, ...(one ? { stroke: colors[0] } : {}) }],
-      series: [{}, ...lines.map((l, i) => ({ label: l.label, stroke: colors[i % 8], width: 1.25, spanGaps: true,
+      axes: [xAxis, { ...AXIS, size: 54, label: `Axis ${rowIdx}${row.unit ? ` - ${row.unit}` : ""}`, labelSize: 16, labelGap: 2, ...(lines.length === 1 ? { stroke: colors[0] } : {}) }],
+      series: [{}, ...lines.map((l, i) => ({ label: l.label, stroke: colors[i], width: 1.25, spanGaps: true,
         ...(l.step ? { paths: uPlot.paths.stepped!({ align: 1 }) } : {}) }))],
       hooks: {
-        drawClear: [(u) => { // mode / step bands: faint fill behind the data
+        drawClear: [(u) => { // mode / step bands: faint fill behind the data, on every row
           const ctx = u.ctx, { top, height: h, left, width } = u.bbox;
           ctx.save();
           for (const b of bandsRef.current ?? []) {
@@ -94,14 +166,12 @@ export function Panel({ title, unit, lines, x, bands, onZoom, live, height = 220
           }
           ctx.restore();
         }],
-        draw: [(u) => { // the strip above the plot: labelled step boxes + event markers
-          if (!strip) return;
+        draw: [(u) => { // first row: labelled step boxes + grouped event badges above the plot; event lines on every row
           const ctx = u.ctx, { top, left, width, height: h } = u.bbox;
           const y = top - 22 * dpr, bh = 18 * dpr;
           ctx.save();
-          ctx.font = `${10 * dpr}px Geist Variable`; ctx.textBaseline = "middle"; ctx.textAlign = "left";
-          ctx.lineWidth = dpr;
-          for (const b of bandsRef.current ?? []) {
+          ctx.font = `${10 * dpr}px Geist Variable`; ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.lineWidth = dpr;
+          if (strip) for (const b of bandsRef.current ?? []) {
             const a = Math.max(left, u.valToPos(b.t0, "x", true)), z = Math.min(left + width, u.valToPos(b.t1, "x", true));
             if (z - a < 2) continue;
             ctx.fillStyle = css("--glass-2") || "#eee"; ctx.fillRect(a, y, z - a, bh);
@@ -112,30 +182,43 @@ export function Panel({ title, unit, lines, x, bands, onZoom, live, height = 220
               ctx.fillStyle = css("--ink-2") || "#555"; ctx.fillText(b.label, a + 6 * dpr, y + bh / 2); ctx.restore();
             }
           }
-          for (const e of evRef.current ?? []) {
-            const px = u.valToPos(e.t, "x", true);
-            if (px < left || px > left + width) continue;
-            const c = LEVEL_COLOR[e.level] ?? (css("--ink-3") || "#888");
-            ctx.strokeStyle = c + "88"; ctx.setLineDash([3 * dpr, 3 * dpr]);
-            ctx.beginPath(); ctx.moveTo(px, top); ctx.lineTo(px, top + h); ctx.stroke(); ctx.setLineDash([]);
-            ctx.fillStyle = css("--panel") || "#fff"; ctx.strokeStyle = c;
-            ctx.beginPath(); ctx.arc(px, y + bh / 2, 5 * dpr, 0, 7); ctx.fill(); ctx.stroke();
-            ctx.fillStyle = c; ctx.beginPath(); ctx.arc(px, y + bh / 2, 2 * dpr, 0, 7); ctx.fill();
+          if (strip) for (const c of clusterEvents(u, evRef.current ?? [], 30 * dpr)) {
+            const col = LEVEL_COLOR[c.level] ?? (css("--ink-3") || "#888");
+            ctx.strokeStyle = col + "88"; ctx.setLineDash([3 * dpr, 3 * dpr]);
+            ctx.beginPath(); ctx.moveTo(c.px, top); ctx.lineTo(c.px, top + h); ctx.stroke(); ctx.setLineDash([]);
+            const label = c.n > 1 ? String(c.n) : "", bw = (14 + (label ? ctx.measureText(label).width / dpr + 4 : 0)) * dpr;
+            ctx.fillStyle = css("--panel") || "#fff"; ctx.strokeStyle = col;
+            ctx.beginPath(); ctx.roundRect(c.px - 7 * dpr, y + 2 * dpr, bw, bh - 4 * dpr, 7 * dpr); ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.arc(c.px, y + bh / 2, 3.5 * dpr, 0, 7); ctx.stroke();
+            if (label) { ctx.fillStyle = col; ctx.fillText(label, c.px + 7 * dpr, y + bh / 2 + 0.5); }
           }
           ctx.restore();
         }],
         setCursor: [(u) => {
-          const idx = u.cursor.idx;
-          lines.forEach((_, i) => { // legend column shows the value under the cursor (nearest earlier real sample)
+          const idx = u.cursor.idx, left = u.cursor.left ?? -1;
+          const parts: string[] = [];
+          lines.forEach((_l, i) => { // legend column + tooltip show the value under the cursor (nearest earlier real sample)
             const d = u.data[i + 1] as (number | null)[];
             let j = idx ?? -1;
             while (j > 0 && d[j] == null) j--;
             const v = j >= 0 ? d[j] : null;
-            const span = vals.current[i];
-            if (span) span.textContent = v == null ? "" : Math.abs(v) >= 1e5 ? v.toExponential(3) : String(+v.toPrecision(5));
+            const span = vals.current[`${rowIdx}:${i}`];
+            if (span) span.textContent = v == null ? "" : fmtV(v);
+            if (v != null && u.series[i + 1].show) parts.push(`<i style="background:${colors[i]}"></i>${fmtV(v)}`);
           });
-          const left = u.cursor.left ?? -1; // the map + value table follow the plot cursor
-          if (left >= 0) window.dispatchEvent(new CustomEvent("redline:cursor", { detail: { t: u.posToVal(left, "x"), live: !!live } }));
+          const t = tip.current;
+          if (t) {
+            if (left < 0 || !parts.length || !over.current) t.style.display = "none";
+            else {
+              const tv = u.posToVal(left, "x");
+              const tt = live ? new Date(tv * 1000).toISOString().slice(11, 23) : startEpoch != null ? new Date((startEpoch + tv) * 1000).toISOString().slice(11, 23) : mmss(tv);
+              t.innerHTML = `<b>${tt}</b>${parts.map((p) => `<span>${p}</span>`).join("")}`;
+              t.style.display = "block";
+              const flip = left > u.over.clientWidth - 150;
+              t.style.transform = `translate(${u.over.offsetLeft + left + (flip ? -12 : 12)}px, ${u.over.offsetTop + 4}px) translateX(${flip ? "-100%" : "0"})`;
+            }
+          }
+          if (left >= 0 && first) window.dispatchEvent(new CustomEvent("redline:cursor", { detail: { t: u.posToVal(left, "x"), live: !!live } }));
         }],
         setSelect: [(u) => {
           if (u.select.width < 4) return;
@@ -146,49 +229,26 @@ export function Panel({ title, unit, lines, x, bands, onZoom, live, height = 220
       },
     }, [[], ...lines.map(() => [])] as unknown as uPlot.AlignedData, el.current!);
     plot.current = u;
-    if (!live) plotRegistry.add(u);
+    plots.current[rowIdx] = u;
+    lines.forEach((_, i) => { if (hidden.has(`${rowIdx}:${i}`)) u.setSeries(i + 1, { show: false }); });
+    if (!live && first) plotRegistry.add(u); // timeline seeks one row; cursor sync moves the others
     const ro = new ResizeObserver(() => plot.current?.setSize({ width: el.current!.clientWidth, height }));
     ro.observe(el.current!);
     return () => { ro.disconnect(); plotRegistry.delete(u); u.destroy(); };
-  }, [shape, live, height, strip, startEpoch, unit]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [shape, live, height, strip, startEpoch, row.unit, first, last, colors.join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { // data, also right after the plot is (re)built: bands / start time arriving later rebuild it
+  useEffect(() => { // data, also right after the plot is (re)built
     const u = plot.current;
     if (!u) return;
     const data = lines.length ? uPlot.join(lines.map((l) => [l.t, l.v] as uPlot.AlignedData)) : [[]];
     u.setData(data as uPlot.AlignedData, true); // x range comes from xWin (scale.range), y auto-fits
-  }, [lines, x, shape, live, height, strip, startEpoch, unit]);
+  }, [lines, x, shape, live, height, strip, startEpoch, row.unit, first, last]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const bandKey = `${bands?.length}|${events?.length}`;
   useEffect(() => { plot.current?.redraw(); }, [bandKey]);
 
-  const toggle = (i: number) => setHidden((h) => {
-    const n = new Set(h);
-    if (n.has(i)) n.delete(i); else n.add(i);
-    plot.current?.setSeries(i + 1, { show: !n.has(i) });
-    return n;
-  });
-
-  return (
-    <section className="wb-panel ts-chart">
-      <header className="wb-panel-head"><span className="grip">⠿</span><span className="wb-panel-title">{title}</span>{unit && <span className="muted small mono">{unit}</span>}</header>
-      {caption && <div className="chart-caption small">{caption}</div>}
-      <div className="ts-body">
-        <div ref={el} className="ts-plot" />
-        <aside className="ts-legend">
-          <div className="ts-row">Row 1</div>
-          <div className="ts-axis">Axis 0</div>
-          {lines.map((l, i) => (
-            <button key={l.label} className={`ts-item${hidden.has(i) ? " off" : ""}`} onClick={() => toggle(i)} title={hidden.has(i) ? "Show" : "Hide"}>
-              <span className="ts-sw" style={{ background: colors[i % 8] }} />
-              <span className="ts-name">{l.label}</span>
-              <span className="ts-val mono" ref={(e) => { vals.current[i] = e; }} />
-            </button>
-          ))}
-        </aside>
-      </div>
-    </section>
-  );
+  return <div className="ts-rowplot" onMouseEnter={() => { over.current = true; }} onMouseLeave={() => { over.current = false; if (tip.current) tip.current.style.display = "none"; }}>
+    <div ref={el} /><div ref={tip} className="ts-tip" /></div>;
 }
 
 // ---------- preset views: what the source software shows, resolved against the channels a run actually has ----------
@@ -284,8 +344,13 @@ export function envelope(s: Series): { t: number[]; v: number[] } {
   return { t, v };
 }
 
-export function ReportPanel({ runId, panel, range, bands, onZoom, startEpoch, events }: { runId: string; panel: ResolvedPanel; range: [number, number] | null; bands: Band[]; onZoom: (r: [number, number]) => void; startEpoch?: number | null; events?: PlotEvent[] }) {
-  const ids = panel.series.map((s) => s.chan.id);
+/** One preset panel, or several stacked as rows of one chart (Nominal "Pose / Orientation / Velocity"). */
+export function ReportPanel({ runId, panel, panels, title, range, bands, onZoom, startEpoch, events }: {
+  runId: string; panel?: ResolvedPanel; panels?: ResolvedPanel[]; title?: string; range: [number, number] | null; bands: Band[];
+  onZoom: (r: [number, number]) => void; startEpoch?: number | null; events?: PlotEvent[];
+}) {
+  const ps = panels ?? [panel!];
+  const ids = ps.flatMap((p) => p.series.map((s) => s.chan.id));
   const q = useQuery({
     queryKey: ["data", runId, ids, range],
     queryFn: () => {
@@ -295,15 +360,17 @@ export function ReportPanel({ runId, panel, range, bands, onZoom, startEpoch, ev
     },
     placeholderData: (prev) => prev,
   });
-  const lines = useMemo(() => panel.series.map((s) => {
+  const rows = useMemo(() => ps.map((pn) => ({ title: pn.title, unit: pn.unit, lines: pn.series.map((s) => {
     const d = q.data?.channels[s.chan.id];
     return { label: s.label, step: s.step, ...(d ? envelope(d) : { t: [], v: [] }) };
-  }), [q.data, panel]);
-  if (!q.data) return <div className="wb-panel skeleton" style={{ height: 300 }} />;
-  // Unzoomed: fit the panel's own data (PX4 logs boot-only topics for minutes before flight topics start).
-  const ts = lines.flatMap((l) => (l.t.length ? [l.t[0], l.t[l.t.length - 1]] : []));
+  }) })), [q.data, ps.map((p) => p.title).join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!q.data) return <div className="wb-panel skeleton" style={{ height: 120 + 150 * ps.length }} />;
+  // Unzoomed: fit the panels' own data (PX4 logs boot-only topics for minutes before flight topics start).
+  const ts = rows.flatMap((r) => r.lines.flatMap((l) => (l.t.length ? [l.t[0], l.t[l.t.length - 1]] : [])));
   const x: [number, number] = range || !ts.length ? [q.data.t0, q.data.t1] : [Math.min(...ts), Math.max(...ts)];
-  return <Panel title={panel.title} unit={panel.unit} lines={lines} x={x} bands={bands} onZoom={onZoom} startEpoch={startEpoch} events={events} />;
+  return panels
+    ? <Panel title={title ?? "Time series chart"} rows={rows} x={x} bands={bands} onZoom={onZoom} startEpoch={startEpoch} events={events} />
+    : <Panel title={ps[0].title} unit={ps[0].unit} lines={rows[0].lines} x={x} bands={bands} onZoom={onZoom} startEpoch={startEpoch} events={events} />;
 }
 
 /** Flight-report panels for a run + its flight-mode bands (PX4 nav_state). The workbook lays them out in tabs. */

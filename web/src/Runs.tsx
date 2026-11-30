@@ -301,7 +301,12 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
                 <ValueTable runId={r.id} chans={valueChans} cursor={cursor} />
               </PanelFrame>}
             </div>
-            {(report.groups.find((g) => g.g === "Motion")?.items ?? []).map((p) => <ReportPanel key={p.title} runId={r.id} panel={p} range={range} bands={allBands} onZoom={setRange} startEpoch={startEpoch} events={r.events} />)}
+            {(() => { // Nominal-style overview: the key signals stacked as rows on one time axis
+              const motion = report.groups.find((g) => g.g === "Motion")?.items ?? [];
+              const att = (report.groups.find((g) => g.g === "Attitude & control")?.items ?? []).filter((p) => / angle$|^Attitude$/.test(p.title));
+              const rows = [...motion, ...att].slice(0, 5);
+              return rows.length ? <ReportPanel runId={r.id} panels={rows} title="Time series chart" range={range} bands={allBands} onZoom={setRange} startEpoch={startEpoch} events={r.events} /> : null;
+            })()}
             <PanelFrame title="Logs"><LogsPanel events={r.events} onSeek={setCursorState} /></PanelFrame>
           </>}
           {r && report.groups.filter((g) => g.g === tab).map(({ g, items }) => (
@@ -312,16 +317,16 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
           {tab === "channels" && <div className="charts">
             {compareId && other.data && <div className="legend-bar small"><span className="sw a" /> {r?.name} <span className="sw b" /> {other.data.name}</div>}
             {!selected.length && <p className="glass card muted">Tick channels on the left to plot them here. Drag on a chart to zoom; every chart follows.</p>}
-            {selected.map((cid) => {
-              const s = a.data?.channels[cid];
-              const bid = bByName[byId[cid]?.name];
-              return s && byId[cid] ? (
-                <Panel key={cid} title={byId[cid].name} unit={byId[cid].unit} x={[a.data!.t0, a.data!.t1]} onZoom={setRange} bands={stepBands(execs.data)}
-                  startEpoch={startEpoch} events={r?.events} height={200}
-                  lines={[{ label: compareId ? r?.name ?? "A" : byId[cid].name, ...envelope(s) },
-                    ...(bid && b.data?.channels[bid] ? [{ label: other.data?.name ?? "B", ...envelope(b.data.channels[bid]) }] : [])]} />
-              ) : null;
-            })}
+            {selected.length > 0 && a.data && (
+              <Panel title="Time series chart" actions={<AddChannel chans={chans} onAdd={(cid) => { if (!selected.includes(cid)) toggle(cid); }} />} x={[a.data.t0, a.data.t1]} onZoom={setRange} bands={stepBands(execs.data)} startEpoch={startEpoch} events={r?.events}
+                height={selected.length > 3 ? 110 : 150}
+                rows={selected.filter((cid) => a.data!.channels[cid] && byId[cid]).map((cid) => {
+                  const bid = bByName[byId[cid].name];
+                  const sb = bid ? b.data?.channels[bid] : undefined;
+                  return { title: byId[cid].name, unit: byId[cid].unit, lines: [{ label: compareId ? r?.name ?? "A" : byId[cid].name, ...envelope(a.data!.channels[cid]) },
+                    ...(sb ? [{ label: other.data?.name ?? "B", ...envelope(sb) }] : [])] };
+                })} />
+            )}
           </div>}
           {tab === "checks" && r && <>
             <ProcedurePanel runId={r.id} programId={r.program_id} live={false} canWrite={canWriteFor(r.program_id)} />
@@ -341,6 +346,19 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
       </div>
       {r?.duration_s ? <Timeline duration={r.duration_s} range={range} cursor={cursor} setCursor={setCursor} events={r.events} startUtc={r.started_at_utc} onRange={setRange} /> : null}
     </div>
+  );
+}
+
+/** Nominal's "+" on a chart: type a channel name (native datalist search) to add it as a new row. */
+function AddChannel({ chans, onAdd }: { chans: Chan[]; onAdd: (id: string) => void }) {
+  const [v, setV] = useState("");
+  const add = (name: string) => { const c = chans.find((x) => x.name === name); if (c) { onAdd(c.id); setV(""); } };
+  return (
+    <span className="add-chan">
+      <input list="add-chan-list" value={v} placeholder="+ Add channel" aria-label="Add channel"
+        onChange={(e) => { setV(e.target.value); add(e.target.value); }} onKeyDown={(e) => { if (e.key === "Enter") add(v); }} />
+      <datalist id="add-chan-list">{chans.slice(0, 3000).map((c) => <option key={c.id} value={c.name} />)}</datalist>
+    </span>
   );
 }
 

@@ -35,6 +35,18 @@ test("flight report + live ops: replay a real flight live, push feed, stop & sav
   await expect(roll.locator(".u-axis").first()).toBeVisible(); // wall-clock axis, Nominal style
   await page.getByRole("tab", { name: "Sensors" }).click();
   await expect(page.locator(".ts-chart", { hasText: "Raw acceleration" })).toBeVisible();
+  // Nominal-style overview chart: several rows on one time axis, hover tooltip
+  await page.getByRole("tab", { name: "Overview" }).click();
+  const ts = page.locator(".ts-chart", { hasText: "Time series chart" });
+  await expect(ts.locator(".ts-rowplot")).not.toHaveCount(1);
+  await expect(ts.locator(".ts-legend")).toContainText("Row 2");
+  await ts.locator(".u-over").first().hover({ position: { x: 200, y: 40 } });
+  await expect(ts.locator(".ts-tip").first()).toBeVisible();
+  // "+ Add channel" adds a row to the Channels chart
+  await page.getByRole("tab", { name: "Channels", exact: true }).click();
+  const before = await page.locator(".ts-rowplot").count();
+  await page.getByLabel("Add channel").fill("vehicle_attitude.roll_deg");
+  await expect(page.locator(".ts-rowplot")).toHaveCount(before + 1);
   await expectNoHorizontalScroll(page);
   await shot(page, "flight-report");
   await page.getByRole("tab", { name: "Channels" }).click();
