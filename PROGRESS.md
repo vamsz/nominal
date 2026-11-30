@@ -1,7 +1,21 @@
 # Progress
 
-## Current phase: P3–P12 done on `main` (three feature branches merged 2026-11-30) → next: single-file parallel ULog parse, external CERT-In pen test, ROS2 bags
+## Current phase: P3–P12 done on `main` (three feature branches merged 2026-11-30) → next: scoped limits + windowed rate (review findings 1, 3), TLS + encryption at rest (4, 5)
 
+
+## 2026-12-01 — Architecture review, product manual, AI Analyst model
+- **Docs (`docs/`)**: Nominal-style manual. 26 pages: getting started; guides for data, test, live/edge, domain apps,
+  collaboration, admin; glossary; file formats; API; system overview. Every claim checked against the code.
+- **Architecture review** (`docs/architecture/review-2026-12.md`): 16 findings ranked. Open, in order:
+  1 limits apply to every run/whole run (Critical), 3 raw-slope rate checks, 4 no TLS on single-server install,
+  5 no encryption at rest, 6 non-resumable browser upload, 16 no ClickHouse codecs (-41 % storage measured),
+  8 single 1 GB file 2.1 min, 9 program page 17 tabs, 11 duration variants, 14/15 small UX.
+- **AI Analyst**: root cause of wrong answers was Ollama's silent 2,048-token prompt truncation (now detected, 503).
+  Default qwen3:8b (12k context on 8 GB GPU, reasoning off, 1,200-token output cap). Optional Claude provider
+  (claude-opus-5-5) behind two gates: site ANTHROPIC_API_KEY + Org Admin switch (migration 0017), audited.
+  Nominal does not publish Analyst's model.
+- Tests: API 195 passed / 1 skipped; browser 21/21.
+- Next: finding 1 (scoped limits) + finding 3 (windowed rate), then TLS + encryption at rest.
 
 ## 2026-11-30 (4) — Real 1 GB ULog ingest benchmark + Connect status
 - `deploy/bench_ulog.py`: 4 genuine PX4 Flight Review logs (2 h VTOL/quad flights, 4 airframes, SHA-256 pinned in

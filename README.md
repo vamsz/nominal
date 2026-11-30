@@ -2,6 +2,9 @@
 
 Sovereign, air-gapped test & telemetry data platform for defense hardware teams.
 
+**Documentation:** [docs/README.md](docs/README.md): getting started, guides for every application, glossary,
+file formats, API reference, and the [architecture review](docs/architecture/review-2026-12.md).
+
 ## Layout
 - `api/` — FastAPI + SQLAlchemy + Alembic (Python 3.12)
 - `web/` — React + TypeScript + Vite (glass UI)

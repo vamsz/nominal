@@ -35,4 +35,4 @@ and a live AIS feed kept writing during the export — fixed by verifying agains
 | Plot query, any zoom, 16 concurrent users | < 300 ms | **p95 201 ms**, p99 263 ms, 161 q/s, 0 errors (`docs/loadtest-results.json`) |
 | Same, before `--workers 4` | | p95 457 ms ❌ — one Python process; fixed |
 | Single user | | p95 50 ms |
-| Ingest 1 GB ULog | < 2 min on 8 cores | Not yet measured on a real 1 GB log. Real 4.3 MB / 2 870 channels / 906 k samples: 1.5 s in the worker, of which parsing 0.18 s (~9 M samples/s); the rest is per-channel cataloguing. Extrapolated from component rates (parse ~9 M/s, ClickHouse ~2.8 M rows/s) a 1 GB log is ~100 s — to be confirmed with a real large flight log. |
+| Ingest 1 GB ULog | < 2 min on 8 cores | **89.1 s** for 4 real PX4 Flight Review logs together (1,249 MB, 285 M samples, worker capped at 8 CPUs; `deploy/bench_ulog.py`, `docs/bench-ulog-1gb.json`). One 314 MB log alone: 40.5 s on one core, so a single 1 GB file is ~2.1 min until ULog topics parse in parallel. |
