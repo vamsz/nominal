@@ -254,7 +254,8 @@ export function RunView({ id, canWriteFor, me }: { id: string; canWriteFor: (pro
     return () => window.removeEventListener("keydown", on);
   }, [r?.duration_s]);
 
-  const TABS: [string, string][] = [["overview", "Overview"], ...(r && hasThrust(r, chans) ? [["static", "Static fire"] as [string, string]] : []),
+  const TABS: [string, string][] = [["overview", "Overview"], ...(hasTracks ? [["replay", "Replay"] as [string, string]] : []),
+    ...(r && hasThrust(r, chans) ? [["static", "Static fire"] as [string, string]] : []),
     ...report.groups.map((g) => [g.g, g.g] as [string, string]), ["channels", "Channels"], ["checks", "Checks & events"], ["config", "Config"], ["details", "Details"]];
   const pick = (cid: string) => { toggle(cid); setTab("channels"); };
 
@@ -344,6 +345,23 @@ export function RunView({ id, canWriteFor, me }: { id: string; canWriteFor: (pro
             )}
           </div>}
           {tab === "static" && r && <StaticFireTab run={r} />}
+          {tab === "replay" && r && <>
+            {/* Mission replay: map rides with the vehicle, video + key signals + events on the one timeline below */}
+            <div className="replay-grid">
+              <TrackMap runIds={[r.id]} height={460} follow />
+              <div className="replay-side">
+                {(videos.data ?? []).slice(0, 1).map((v) => <VideoPanel key={v.index} runId={r.id} v={v} cursor={cursor} canWrite={canWriteFor(r.program_id)} controls={!r.duration_s} />)}
+                {valueChans.length > 0 && <PanelFrame title="Value table" actions={<span className="muted small mono">{clock(cursor, r.started_at_utc)}</span>}>
+                  <ValueTable runId={r.id} chans={valueChans.slice(0, videos.data?.length ? 4 : 8)} cursor={cursor} />
+                </PanelFrame>}
+              </div>
+            </div>
+            {(() => {
+              const keyRows = report.panels.filter((p) => p.group === "Motion" || p.group === "Attitude & control").slice(0, 3);
+              return keyRows.length ? <ReportPanel runId={r.id} panels={keyRows} title="Key signals" range={range} bands={allBands} onZoom={setRange} startEpoch={startEpoch} events={r.events} /> : null;
+            })()}
+            <PanelFrame title="Events"><LogsPanel events={r.events} onSeek={setCursorState} /></PanelFrame>
+          </>}
           {tab === "checks" && r && <>
             <ProcedurePanel runId={r.id} programId={r.program_id} live={false} canWrite={canWriteFor(r.program_id)} />
             <ChecksAndEvents run={r} canWrite={canWriteFor(r.program_id)} onFocus={focus} />

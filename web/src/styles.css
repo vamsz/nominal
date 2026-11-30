@@ -724,3 +724,10 @@ main > .wb-panel { margin-bottom: 12px; }
 .tr-cell.lo { background: var(--good-bg); color: var(--good); }
 .tr-cell.md { background: var(--warn-bg); color: var(--warn); }
 .tr-cell.hi { background: var(--fail-bg); color: var(--fail); }
+
+/* mission replay */
+.replay-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 10px; margin-bottom: 10px; align-items: start; }
+.replay-grid .map-card { margin: 0; }
+.replay-side { display: grid; gap: 10px; min-width: 0; }
+.replay-side .wb-panel { margin: 0; }
+@media (max-width: 1250px) { .replay-grid { grid-template-columns: minmax(0, 1fr); } }

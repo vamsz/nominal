@@ -10,7 +10,7 @@ Status of the original phases lives in `PROGRESS.md`.
 - [x] **Static Fire**: pressure transducer + thrust curves, redlines, impulse / burn time, PSD ringing, motor-to-motor
 - [x] **GSQR Trial Tracker / Requirement Verification Matrix**: GSQR/QR parameter → test → result → evidence
 - [ ] **Flight Test Cards**: printable / tablet cards per sortie (points, limits, abort criteria) linked to data
-- [ ] **Mission Replay**: 3D path + sensor cone + video + plots on one scrubbable timeline
+- [x] **Mission Replay**: 3D path (camera follows) + sensor line of sight + video + plots on one scrubbable timeline
 - [ ] **FRACAS**: failure → root cause → fix → retest → close, linked to data
 - [x] **Config Tracker**: hardware / firmware / parameters per run, in-flight changes, diff vs any run or the previous run on the vehicle
 - [ ] **Calibration Manager**: certificates + expiry; blocks tests on expired sensors

@@ -158,7 +158,7 @@ function RowPlot({ row, rowIdx, colors, x, height, first, last, bands, events, l
       scales: { x: { time: false, range: () => [xWin.current[0], xWin.current[1]] }, ...(yLog ? { y: { distr: 3 } } : {}) },
       legend: { show: false },
       axes: [xAxis, { ...AXIS, size: 54, label: `Axis ${rowIdx}${row.unit ? ` - ${row.unit}` : ""}`, labelSize: 16, labelGap: 2, ...(lines.length === 1 ? { stroke: colors[0] } : {}) }],
-      series: [{}, ...lines.map((l, i) => ({ label: l.label, stroke: colors[i], width: 1.25, spanGaps: true,
+      series: [{}, ...lines.map((l, i) => ({ label: l.label, stroke: colors[i], width: 1.25, spanGaps: false,
         ...(l.step ? { paths: uPlot.paths.stepped!({ align: 1 }) } : {}) }))],
       hooks: {
         drawClear: [(u) => { // mode / step bands: faint fill behind the data, on every row
@@ -348,10 +348,14 @@ export function modeBands(t: number[], v: number[]): Band[] {
 type Series = { t: number[]; min: number[]; max: number[] };
 type DataResp = { t0: number; t1: number; channels: Record<string, Series> };
 
-/** Min/max buckets → one line that keeps every spike (min then max per bucket). */
-export function envelope(s: Series): { t: number[]; v: number[] } {
-  const t: number[] = [], v: number[] = [];
+/** Min/max buckets → one line that keeps every spike (min then max per bucket). A stretch with no samples (receiver
+ * without a fix, logger paused) stays a visible gap instead of a straight line drawn across it. */
+export function envelope(s: Series): { t: number[]; v: (number | null)[] } {
+  const t: number[] = [], v: (number | null)[] = [];
+  const dts = s.t.slice(1).map((x, i) => x - s.t[i]).sort((a, b) => a - b);
+  const gap = dts.length > 4 ? Math.max(20 * dts[Math.floor(dts.length / 2)], 1) : Infinity;
   for (let i = 0; i < s.t.length; i++) {
+    if (i > 0 && s.t[i] - s.t[i - 1] > gap) { t.push(s.t[i - 1] + 1e-3); v.push(null); }
     t.push(s.t[i]); v.push(s.min[i]);
     if (s.max[i] !== s.min[i]) { t.push(s.t[i] + 1e-6); v.push(s.max[i]); }
   }

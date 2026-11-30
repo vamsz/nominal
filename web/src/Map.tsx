@@ -29,7 +29,7 @@ function at(tr: Track, t: number): [number, number, number] | null {
 }
 
 /** 3D map of every track in the given runs (recorded or live). Offline globe; follows the plot cursor. */
-export function TrackMap({ runIds, live, windowS, height = 360 }: { runIds: string[]; live?: boolean; windowS?: number; height?: number }) {
+export function TrackMap({ runIds, live, windowS, height = 360, follow }: { runIds: string[]; live?: boolean; windowS?: number; height?: number; follow?: boolean }) {
   const el = useRef<HTMLDivElement>(null);
   const viewer = useRef<import("@cesium/engine").CesiumWidget | null>(null);
   const C = useRef<Cesium | null>(null);
@@ -139,6 +139,17 @@ export function TrackMap({ runIds, live, windowS, height = 360 }: { runIds: stri
       const p = all.map((tr) => at(tr, live ? t - tr.t0 : t)).find(Boolean);
       marker.show = !!p;
       if (p) marker.position = new Cs.ConstantPositionProperty(Cs.Cartesian3.fromDegrees(p[0], p[1], p[2]));
+      if (follow && p) { // mission replay: the camera rides along, keeping its heading / tilt / distance
+        const cam = v.camera;
+        const range = Math.max(150, Math.min(20_000, Cs.Cartesian3.distance(cam.positionWC, Cs.Cartesian3.fromDegrees(p[0], p[1], p[2]))));
+        cam.lookAt(Cs.Cartesian3.fromDegrees(p[0], p[1], p[2]), new Cs.HeadingPitchRange(cam.heading, Math.min(-0.25, cam.pitch), range));
+      }
+      const fps = data.flatMap((d) => d.footprints ?? []); // sensor line of sight at this moment (STANAG 4609)
+      const near = fps.reduce<(typeof fps)[number] | null>((b, f) => (Math.abs(f.t - t) < 5 && (!b || Math.abs(f.t - t) < Math.abs(b.t - t)) ? f : b), null);
+      const los = v.entities.getById("los-now") ?? v.entities.add({ id: "los-now", polyline: { positions: [], width: 3, material: Cs.Color.fromCssColorString("#ec4647") } });
+      los.show = !!near;
+      if (near && los.polyline) los.polyline.positions = new Cs.ConstantProperty(Cs.Cartesian3.fromDegreesArrayHeights(
+        [near.platform[1], near.platform[0], near.platform[2], near.center[1], near.center[0], near.center[2]]));
       v.scene.requestRender();
     };
     window.addEventListener("redline:cursor", onCursor);
