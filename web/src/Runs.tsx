@@ -4,7 +4,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { DragEvent, FormEvent, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, oidc } from "./auth";
-import { ago, Asset, Chan, fmtBytes, fmtDur, go, Run, toast } from "./lib";
+import { ago, Asset, Chan, fmtBytes, fmtDur, go, Me, Run, toast } from "./lib";
 import { limitText } from "./Plans";
 import { TrackMap, useHasTracks } from "./Map";
 import { ProcedurePanel, stepBands, useExecutions } from "./Procedures";
@@ -12,6 +12,7 @@ import { RunSummary } from "./Summary";
 import { ConfigPanel } from "./Config";
 import { Icon } from "./Icons";
 import { hasThrust, StaticFireTab } from "./StaticFire";
+import { ShareButton } from "./Share";
 import { useVideos, VideoAttach, VideoPanel } from "./Video";
 import { Mapping, MappingWizard, needsMapping, Preview } from "./Wizard";
 import { envelope, Panel, ReportPanel, seekPlots, useReport } from "./Views";
@@ -158,7 +159,7 @@ function useRunData(runId: string | undefined, ids: string[], range: [number, nu
   });
 }
 
-export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (programId: string) => boolean }) {
+export function RunView({ id, canWriteFor, me }: { id: string; canWriteFor: (programId: string) => boolean; me?: Me }) {
   const run = useQuery({ queryKey: ["run", id], queryFn: () => api<RunDetail>(`/runs/${id}`) });
   const program = useQuery({ queryKey: ["program", run.data?.program_id], enabled: !!run.data, queryFn: () => api<{ name: string }>(`/programs/${run.data!.program_id}`) });
   const siblings = useQuery({ queryKey: ["runs", run.data?.program_id], enabled: !!run.data, queryFn: () => api<Run[]>(`/programs/${run.data!.program_id}/runs`) });
@@ -267,6 +268,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
           <h2>{r?.name}</h2>
           <span className="muted mono small">{r && `${fmtDur(r.duration_s)} · ${chans.length} channels · ${r.format} · sha256 ${r.sha256.slice(0, 10)}…`}</span>
           <div className="head-actions">
+            {r?.status === "ready" && <ShareButton runId={id} programId={r.program_id} me={me} chans={chans} range={range} />}
             {r?.status === "live" && <a className="btn small" href={`#/live/${r.id}`}>● Watch live</a>}
             <select value="" onChange={(e) => applyWb(e.target.value)} title="Apply a saved channel set">
               <option value="">Workbook…</option>

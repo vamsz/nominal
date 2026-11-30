@@ -41,6 +41,11 @@
         },
         {
           "name": "demo"
+        },
+        {
+          "name": "govt-lab",
+          "path": "/orgs/govt-lab",
+          "subGroups": []
         }
       ]
     }
@@ -243,6 +248,27 @@
         {
           "type": "password",
           "value": "demo-analyst",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "govt",
+      "email": "officer@govt-lab.in",
+      "firstName": "Quality",
+      "lastName": "Officer",
+      "enabled": true,
+      "emailVerified": true,
+      "groups": [
+        "/orgs/govt-lab"
+      ],
+      "realmRoles": [
+        "external_viewer"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "demo-govt",
           "temporary": false
         }
       ]

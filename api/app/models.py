@@ -384,3 +384,25 @@ class Icd(Base):
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (UniqueConstraint("program_id", "name"),)
+
+
+class Share(Base):
+    """Share Portal grant: one run (or part of it) to someone outside the program — a person (email) or a whole
+    external org — limited to listed channels and a time window, until it expires or is revoked."""
+
+    __tablename__ = "shares"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)  # owner org
+    program_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("programs.id"), index=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"), index=True)
+    grantee_email: Mapped[str | None] = mapped_column(String(320), index=True, nullable=True)
+    grantee_org: Mapped[str | None] = mapped_column(String(100), index=True, nullable=True)
+    channels: Mapped[list] = mapped_column(JSON)  # channel names; never empty
+    t0_s: Mapped[float | None] = mapped_column(nullable=True)  # window, s from run start
+    t1_s: Mapped[float | None] = mapped_column(nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    access_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

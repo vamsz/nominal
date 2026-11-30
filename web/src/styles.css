@@ -699,3 +699,10 @@ main > .wb-panel { margin-bottom: 12px; }
 .sf-checks { display: grid; gap: 10px; padding: 12px; }
 .sf-cmp-pick { display: flex; flex-wrap: wrap; gap: 14px; padding: 10px 12px; }
 .tmats { margin: 0; padding: 12px; max-height: 360px; overflow: auto; font: 11px var(--mono); color: var(--ink-2); white-space: pre-wrap; }
+
+/* share portal */
+.share-chans { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 4px 14px; }
+.share-chans label { display: flex; gap: 6px; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.watermarked { position: relative; }
+.watermarked::after { content: attr(data-watermark); position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+  font: 600 22px var(--mono); color: var(--ink); opacity: 0.07; transform: rotate(-12deg); white-space: nowrap; }

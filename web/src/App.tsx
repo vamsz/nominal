@@ -1,3 +1,4 @@
+import { SharedWithMe } from "./Share";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 
@@ -190,6 +191,7 @@ function Shell() {
           <RailLink to="live" icon="live" label="Live" />
           <RailLink to="programs" icon="programs" label="Programs" />
           <RailLink to="assets" icon="assets" label="Assets & fleet" />
+          <RailLink to="shared" icon="share" label="Shared with me" />
           {isAdmin && <>
             <span className="rail-sep" />
             <RailLink to="people" icon="people" label="People" />
@@ -205,7 +207,8 @@ function Shell() {
         {page === "programs" && !id && <Programs me={me.data} programs={programs.data} loading={programs.isLoading} />}
         {page === "programs" && id && <ProgramDetail id={id} tab={sub} me={me.data} />}
         {page === "plans" && id && <PlanView id={id} me={me.data} />}
-        {page === "runs" && id && <RunView id={id} canWriteFor={canWriteFor} />}
+        {page === "runs" && id && <RunView id={id} canWriteFor={canWriteFor} me={me.data} />}
+        {page === "shared" && <SharedWithMe id={id} />}
         {page === "assets" && <Assets me={me.data} />}
         {page === "import" && <Import />}
         {page === "live" && !id && <LiveOps />}
@@ -213,7 +216,7 @@ function Shell() {
         {page === "people" && isAdmin && <People />}
         {page === "audit" && isAdmin && <AuditLog />}
         {page === "system" && isAdmin && <System />}
-        {page && !["import", "live", "programs", "runs", "plans", "assets", "people", "audit", "system"].includes(page) && (
+        {page && !["import", "live", "programs", "runs", "plans", "assets", "people", "audit", "system", "shared"].includes(page) && (
           <div className="empty glass card"><h2>Not found</h2><p className="muted">No page at #/{route.join("/")}. <a href="#/">Go home</a></p></div>
         )}
         </Guard>

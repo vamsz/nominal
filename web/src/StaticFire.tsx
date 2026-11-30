@@ -17,10 +17,10 @@ type SF = { run: string; sha256: string; thrust_channel: string; metrics: Metric
   pressure: { channel: string; unit: string; run: string; aligned_by: string; peak: number | null; avg: number | null; curve: Curve } | null };
 type Cmp = { run_id: string; run: string; metrics: Metrics; curve: Curve }[];
 
-const THRUSTY = /thrust|load|force/i;
-/** A run gets the Static fire tab when it carries a thrust-like channel (by name or force unit) or is a RASP curve. */
+/** A run gets the Static fire tab when a channel is measured in force units, or it is a RASP curve. Names alone
+ * mislead: PX4 logs "cpuload" and unitless "vehicle_thrust_setpoint"; "kn" is knots, not kN. */
 export const hasThrust = (run: Run, chans: Chan[]) =>
-  run.format === "rasp" || chans.some((c) => THRUSTY.test(c.name) || ["N", "kN", "lbf", "kgf"].includes(c.unit)); // "kn" is knots, not kN
+  run.format === "rasp" || chans.some((c) => ["N", "kN", "lbf", "kgf"].includes(c.unit));
 
 const f = (v: number | null | undefined, d = 1, u = "") => (v == null ? "—" : `${v.toFixed(d)}${u ? ` ${u}` : ""}`);
 
