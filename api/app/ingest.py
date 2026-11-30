@@ -37,9 +37,6 @@ def store_run(db: Session, *, org_id: uuid.UUID, program_id: uuid.UUID, user_id:
         elif tpl := csvmap.match_template(db, org_id, program_id, head):
             meta["csv_mapping"], meta["csv_template"] = tpl.mapping, tpl.name
         fmt = "csv" if csv_mapping else fmt
-    if fmt == "ch10":
-        raise IngestError(415, "IRIG 106 Chapter 10 recognised (sync 0xEB25); its 1553 / ARINC 429 decoder "
-                               "is on the roadmap")
     if fmt is None:
         raise IngestError(415, f"unsupported file type; supported: {', '.join(sorted(parsers.FORMATS))}")
     if fmt in parsers.NEEDS_DBC and not dbc_bytes:

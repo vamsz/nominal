@@ -296,6 +296,11 @@ export const PX4_PANELS: PanelDef[] = [
   { title: "Altitude (GPS)", unit: "m", series: [["gps.alt_m", "GPS altitude"]] },
   { title: "Camera acceleration", unit: "m/s²", series: [["accl.x_ms2", "X"], ["accl.y_ms2", "Y"], ["accl.z_ms2", "Z"]] },
   { title: "Camera rotation rate", unit: "rad/s", series: [["gyro.x_rads", "X"], ["gyro.y_rads", "Y"], ["gyro.z_rads", "Z"]] },
+  // IRIG 106 Chapter 10 · ARINC 429 air data / inertial (standard labels; SDI 0 = first computer)
+  { title: "Altitude (ARINC 429)", unit: "ft", series: [["429.L203.sdi0.pressure_altitude", "Pressure altitude"], ["429.L204.sdi0.baro_corrected_altitude", "Baro-corrected altitude"]] },
+  { title: "Attitude (ARINC 429)", unit: "deg", series: [["429.L324.sdi0.pitch_angle", "Pitch"], ["429.L325.sdi0.roll_angle", "Roll"]] },
+  { title: "Heading (ARINC 429)", unit: "deg", series: [["429.L314.sdi0.true_heading", "True heading"], ["429.L320.sdi0.magnetic_heading", "Magnetic heading"]] },
+  { title: "Air data computers (ARINC 429)", unit: "ft", series: [0, 1, 2].map((i) => [`429.L203.sdi${i}.pressure_altitude`, `ADC ${i + 1} pressure altitude`] as [string, string]) },
   // Marine: NMEA 0183 (vessel instruments)
   { title: "Speed over ground", unit: "kn", series: [["RMC.sog_kn", "SOG (RMC)"], ["VTG.sog_kn", "SOG (VTG)"], ["VHW.water_speed_kn", "Speed through water"]] },
   { title: "Depth", unit: "m", series: [["DBT.depth_m", "Below transducer"], ["DPT.depth_m", "Depth (DPT)"]] },

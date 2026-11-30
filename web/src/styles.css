@@ -698,3 +698,4 @@ main > .wb-panel { margin-bottom: 12px; }
 .sf-tiles { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); margin-bottom: 10px; }
 .sf-checks { display: grid; gap: 10px; padding: 12px; }
 .sf-cmp-pick { display: flex; flex-wrap: wrap; gap: 14px; padding: 10px 12px; }
+.tmats { margin: 0; padding: 12px; max-height: 360px; overflow: auto; font: 11px var(--mono); color: var(--ink-2); white-space: pre-wrap; }

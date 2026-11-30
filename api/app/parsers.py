@@ -17,7 +17,8 @@ class Channel(NamedTuple):
 
 
 FORMATS = {".csv": "csv", ".ulg": "ulog", ".tlog": "tlog", ".log": "candump", ".blf": "blf", ".nmea": "nmea",
-           ".txt": "nmea", ".mp4": "gopro", ".eng": "rasp"}
+           ".txt": "nmea", ".mp4": "gopro", ".eng": "rasp",
+           ".ch10": "ch10", ".c10": "ch10"}
 NEEDS_DBC = {"candump", "blf"}
 _UNIT = re.compile(r"^\s*(.*?)\s*[\[(]\s*([^\])]*)\s*[\])]\s*$")  # "alt [m]" or "alt (m)"
 
@@ -62,13 +63,18 @@ def detect(filename: str, head: bytes = b"") -> str | None:
     return fmt
 
 
-def parse(path: str, fmt: str, dbc_path: str | None = None, csv_mapping: dict | None = None) -> Iterator[Channel]:
+def parse(path: str, fmt: str, dbc_path: str | None = None, csv_mapping: dict | None = None,
+          icd_rows: list[dict] | None = None) -> Iterator[Channel]:
     if csv_mapping:  # Mapping Wizard / lab template
         from .csvmap import parse_mapped
 
         return parse_mapped(path, csv_mapping)
     if fmt in NEEDS_DBC:
         return parse_can(path, dbc_path)
+    if fmt == "ch10":  # IRIG 106 Chapter 10: 1553 + ARINC 429, decoded with the program's ICDs
+        from .icd import decode
+
+        return decode(path, icd_rows or [])
     readers = {"csv": parse_csv, "ulog": parse_ulog, "tlog": parse_tlog, "nmea": parse_nmea, "gopro": parse_gopro,
                "rasp": parse_rasp}
     return readers[fmt](path)
@@ -278,6 +284,10 @@ def metadata(path: str, fmt: str, csv_mapping: dict | None = None) -> dict:
         return _nmea_meta(path)
     if fmt == "rasp":
         return {"info": _rasp(path)[0], "events": []}
+    if fmt == "ch10":
+        from .icd import metadata as ch10_meta
+
+        return ch10_meta(path)
     if fmt == "gopro":  # the MP4 is also the run's video: telemetry t=0 is the first video frame
         from . import gpmf
 

@@ -361,7 +361,8 @@ def get_run(run_id: uuid.UUID, c: Ctx = Depends(ctx), db: Session = Depends(get_
               for e in meta.get("events", [])] if r.t_start_ns is not None else []
     channels = [{"id": ch.id, "name": ch.name, "unit": ch.unit, "sample_count": ch.sample_count, "v_min": ch.v_min,
                  "v_max": ch.v_max, "v_mean": ch.v_mean, "formula": ch.formula} for ch in chans]
-    return {**_run_out(r), "info": meta.get("info", {}), "events": events, "channels": channels}
+    return {**_run_out(r), "info": meta.get("info", {}), "events": events, "channels": channels,
+            **({"tmats": meta["tmats"]} if meta.get("tmats") else {})}  # Chapter 10 recorder setup
 
 
 @app.post("/runs/{run_id}/reparse", status_code=202)
@@ -589,6 +590,7 @@ from . import (  # noqa: E402
     config,
     connections,
     csvmap,
+    icd,
     live,
     procedures,
     rangetest,
@@ -612,6 +614,7 @@ app.include_router(verification.router)
 app.include_router(video.router)
 app.include_router(csvmap.router)
 app.include_router(staticfire.router)
+app.include_router(icd.router)
 
 
 @app.get("/metrics", include_in_schema=False)

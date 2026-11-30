@@ -1,6 +1,22 @@
 # Progress
 
-## Current phase: Level 3 done → next: P3 Static Fire, P9 avionics buses (IRIG 106/1553/429), P5 Share Portal
+## Current phase: P3 + P4 + P9 done → next: P5 Share Portal, P6 Program Tracker, STANAG 4609 KLV
+
+## 2026-11-30 — six slices, all on real recordings
+- Charts: Nominal time-series style — rows on one time axis, legend column (row / axis / value at cursor, click to
+  hide), labelled step strip, grouped event badges, wall-clock UTC axis, hover tooltip, + Add channel
+- Video Sync (P4): GoPro MP4 = run (stdlib GPMF: GPS with fix only, accel, gyro, UTC) + its own video; attach range
+  videos with offset; Range streaming via short-lived signed links; video follows timeline / hover / playback
+- Mapping Wizard + lab templates: real HANARO static-fire DAQ exports (transposed headerless load cell, ';' pressure
+  logger on local time) → calibrated channels; templates auto-apply on every ingest path (migration 0009)
+- Requirements tab: GSQR verification matrix UI (essential/desirable, verdicts, sign-off, evidence SHA-256, CSV, report)
+- Static Fire (P3): tare, spike-proof burn window, impulse, class, Isp, pressure aligned by ignition, Welch PSD, ringing
+  + hang-fire checks, motor-to-motor, report. Impulse matches the HANARO team's own result (6414.6 vs 6411.1 N·s);
+  TMT I284W 1997 vs 1999 both I-class
+- P9: IRIG 106 Ch10 (TMATS, time F1, 1553 F1, ARINC 429 F0), ARINC 429 standard labels, program ICD import (CSV),
+  re-parse to apply. Real KC-135 recording decodes to Edwards AFB (34.92 N 117.89 W, ~2285 ft baro altitude)
+- Tests: 131 API, 14 browser suites
+- Next: STANAG 4609 KLV video, Share Portal, Program Tracker, asset QR (needs QR library approval), BCD 429 / 32-bit 1553
 
 ## P0 — Foundation ✅
 

@@ -7,8 +7,8 @@ Status of the original phases lives in `PROGRESS.md`.
 - [x] **Range Test**: test points, limits, auto pass/fail on ingest, live redlines, closure sign-off, findings, report
 - [x] **Procedures**: step-by-step execution stamped onto the run timeline (live + recorded)
 - [x] **Live Ops**: MAVLink UDP, HTTP push / Telegraf, ADS-B, replay; AI watch; operations map
-- [ ] **Static Fire**: pressure transducer + thrust curves, redlines, impulse / burn time, PSD ringing, motor-to-motor
-- [ ] **GSQR Trial Tracker / Requirement Verification Matrix**: GSQR/QR parameter → test → result → evidence
+- [x] **Static Fire**: pressure transducer + thrust curves, redlines, impulse / burn time, PSD ringing, motor-to-motor
+- [x] **GSQR Trial Tracker / Requirement Verification Matrix**: GSQR/QR parameter → test → result → evidence
 - [ ] **Flight Test Cards**: printable / tablet cards per sortie (points, limits, abort criteria) linked to data
 - [ ] **Mission Replay**: 3D path + sensor cone + video + plots on one scrubbable timeline
 - [ ] **FRACAS**: failure → root cause → fix → retest → close, linked to data
@@ -19,7 +19,8 @@ Status of the original phases lives in `PROGRESS.md`.
 - [ ] **Vendor ↔ Govt Share Portal**: scoped grants (channels, time window), expiry, revoke, watermark, audit
 - [ ] **Program Tracker**: milestones, risk, test progress per program
 - [ ] **Low-bandwidth Sync**: edge box at the range, resumable chunks, store-and-forward
-- Protocols: [x] MAVLink · [ ] MIL-STD-1553 · [ ] ARINC 429 · [ ] IRIG 106 Ch10 · [ ] STANAG 4609 video
+- Protocols: [x] MAVLink · [x] MIL-STD-1553 · [x] ARINC 429 · [x] IRIG 106 Ch10 (+ ICD import) · [ ] STANAG 4609 video
+- [x] **Video Sync**: GoPro MP4 (GPMF GPS/IMU) is its own synced video; range/onboard videos attached with offset
 
 ## Maritime apps
 - [x] **NMEA 0183 + AIS** ingest (files + live UDP), live AIS traffic on the operations map
@@ -41,7 +42,7 @@ Status of the original phases lives in `PROGRESS.md`.
 - Dark by default (control rooms, ranges in glare); light mode for reports / print
 - Dense, not pretty: data over decoration
 - Three status colours only: green pass, red fail, amber pending; everything else grey; always icon + label
-- One time cursor shared by plots, map, video and events
+- One time cursor shared by plots, map, video and events · charts in Nominal's time-series style (rows on one axis, legend column, event badges)
 - Keyboard: `Space` play, `←/→` step, `Z` reset zoom, `/` search, `C` compare
 - [x] Classification banner on top (configurable: e.g. RESTRICTED) · [x] top bar · [x] shortcuts (/, ?, Z, ←/→, C)
 - Shell: banner · top bar (program switcher, search, user) · app sidebar (Home, Import, Explore, Live, Range,
@@ -49,7 +50,8 @@ Status of the original phases lives in `PROGRESS.md`.
 
 ## Import (how data gets in)
 Done: drag & drop of files / folders, format from first bytes, asset from hardware ID, queue with outcomes.
-Next: Mapping Wizard + lab templates, asset QR, edge-agent folder scan, USB auto-detect.
+Done: Mapping Wizard + lab templates (transposed / headerless / ';' / local-clock exports, calibration scale).
+Next: asset QR, edge-agent folder scan, USB auto-detect.
 
 Ways in: drag & drop (files / folders) · edge agent folder scan · USB/SD auto-detect · live streams (MAVLink UDP,
 NMEA) · API / Python SDK · connectors (PX4 Flight Review, URL; LabVIEW / MATLAB via push).

@@ -18,13 +18,13 @@ import { envelope, Panel, ReportPanel, seekPlots, useReport } from "./Views";
 import { clock, LogsPanel, PanelFrame, Timeline, ValueTable } from "./Workbook";
 
 type Series = { t: number[]; min: number[]; max: number[] };
-type RunDetail = Run & { channels: Chan[]; info: Record<string, string>; events: { t: number; level: string; text: string }[] };
+type RunDetail = Run & { channels: Chan[]; info: Record<string, string>; tmats?: string; events: { t: number; level: string; text: string }[] };
 type Check = { id: string; plan: string; plan_id: string; test_point: string; test_point_id: string; test_point_title: string;
   limit: { channel: string; kind: string; lo: number | null; hi: number | null; window_s: number | null }; passed: boolean | null; detail: string; t0: number | null; t1: number | null };
 type Workbook = { id: string; name: string; channels: string[] };
 type DataResp = { t0: number; t1: number; channels: Record<string, Series> };
 
-const ACCEPT = ".csv,.ulg,.tlog,.log,.blf,.nmea,.txt,.dat,.tsv,.mp4,.eng";
+const ACCEPT = ".csv,.ulg,.tlog,.log,.blf,.nmea,.txt,.dat,.tsv,.mp4,.eng,.ch10,.c10";
 // What engineers open first, per domain (PX4/MAVLink flight, CAN motor). Falls back to the most active signals.
 const PREFERRED = [
   "vehicle_local_position.z", "vehicle_local_position.vz", "battery_status.voltage_v", "battery_status.current_a",
@@ -355,6 +355,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
               </div>
             )}
             <RunMeta run={r} canWrite={canWriteFor(r.program_id)} />
+            {r.tmats && <TmatsPanel text={r.tmats} />}
             <VideoAttach runId={r.id} canWrite={canWriteFor(r.program_id)} cursor={cursor} />
           </>}
         </section>
@@ -375,6 +376,11 @@ function AddChannel({ chans, onAdd }: { chans: Chan[]; onAdd: (id: string) => vo
       <datalist id="add-chan-list">{chans.slice(0, 3000).map((c) => <option key={c.id} value={c.name} />)}</datalist>
     </span>
   );
+}
+
+/** Chapter 10 setup record (TMATS) as recorded: channel map, recorder, data sources. */
+function TmatsPanel({ text }: { text: string }) {
+  return <PanelFrame title="TMATS (recorder setup)"><pre className="tmats">{text.replace(/;\s*/g, ";\n")}</pre></PanelFrame>;
 }
 
 function RunMeta({ run, canWrite }: { run: RunDetail; canWrite: boolean }) {

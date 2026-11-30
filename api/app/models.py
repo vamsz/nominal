@@ -369,3 +369,18 @@ class CsvTemplate(Base):
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (UniqueConstraint("program_id", "name"),)
+
+
+class Icd(Base):
+    """Interface Control Document for avionics buses: 1553 (RT/SA/word/bits) and ARINC 429 (label/SDI/bits) →
+    engineering values. rows: [icd.IcdRow]. Every Chapter 10 file in the program is decoded with its ICDs."""
+
+    __tablename__ = "icds"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    program_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("programs.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    rows: Mapped[list] = mapped_column(JSON)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("program_id", "name"),)

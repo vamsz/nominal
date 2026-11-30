@@ -57,7 +57,7 @@ export function RunSummary({ run, chans, onRange, onFocus }: {
   }
   domain = tiles.filter((t) => t.domain).length;
   if (!domain) { // unknown data (CSV, custom CAN…): the most active signals, as plain ranges
-    chans.filter((c) => !c.formula && c.v_max !== c.v_min && !tiles.some((t) => t.sub === c.name)).sort((a, b) => b.sample_count - a.sample_count)
+    chans.filter((c) => !c.formula && c.unit !== "raw" && c.v_max !== c.v_min && !tiles.some((t) => t.sub === c.name)).sort((a, b) => b.sample_count - a.sample_count)
       .slice(0, 4 - tiles.length).forEach((c) => tiles.push({ label: c.name.split(".").pop() ?? c.name, value: `${num(c.v_min)} to ${num(c.v_max)}${c.unit ? ` ${c.unit}` : ""}`, sub: c.name, onClick: () => onFocus(c.name, null, null) }));
   }
 

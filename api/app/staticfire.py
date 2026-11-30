@@ -25,12 +25,13 @@ router = APIRouter()
 G0 = 9.80665
 THRUST_HINT = ("thrust", "load", "force", "lc")
 PRESSURE_HINT = ("press", "chamber", "pc")
-THRUST_UNITS = {"n": 1.0, "kn": 1000.0, "lbf": 4.4482216, "kgf": G0}
+THRUST_UNITS = {"N": 1.0, "kN": 1000.0, "lbf": 4.4482216, "kgf": G0}  # case matters: "kn" is knots
 PRESSURE_UNITS = {"bar", "psi", "pa", "kpa", "mpa", "atm"}
 
 
 def pick(chans: list[Channel], hints: tuple[str, ...], units) -> Channel | None:
-    score = [(c, (c.unit.lower() in units) * 2 + any(h in c.name.lower() for h in hints)) for c in chans]
+    score = [(c, (c.unit in units or c.unit.lower() in units) * 2 + any(h in c.name.lower() for h in hints))
+             for c in chans]
     best = max(score, key=lambda x: (x[1], x[0].sample_count), default=(None, 0))
     return best[0] if best[1] else None
 
@@ -158,7 +159,7 @@ def analyze_run(db: Session, run: Run, thrust: str | None = None, threshold: flo
     if run.status != "ready":
         raise HTTPException(409, "run is not ready yet")
     tc, t, f = _series(db, run, thrust, THRUST_HINT, THRUST_UNITS)
-    f = f * THRUST_UNITS.get(tc.unit.lower(), 1.0)  # report in N
+    f = f * THRUST_UNITS.get(tc.unit, 1.0)  # report in N
     try:
         b = burn(t, f, threshold)
     except ValueError as e:

@@ -32,6 +32,9 @@ Sources (all public):
                             independent oracle for our impulse / peak-pressure numbers
   tmt_aerotech_i284w_199*.eng two real Tripoli Motor Testing static-fire thrust curves of the same AeroTech I284W motor
                             (1997, 1999), RASP format via ThrustCurve.org: motor-to-motor comparison
+  ch10_kc135_d200_opscheck.c10  real IRIG 106 Chapter 10 recording: KC-135 ops check on a Heim D200 recorder (2011),
+                            MIL-STD-1553 + ARINC 429 (air data / inertial) + video; atac/pychapter10 test data (BSD-3)
+  ch10_heim_gss100.c10      real Chapter 10 recording from a Heim GSS-100 (2009): 1553, ARINC 429, analog, PCM
   ais_digitraffic_baltic.json a real live AIS snapshot of vessels in Finnish/Baltic waters (Fintraffic Digitraffic,
                             CC BY 4.0)
 Derived only from the real files above (format conversions, no values invented):
@@ -79,6 +82,8 @@ SOURCES = {
                                               "main/examples/results/pressure/KNSB_250220_pressure.csv",
     "tmt_aerotech_i284w_1997.eng": ("thrustcurve", "5f4294d200023100000000c5", "5f4294d20002e90000000039"),
     "tmt_aerotech_i284w_1999.eng": ("thrustcurve", "5f4294d200023100000000c5", "5f4294d20002e9000000003b"),
+    "ch10_kc135_d200_opscheck.c10": "https://raw.githubusercontent.com/atac/pychapter10/master/tests/sample.c10",
+    "ch10_heim_gss100.c10": "https://raw.githubusercontent.com/atac/pychapter10/master/tests/pcm.c10",
     "ais_digitraffic_baltic.json": "https://meri.digitraffic.fi/api/ais/v1/locations",
     "opensky_bengaluru.json": "https://opensky-network.org/api/states/all?lamin=12.8&lomin=77.4&lamax=13.4&lomax=78.0",
 }

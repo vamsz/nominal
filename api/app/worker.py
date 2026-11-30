@@ -13,11 +13,11 @@ import uuid
 import numpy as np
 from arq import Retry, create_pool
 from arq.connections import RedisSettings
-from sqlalchemy import delete, func
+from sqlalchemy import delete, func, select
 
 from . import parsers, pipeline, storage
 from .db import SessionLocal
-from .models import AuditLog, Channel, Run
+from .models import AuditLog, Channel, Icd, Run
 
 REDIS = RedisSettings(host=os.environ.get("REDIS_HOST", "localhost"))
 APP_URL = os.environ.get("APP_URL", "http://localhost:3000")
@@ -65,7 +65,11 @@ def ingest(run_id: uuid.UUID) -> None:
                 db.execute(delete(Channel).where(Channel.run_id == run.id))
                 t0, t1, total, seen = None, None, 0, set()
                 batch, batch_rows = [], 0
-                for c in parsers.parse(path, run.format, dbc, (run.meta or {}).get("csv_mapping")):
+                icds = None  # Chapter 10: the program's ICDs at parse time (re-parse after importing a new one)
+                if run.format == "ch10":
+                    icds = [row for i in db.scalars(select(Icd).where(Icd.program_id == run.program_id))
+                            for row in i.rows]
+                for c in parsers.parse(path, run.format, dbc, (run.meta or {}).get("csv_mapping"), icds):
                     ok = np.isfinite(c.v)
                     t_ns, v = c.t_ns[ok], c.v[ok]
                     name = c.name[:255]

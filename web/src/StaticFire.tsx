@@ -20,7 +20,7 @@ type Cmp = { run_id: string; run: string; metrics: Metrics; curve: Curve }[];
 const THRUSTY = /thrust|load|force/i;
 /** A run gets the Static fire tab when it carries a thrust-like channel (by name or force unit) or is a RASP curve. */
 export const hasThrust = (run: Run, chans: Chan[]) =>
-  run.format === "rasp" || chans.some((c) => THRUSTY.test(c.name) || ["n", "kn", "lbf", "kgf"].includes(c.unit.toLowerCase()));
+  run.format === "rasp" || chans.some((c) => THRUSTY.test(c.name) || ["N", "kN", "lbf", "kgf"].includes(c.unit)); // "kn" is knots, not kN
 
 const f = (v: number | null | undefined, d = 1, u = "") => (v == null ? "—" : `${v.toFixed(d)}${u ? ` ${u}` : ""}`);
 
