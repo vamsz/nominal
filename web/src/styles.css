@@ -685,3 +685,8 @@ main > .wb-panel { margin-bottom: 12px; }
 .wizard-cols tr.off td:not(:first-child) { opacity: 0.45; }
 .wizard-foot { display: flex; gap: 10px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--line); }
 .wizard-foot input:not([type=checkbox]) { padding: 4px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--ink); }
+
+/* requirement verification matrix */
+.req-form { display: grid; grid-template-columns: 120px minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 130px auto; gap: 8px; padding: 12px; }
+.vm-table td { vertical-align: top; }
+.vm-tp + .vm-tp { margin-top: 6px; }

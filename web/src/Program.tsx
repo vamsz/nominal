@@ -6,6 +6,7 @@ import { ago, go, label, Me, toast } from "./lib";
 import { Connections } from "./Connections";
 import { ProceduresTab } from "./Procedures";
 import { RunsSection } from "./Runs";
+import { VerificationTab } from "./Verification";
 
 type Program = { id: string; name: string; description: string; created_at: string; my_role: string | null };
 type Member = { user_id: string; email: string; name: string; role: string };
@@ -20,7 +21,7 @@ type Formula = { id: string; name: string; unit: string; expression: string; inp
 type Workbook = { id: string; name: string; channels: string[]; created_at: string };
 
 const MEMBER_ROLES = ["program_lead", "test_engineer", "analyst", "external_viewer"];
-const TABS = [["runs", "Runs"], ["plans", "Test plans"], ["findings", "Findings"], ["analysis", "Formulas & workbooks"], ["procedures", "Procedures"], ["connections", "Connections"], ["members", "Members"]] as const;
+const TABS = [["runs", "Runs"], ["requirements", "Requirements"], ["plans", "Test plans"], ["findings", "Findings"], ["analysis", "Formulas & workbooks"], ["procedures", "Procedures"], ["connections", "Connections"], ["members", "Members"]] as const;
 
 export function ProgramDetail({ id, tab, me }: { id: string; tab?: string; me?: Me }) {
   const program = useQuery({ queryKey: ["program", id], queryFn: () => api<Program>(`/programs/${id}`) });
@@ -43,6 +44,7 @@ export function ProgramDetail({ id, tab, me }: { id: string; tab?: string; me?: 
         {TABS.map(([k, l]) => <a key={k} href={`#/programs/${id}/${k}`} className={active === k ? "on" : ""}>{l}</a>)}
       </div>
       {active === "runs" && <RunsSection programId={id} canWrite={canWrite} />}
+      {active === "requirements" && <VerificationTab programId={id} canPlan={canPlan} />}
       {active === "plans" && <Plans programId={id} canPlan={canPlan} />}
       {active === "findings" && <Findings programId={id} canWrite={canWrite} />}
       {active === "analysis" && <Analysis programId={id} canWrite={canWrite} />}
@@ -62,12 +64,7 @@ function Plans({ programId, canPlan }: { programId: string; canPlan: boolean }) 
     onSuccess: (p) => { qc.invalidateQueries({ queryKey: ["plans", programId] }); go(`/plans/${p.id}`); },
     onError: (e) => toast(e.message, "err"),
   });
-  const createReq = useMutation({
-    mutationFn: (b: Record<string, string>) => api<Req>(`/programs/${programId}/requirements`, { method: "POST", body: JSON.stringify(b) }),
-    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["reqs", programId] }); toast(`${r.code} added`); },
-    onError: (e) => toast(e.message, "err"),
-  });
-  const submit = (m: typeof createPlan | typeof createReq) => (e: FormEvent<HTMLFormElement>) => {
+  const submit = (m: typeof createPlan) => (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault(); m.mutate(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>); e.currentTarget.reset();
   };
 
@@ -95,18 +92,11 @@ function Plans({ programId, canPlan }: { programId: string; canPlan: boolean }) 
         </table>
       </section>
       <section className="glass card">
-        <h3>Requirements</h3>
-        {canPlan && (
-          <form className="row" onSubmit={submit(createReq)}>
-            <input name="code" placeholder="REQ-001" required maxLength={40} style={{ maxWidth: 110 }} />
-            <input name="title" placeholder="Requirement, e.g. Hover endurance ≥ 25 min at MTOW" required maxLength={300} />
-            <button className="btn ghost">Add</button>
-          </form>
-        )}
+        <div className="section-head"><h3>Requirements</h3><a className="small" href={`#/programs/${programId}/requirements`}>Verification matrix →</a></div>
         <table>
           <tbody>
             {reqs.data?.map((r) => <tr key={r.id}><td className="mono small" style={{ width: 90 }}>{r.code}</td><td>{r.title}</td></tr>)}
-            {reqs.data?.length === 0 && <tr><td className="muted">Add requirements from your spec; link test points to them for traceability in the report.</td></tr>}
+            {reqs.data?.length === 0 && <tr><td className="muted">Add requirements on the Requirements tab; link test points to them for traceability.</td></tr>}
           </tbody>
         </table>
       </section>
