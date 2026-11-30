@@ -88,7 +88,10 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
       # AI Analyst: any OpenAI-compatible model server on the site network (Ollama / vLLM). Nothing leaves the site.
       LLM_URL: ${LLM_URL:-http://host.docker.internal:11434/v1}
-      LLM_MODEL: ${LLM_MODEL:-llama3.1:8b}
+      LLM_MODEL: ${LLM_MODEL:-qwen3:8b}
+      # Optional cloud Analyst (Claude). Leave ANTHROPIC_API_KEY empty on air-gapped sites: the option then cannot be enabled.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-opus-5-5}
       CLASSIFICATION: ${CLASSIFICATION:-}  # optional banner on every screen, e.g. RESTRICTED; empty = none
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:

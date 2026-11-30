@@ -19,6 +19,7 @@ dependencies = [
     "pymavlink>=2.4",
     "cantools>=39",
     "python-can>=4.4",
+    "anthropic>=2.15",  # optional cloud AI Analyst; only used when ANTHROPIC_API_KEY is set
 ]
 
 [project.optional-dependencies]

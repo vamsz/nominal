@@ -15,6 +15,7 @@ class Org(Base):
     __tablename__ = "orgs"
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     slug: Mapped[str] = mapped_column(String(100), unique=True)
+    ai_provider: Mapped[str] = mapped_column(String(16), default="local", server_default="local")  # local | claude
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 

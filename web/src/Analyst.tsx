@@ -69,6 +69,9 @@ const SUGGEST_ANY = [
 ];
 
 /** Slide-over AI analyst. Runs on the site's local model; every tool call is done as the signed-in user. */
+type Status = { online: boolean; model: string | null; reason: string | null; provider: "local" | "claude";
+  org_provider: "local" | "claude"; cloud_available: boolean; can_configure: boolean };
+
 export function Analyst() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -82,9 +85,14 @@ export function Analyst() {
   const status = useQuery({
     queryKey: ["analyst-status"],
     enabled: open,
-    queryFn: () => api<{ online: boolean; model: string | null; reason: string | null }>("/analyst/status"),
+    queryFn: () => api<Status>("/analyst/status"),
     refetchInterval: open ? 30000 : false,
   });
+  const setProvider = useMutation({
+    mutationFn: (provider: "local" | "claude") => api("/analyst/provider", { method: "PUT", body: JSON.stringify({ provider }) }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["analyst-status"] }),
+  });
+  const cloud = status.data?.provider === "claude";
   const sessions = useQuery({
     queryKey: ["analyst-sessions"],
     enabled: open,
@@ -205,9 +213,19 @@ export function Analyst() {
             <div>
               <b>AI Analyst</b>{" "}
               <span className="muted small">
-                {status.data?.online ? `local · ${status.data.model}` : "offline"}
+                {status.data?.online ? `${cloud ? "cloud" : "local"} · ${status.data.model}` : "offline"}
               </span>
             </div>
+            {status.data?.can_configure && status.data.cloud_available && (
+              <select aria-label="AI Analyst model provider" value={status.data.org_provider} disabled={setProvider.isPending}
+                onChange={(e) => {
+                  const v = e.target.value as "local" | "claude";
+                  if (v === "local" || confirm("Use Claude (cloud)? Questions and the run data the Analyst reads will be sent to Anthropic's API. Only for unclassified data.")) setProvider.mutate(v);
+                }}>
+                <option value="local">Local model (air-gapped)</option>
+                <option value="claude">Claude (cloud)</option>
+              </select>
+            )}
             <div className="row">
               {(turns.length > 0 || sessionId) && (
                 <button
@@ -264,8 +282,8 @@ export function Analyst() {
             {turns.length === 0 && (
               <div className="muted small">
                 <p>
-                  Ask about your test data in plain language. Answers come from your data via tools, computed on
-                  this site&apos;s local model. Nothing leaves your network.
+                  Ask about your test data in plain language. Answers come from your data via tools,
+                  {cloud ? " computed by Claude through Anthropic's API (enabled by your Org Admin)." : " computed on this site's local model. Nothing leaves your network."}
                 </p>
                 <p>
                   {runId

@@ -58,7 +58,7 @@ Org = Keycloak group `/orgs/<slug>`; role = Keycloak realm role. Every query sco
 
 ## AI Analyst (local, air-gapped)
 Runs against any OpenAI-compatible model server on your network (default: Ollama on the host,
-`LLM_URL=http://host.docker.internal:11434/v1`, `LLM_MODEL=llama3.1:8b`). Start it with `ollama serve`.
+`LLM_URL=http://host.docker.internal:11434/v1`, `LLM_MODEL=qwen3:8b`). Start it with `ollama serve` and `ollama pull qwen3:8b`.
 The model only sees what the asking user can see; every question is in the audit log.
 
 ## Real test data

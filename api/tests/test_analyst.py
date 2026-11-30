@@ -116,3 +116,27 @@ def test_runs_with_failed_checks_tool_on_real_truck(client, as_user, org, stores
     out = client.post("/analyst/chat", headers=lead, json=q)
     assert out.json()["reply"].startswith("truck: TP-SPD failed")
     assert run["id"] in out.json()["run_ids"]
+
+
+def test_ned_altitude_note_on_real_log(client, as_user, org, stores, monkeypatch):  # noqa: F811
+    """PX4 z is metres DOWN: the tool states the highest point as -min(z) so a small model cannot flip the sign."""
+    lead, pid = _setup(client, as_user, org)
+    run = client.post(f"/programs/{pid}/runs", files={"file": ("sortie.ulg", (REAL / "sample.ulg").read_bytes())},
+                      headers=lead).json()
+    worker.ingest(stores.queued[-1])
+    got = {}
+
+    def scripted(messages, tools):
+        tool_msgs = [m for m in messages if m["role"] == "tool"]
+        if not tool_msgs:
+            args = json.dumps({"run_id": run["id"], "channel": "vehicle_local_position.z"})
+            call = {"id": "1", "function": {"name": "channel_stats", "arguments": args}}
+            return {"content": "", "tool_calls": [call]}
+        got.update(json.loads(tool_msgs[-1]["content"]))
+        return {"content": "done"}
+
+    monkeypatch.setattr(analyst, "LLM_URL", "http://model.local/v1")
+    monkeypatch.setattr(analyst, "_llm", scripted)
+    assert client.post("/analyst/chat", headers=lead, json={"run_id": run["id"], "messages": [
+        {"role": "user", "content": "max altitude?"}]}).status_code == 200
+    assert got["altitude_note"].startswith(f"NED frame, z is DOWN. Highest point = {-got['min']:.2f} m")
