@@ -4,6 +4,7 @@ import { Component, FormEvent, ReactNode, useEffect, useRef, useState } from "re
 import { Assets } from "./Assets";
 import { api, oidc } from "./auth";
 import { Home } from "./Home";
+import { Icon } from "./Icons";
 import { Import } from "./Import";
 import { LiveOps, LiveView } from "./Live";
 import { ago, go, label, Me, toast, useRoute, useToasts } from "./lib";
@@ -71,6 +72,10 @@ class Guard extends Component<{ children: ReactNode; label: string }, { error: E
   }
 }
 
+const SECTION: Record<string, string> = { "": "Home", import: "Import", live: "Live", programs: "Programs", assets: "Assets",
+  people: "People", audit: "Audit log", system: "System" };
+const initials = (n: string) => n.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("");
+
 function Logo() {
   return (
     <a className="logo" href="#/">REDline</a>
@@ -103,8 +108,8 @@ function Shell() {
     }
     return isAdmin || ["program_lead", "test_engineer"].includes(p?.my_role ?? "");
   };
-  const NavLink = ({ to, children }: { to: string; children: string }) =>
-    <a href={`#/${to}`} className={section === to ? "active" : ""}>{children}</a>;
+  const RailLink = ({ to, icon, label: text }: { to: string; icon: string; label: string }) =>
+    <a href={`#/${to}`} className={section === to ? "active" : ""} aria-label={text} title={text}><Icon name={icon} size={19} /></a>;
 
   const [help, setHelp] = useState(false);
   useEffect(() => { // global shortcuts (ignored while typing)
@@ -123,40 +128,44 @@ function Shell() {
   return (
     <div className="app">
     <Banner text={me.data?.classification} />
+    <header className="appbar">
+      <a className="mark" href="#/" aria-label="REDline home" title="REDline"><span /></a>
+      <div className="crumbs-top">
+        <span className="crumb-section">{SECTION[section] ?? "Home"}</span>
+        {(page === "programs" || page === "runs" || page === "plans") && <>
+          <span className="crumb-sep">/</span>
+          <select className="prog-switch" value={currentProgram} onChange={(e) => e.target.value && go(`/programs/${e.target.value}`)} aria-label="Switch program">
+            <option value="">All programs</option>
+            {programs.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </>}
+      </div>
+      <button className="cmd search-btn" onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))}>
+        <Icon name="search" size={16} /><span>Search or type a command</span><kbd>/</kbd>
+      </button>
+      <div className="appbar-right">
+        <button className="icon-btn" onClick={() => setHelp(true)} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
+        <span className="avatar" title={`${me.data?.name || me.data?.email} · ${me.data?.org} · ${label(primaryRole(me.data?.roles ?? []))}`}>{initials(me.data?.name || me.data?.email || "")}</span>
+        <button className="btn black small" onClick={() => oidc.signoutRedirect()}>Sign out</button>
+      </div>
+    </header>
     <div className="shell">
-      <aside className="glass sidebar">
-        <Logo />
+      <aside className="rail">
         <nav>
-          <div className="nav-label">Workspace</div>
-          <NavLink to="">Home</NavLink>
-          <NavLink to="import">Import</NavLink>
-          <NavLink to="live">Live</NavLink>
-          <NavLink to="programs">Programs</NavLink>
-          <NavLink to="assets">Assets & fleet</NavLink>
+          <RailLink to="" icon="home" label="Home" />
+          <RailLink to="import" icon="import" label="Import" />
+          <RailLink to="live" icon="live" label="Live" />
+          <RailLink to="programs" icon="programs" label="Programs" />
+          <RailLink to="assets" icon="assets" label="Assets & fleet" />
           {isAdmin && <>
-            <div className="nav-label">Admin</div>
-            <NavLink to="people">People</NavLink>
-            <NavLink to="audit">Audit log</NavLink>
-            <NavLink to="system">System</NavLink>
+            <span className="rail-sep" />
+            <RailLink to="people" icon="people" label="People" />
+            <RailLink to="audit" icon="audit" label="Audit log" />
+            <RailLink to="system" icon="system" label="System" />
           </>}
         </nav>
-        <div className="me">
-          <div className="who">{me.data?.name || me.data?.email}</div>
-          <div className="role">{me.data?.org} · {label(primaryRole(me.data?.roles ?? []))}</div>
-          <button className="btn ghost small" onClick={() => oidc.signoutRedirect()}>Sign out</button>
-        </div>
       </aside>
       <div className="main-col">
-      <div className="topbar">
-        <select className="prog-switch" value={currentProgram} onChange={(e) => e.target.value && go(`/programs/${e.target.value}`)} aria-label="Switch program">
-          <option value="">Program…</option>
-          {programs.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-        <button className="search-btn" onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))}>
-          <span>Search runs, channels, assets</span><kbd>/</kbd>
-        </button>
-        <button className="btn ghost small" onClick={() => setHelp(true)} title="Keyboard shortcuts">?</button>
-      </div>
       <main key={route.join("/")}>
         <Guard label="This page">
         {!page && <Home me={me.data} />}

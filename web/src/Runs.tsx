@@ -354,18 +354,18 @@ function Chart({ title, unit, s, sB, x, onZoom, bands }: { title: string; unit: 
   const compare = !!sB;
 
   useEffect(() => {
-    const axis = { stroke: "#6e6e73", grid: { stroke: "rgba(255,255,255,0.05)" }, ticks: { stroke: "rgba(255,255,255,0.08)" }, font: "11px Geist Mono Variable" };
+    const axis = { stroke: "#6b6b74", grid: { stroke: "rgba(0,0,0,0.07)" }, ticks: { stroke: "rgba(0,0,0,0.12)" }, font: "11px Geist Mono Variable" };
     const fmt = (_u: uPlot, v: number | null) => (v == null ? "—" : v.toPrecision(6));
     const series: uPlot.Series[] = [
       { label: "t [s]", value: (_u, v) => (v == null ? "—" : v.toFixed(3)) },
-      { label: "min", stroke: "#f5f5f7", width: 1.25, value: fmt },
-      { label: "max", stroke: "#f5f5f7", width: 1.25, value: fmt },
+      { label: "min", stroke: "#257de0", width: 1.25, value: fmt },
+      { label: "max", stroke: "#257de0", width: 1.25, value: fmt },
     ];
-    const bands: uPlot.Band[] = [{ series: [2, 1], fill: "rgba(245,245,247,0.16)" }];
+    const bands: uPlot.Band[] = [{ series: [2, 1], fill: "rgba(37,125,224,0.14)" }];
     if (compare) {
-      series.push({ label: "B min", stroke: "#8e8e93", width: 1.25, value: fmt, spanGaps: true, dash: [4, 3] }, { label: "B max", stroke: "#8e8e93", width: 1.25, value: fmt, spanGaps: true, dash: [4, 3] });
+      series.push({ label: "B min", stroke: "#f47230", width: 1.25, value: fmt, spanGaps: true, dash: [4, 3] }, { label: "B max", stroke: "#f47230", width: 1.25, value: fmt, spanGaps: true, dash: [4, 3] });
       series[1].spanGaps = series[2].spanGaps = true;
-      bands.push({ series: [4, 3], fill: "rgba(142,142,147,0.14)" });
+      bands.push({ series: [4, 3], fill: "rgba(244,114,48,0.12)" });
     }
     plot.current = new uPlot({
       width: el.current!.clientWidth, height: 200,

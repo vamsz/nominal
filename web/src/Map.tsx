@@ -7,7 +7,7 @@ export type Track = { id: string; name: string; kind: "vehicle" | "aircraft" | "
 type TracksResp = { t_start: number | null; status: string; tracks: Track[] };
 type Cesium = typeof import("@cesium/engine");
 
-const COLOR = { vehicle: "#338ced", aircraft: "#e76624", vessel: "#00a888", feed: "#d28e05" };
+const COLOR = { vehicle: "#257de0", aircraft: "#f47230", vessel: "#00b894", feed: "#6a4ce2" };
 
 // Lazy: Cesium is large; only pages with a map pay for it. Static runtime + offline imagery live at /cesium/.
 let cesium: Promise<Cesium> | null = null;
@@ -53,10 +53,15 @@ export function TrackMap({ runIds, live, windowS, height = 360 }: { runIds: stri
       try {
         const imagery = await Cs.TileMapServiceImageryProvider.fromUrl(Cs.buildModuleUrl("Assets/Textures/NaturalEarthII"));
         // offline world imagery shipped with Cesium (no ion, no CDN), rendered monochrome to match the UI
-        const base = new Cs.ImageryLayer(imagery, { saturation: 0, brightness: 0.42, contrast: 1.15 });
+        const base = new Cs.ImageryLayer(imagery, { saturation: 0.35, brightness: 1.05, contrast: 1.0 });
         viewer.current = new Cs.CesiumWidget(el.current, { baseLayer: base, requestRenderMode: true, scene3DOnly: true });
-        viewer.current.scene.globe.baseColor = Cs.Color.fromCssColorString("#0b0b0d");
-        viewer.current.scene.backgroundColor = Cs.Color.BLACK;
+        const sc = viewer.current.scene; // light map surface, like the rest of the workspace
+        sc.globe.baseColor = Cs.Color.fromCssColorString("#dfe3e6");
+        sc.backgroundColor = Cs.Color.fromCssColorString("#eceef0");
+        if (sc.skyBox) sc.skyBox.show = false;
+        if (sc.skyAtmosphere) sc.skyAtmosphere.show = false;
+        if (sc.sun) sc.sun.show = false;
+        if (sc.moon) sc.moon.show = false;
         setReady(true);
       } catch (e) {
         setError(`3D map unavailable: ${(e as Error).message}`);
@@ -77,7 +82,7 @@ export function TrackMap({ runIds, live, windowS, height = 360 }: { runIds: stri
       const clampLat = (x: number) => Math.max(-89.9, Math.min(89.9, x)), clampLon = (x: number) => Math.max(-180, Math.min(180, x));
       v.entities.add({ rectangle: {
         coordinates: Cs.Rectangle.fromDegrees(clampLon(Math.min(...lons) - pad), clampLat(Math.min(...lats) - pad), clampLon(Math.max(...lons) + pad), clampLat(Math.max(...lats) + pad)),
-        material: new Cs.GridMaterialProperty({ color: Cs.Color.WHITE.withAlpha(0.22), cellAlpha: 0.04, lineCount: new Cs.Cartesian2(10, 10), lineThickness: new Cs.Cartesian2(1, 1) }),
+        material: new Cs.GridMaterialProperty({ color: Cs.Color.BLACK.withAlpha(0.18), cellAlpha: 0.04, lineCount: new Cs.Cartesian2(10, 10), lineThickness: new Cs.Cartesian2(1, 1) }),
       } });
     }
     for (const tr of all) {
@@ -87,10 +92,10 @@ export function TrackMap({ runIds, live, windowS, height = 360 }: { runIds: stri
       const n = tr.t.length - 1;
       v.entities.add({
         position: Cs.Cartesian3.fromDegrees(tr.lon[n], tr.lat[n], tr.alt[n]),
-        point: { pixelSize: tr.kind === "vehicle" ? 10 : 6, color, outlineColor: Cs.Color.BLACK, outlineWidth: 1.5 },
+        point: { pixelSize: tr.kind === "vehicle" ? 10 : 6, color, outlineColor: Cs.Color.WHITE, outlineWidth: 1.5 },
         label: { show: all.length <= 25 || tr.kind === "vehicle", // a busy sea lane: points, not 200 overlapping labels
-          text: tr.kind === "vessel" ? tr.name : `${tr.name}  ${Math.round(tr.alt[n])} m`, font: "bold 13px Arial, sans-serif", fillColor: Cs.Color.WHITE,
-          showBackground: true, backgroundPadding: new Cs.Cartesian2(7, 4), backgroundColor: Cs.Color.fromCssColorString("rgba(0,0,0,0.6)"), pixelOffset: new Cs.Cartesian2(10, -12),
+          text: tr.kind === "vessel" ? tr.name : `${tr.name}  ${Math.round(tr.alt[n])} m`, font: "bold 13px Arial, sans-serif", fillColor: Cs.Color.fromCssColorString("#18181b"),
+          showBackground: true, backgroundPadding: new Cs.Cartesian2(7, 4), backgroundColor: Cs.Color.fromCssColorString("rgba(255,255,255,0.9)"), pixelOffset: new Cs.Cartesian2(10, -12),
           horizontalOrigin: Cs.HorizontalOrigin.LEFT },
       });
     }
@@ -116,7 +121,7 @@ export function TrackMap({ runIds, live, windowS, height = 360 }: { runIds: stri
       const { t, live: isLive } = (e as CustomEvent<{ t: number; live: boolean }>).detail;
       const v = viewer.current, Cs = C.current;
       if (!v || !Cs || isLive !== !!live) return;
-      const marker = v.entities.getById("cursor") ?? v.entities.add({ id: "cursor", point: { pixelSize: 12, color: Cs.Color.WHITE, outlineColor: Cs.Color.fromCssColorString("#0a84ff"), outlineWidth: 3 } });
+      const marker = v.entities.getById("cursor") ?? v.entities.add({ id: "cursor", point: { pixelSize: 12, color: Cs.Color.WHITE, outlineColor: Cs.Color.fromCssColorString("#6a4ce2"), outlineWidth: 3 } });
       const p = all.map((tr) => at(tr, live ? t - tr.t0 : t)).find(Boolean);
       marker.show = !!p;
       if (p) marker.position = new Cs.ConstantPositionProperty(Cs.Cartesian3.fromDegrees(p[0], p[1], p[2]));

@@ -5,14 +5,14 @@ import uPlot from "uplot";
 import { api } from "./auth";
 import { Chan } from "./lib";
 
-// Series colours, fixed order (never cycled): dark-surface categorical palette, validated for colour-blind separation
-// (worst adjacent CVD dE 10.1) and >=3:1 contrast on our card surface. Estimate = blue, setpoint = orange (stepped).
-export const PALETTE = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"];
+// Series colours, fixed order (never cycled): light-surface categorical palette, validated for colour-blind separation
+// (worst adjacent CVD dE 11.8 on white); legends + labels always on (relief rule for the lighter slots).
+export const PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
 
 export type Line = { label: string; t: number[]; v: (number | null)[]; step?: boolean };
 export type Band = { t0: number; t1: number; label: string; color: string; bottom?: boolean };
 
-const AXIS = { stroke: "#8e8e93", grid: { stroke: "rgba(255,255,255,0.06)" }, ticks: { stroke: "rgba(255,255,255,0.08)" }, font: "11px Geist Mono Variable" };
+const AXIS = { stroke: "#6b6b74", grid: { stroke: "rgba(0,0,0,0.07)" }, ticks: { stroke: "rgba(0,0,0,0.12)" }, font: "11px Geist Mono Variable" };
 const mmss = (v: number) => { const s = Math.max(0, v); return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`; };
 
 /** Multi-series engineering plot: legend, units, synced cursor, drag-to-zoom, optional flight-mode bands. */
