@@ -8,7 +8,7 @@ import { ProcedurePanel, stepBands, useExecutions } from "./Procedures";
 import { Line, Panel, resolvePanels } from "./Views";
 
 type Source = { kind: string; port?: number; bbox?: number[]; source_run?: string; speed?: number; stop_reason?: string };
-type Feed = Run & { source: Source; program: string; channels: number | null; alerts: number; age_s: number | null; stale: boolean; t_start: number | null; received_age_s: number | null };
+export type Feed = Run & { source: Source; program: string; channels: number | null; alerts: number; age_s: number | null; stale: boolean; t_start: number | null; received_age_s: number | null };
 type LiveResp = { agent_online: boolean; mavlink_ports: number[]; nmea_ports: number[]; feeds: Feed[] };
 type Msg = { status?: string; ping?: number; ch?: Record<string, { n: string; u: string; t: number[]; v: number[] }>; alerts?: Alert[]; events?: Ev[] };
 type Alert = { test_point: string; title: string; channel: string; observed: number; detail: string; t_ns: number; text: string };
@@ -184,7 +184,7 @@ function StartFeed({ resp }: { resp?: LiveResp }) {
   );
 }
 
-function PushHelp({ feed }: { feed: Feed }) {
+export function PushHelp({ feed }: { feed: Feed }) {
   const url = `${location.origin}/api/live/${feed.id}/write`;
   return (
     <div className="push-help">

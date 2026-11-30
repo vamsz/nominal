@@ -48,6 +48,12 @@ Status of the original phases lives in `PROGRESS.md`.
 - Shell: banner · top bar (program switcher, search, user) · app sidebar (Home, Import, Explore, Live, Range,
   Static, Sea, Autonomy, Programs, Share, Admin) — only apps that exist are shown
 
+## Connect (live sources)
+- [x] **Connect hub**: auto-discovery of anything sending MAVLink (UDP 14550–14559) or NMEA/AIS (10110–10119) — vehicle /
+  autopilot identified from its own heartbeat — one click records it; app catalog (QGroundControl, Mission Planner,
+  MAVProxy, PX4/ArduPilot SITL, OpenCPN, Signal K, AIS, ADS-B, Digitraffic, Python/LabVIEW/Telegraf, edge agent) with
+  the one setting each needs and auto-record when the first packet lands
+
 ## Import (how data gets in)
 Done: drag & drop of files / folders, format from first bytes, asset from hardware ID, queue with outcomes.
 Done: Mapping Wizard + lab templates (transposed / headerless / ';' / local-clock exports, calibration scale).

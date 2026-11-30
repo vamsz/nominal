@@ -24,6 +24,7 @@ export function Home({ me }: { me?: Me }) {
       <header className="page-head">
         <h2>{me?.name ? `${me.name.split(" ")[0]}'s overview` : "Overview"}</h2>
         <span className="muted small">{h ? `${h.stats.programs} programs · ${h.stats.runs} runs` : ""}</span>
+        <div className="head-actions"><a className="btn primary small" href="#/connect">Connect a source</a></div>
       </header>
       {empty && (
         <div className="glass card empty">

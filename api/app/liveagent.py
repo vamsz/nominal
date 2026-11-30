@@ -338,6 +338,11 @@ def main():
     retry_at: dict[uuid.UUID, float] = {}
     last_watch = time.monotonic()
     log.info("live agent up; MAVLink UDP ports %s-%s", *live.MAV_PORTS)
+    from .discover import TTL_S, Discovery
+
+    ports = [*range(live.MAV_PORTS[0], live.MAV_PORTS[1] + 1), *range(live.NMEA_PORTS[0], live.NMEA_PORTS[1] + 1)]
+    discovery = Discovery(ports, lambda p, doc: live._redis().set(f"{live.DISCOVER_KEY}{p}", doc, ex=TTL_S))
+    discovery.start()
     while True:
         try:
             live._redis().set(live.HEARTBEAT_KEY, int(time.time()), ex=10)
@@ -352,6 +357,8 @@ def main():
                 del feeds[rid]
                 if rid in wanted:  # crashed: back off before restarting (port in use, network down…)
                     retry_at[rid] = time.monotonic() + 30
+        # discovery steps off every port a feed owns before that feed binds it
+        discovery.set_owned({s["port"] for s in wanted.values() if s.get("kind") in ("mavlink_udp", "nmea_udp")})
         for rid, src in wanted.items():
             if rid not in feeds and src.get("kind") in SOURCES and time.monotonic() >= retry_at.get(rid, 0):
                 log.info("starting %s feed %s", src["kind"], rid)

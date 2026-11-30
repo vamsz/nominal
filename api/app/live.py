@@ -46,6 +46,7 @@ router = APIRouter()
 REDIS_HOST = os.environ.get("REDIS_HOST", "localhost")
 MAV_PORTS = (14550, 14559)  # published by the live agent container (deploy/docker-compose.yml)
 NMEA_PORTS = (10110, 10119)  # NMEA 0183 over UDP (10110 = the IANA NMEA-over-IP port)
+DISCOVER_KEY = "discover:"  # + port: what the live agent hears there (discover.py)
 PUSH_MAX_BYTES = 5 * 1024 * 1024
 # seconds of silence before a feed shows as quiet (ADS-B polls every 15 s, Digitraffic AIS every 30 s + latency)
 STALE_S = {"opensky": 60, "ais_digitraffic": 120}
@@ -441,3 +442,30 @@ async def watch_live(ws: WebSocket, run_id: uuid.UUID):
     finally:
         await ps.unsubscribe()
         await r.aclose()
+
+
+@router.get("/connect/discovered")
+def discovered(c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    """Applications sending at REDline right now (auto-detected), and which ports live feeds already record."""
+    from .access import _deny_external_org, _readable_programs
+
+    _deny_external_org(c)
+    ports = [*range(MAV_PORTS[0], MAV_PORTS[1] + 1), *range(NMEA_PORTS[0], NMEA_PORTS[1] + 1)]
+    try:
+        raw = _redis().mget([f"{DISCOVER_KEY}{p}" for p in ports])
+    except Exception:  # noqa: BLE001  redis down: nothing discovered, page still works
+        raw = [None] * len(ports)
+    pids = _readable_programs(db, c)
+    recording = {}
+    for r in db.scalars(select(Run).where(Run.status == "live", Run.org_id == c.org.id)):
+        src = (r.meta or {}).get("source", {})
+        if src.get("port"):
+            recording[src["port"]] = {"run_id": r.id, "name": r.name, "kind": src.get("kind"),
+                                      "visible": r.program_id in pids, "received_age_s": _age(r)}
+    return {"agent_online": agent_online(), "mavlink_ports": list(MAV_PORTS), "nmea_ports": list(NMEA_PORTS),
+            "sources": [json.loads(x) for x in raw if x], "recording": recording}
+
+
+def _age(r: Run) -> float | None:
+    t = last_rx(r.id)
+    return round(time.time() - t, 1) if t else None

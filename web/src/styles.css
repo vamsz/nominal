@@ -771,3 +771,25 @@ main > .wb-panel { margin-bottom: 12px; }
 .sonar-wrap { padding: 10px 12px; display: grid; gap: 8px; }
 .sonar-canvas { width: 100%; height: 240px; border-radius: var(--r-sm); border: 1px solid var(--line); image-rendering: pixelated; cursor: crosshair; background: #0c1220; }
 .sonar-meta { min-height: 18px; }
+
+/* connect hub */
+.cx-detected { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 10px; padding: 12px; }
+.cx-src { display: grid; gap: 6px; align-content: start; padding: 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
+.cx-src .btn { justify-self: start; }
+.cx-src-head { display: flex; gap: 8px; align-items: center; }
+.cx-group { margin: 14px 0 4px; }
+.cx-group-title { font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-3); margin: 0 0 8px; }
+.cx-apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; }
+.cx-app { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center; padding: 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
+.cx-app > span { grid-column: 1; }
+.cx-app > .btn { grid-column: 2; grid-row: 1; }
+.cx-drawer { width: min(720px, 94vw); }
+.cx-body { padding: 14px 16px; display: grid; gap: 12px; overflow: auto; }
+.cx-steps { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
+.cx-steps pre { margin: 4px 0 0; padding: 8px 10px; background: var(--glass-2); border-radius: 6px; white-space: pre-wrap; font-size: 12px; }
+.cx-copy { margin-left: 8px; }
+.cx-status { padding: 12px; border-radius: var(--r); border: 1px dashed var(--line-2); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.cx-status.ok { border-style: solid; border-color: var(--good); background: var(--good-bg); }
+.cx-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--ink); animation: cxspin 0.9s linear infinite; }
+@keyframes cxspin { to { transform: rotate(360deg); } }
+.cx-note { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--warn-bg); color: var(--ink); }
