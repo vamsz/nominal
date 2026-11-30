@@ -619,7 +619,8 @@ class AskIn(BaseModel):
 
 
 def _llm(messages: list[dict], tools: list[dict]) -> dict:
-    req_body = {"model": LLM_MODEL, "messages": messages, "tools": tools, "temperature": 0.1}
+    # max_tokens: a long list in a tool result can make a small model write for minutes; answers are short bullets
+    req_body = {"model": LLM_MODEL, "messages": messages, "tools": tools, "temperature": 0.1, "max_tokens": 1200}
     if LLM_REASONING:
         req_body["reasoning_effort"] = LLM_REASONING
     body = json.dumps(req_body).encode()
