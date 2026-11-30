@@ -18,7 +18,7 @@ router = APIRouter()
 
 # One position source per vehicle, best first: fused estimate beats raw GPS.
 VEHICLE_SOURCES = ("vehicle_global_position", "vehicle_gps_position", "sensor_gps", "GLOBAL_POSITION_INT",
-                   "GPS_RAW_INT", "GGA", "RMC", "GNS", "GLL", "gps")  # PX4 · MAVLink · NMEA 0183 · GoPro
+                   "GPS_RAW_INT", "GGA", "RMC", "GNS", "GLL", "gps", "sensor")  # PX4·MAVLink·NMEA·GoPro·0601
 LAT, LON = ("lat", "latitude", "latitude_deg", "lat_deg"), ("lon", "longitude", "longitude_deg", "lon_deg")
 ALT = ("alt", "alt_m", "altitude_msl_m", "geo_alt", "baro_alt", "altitude")
 
@@ -38,8 +38,8 @@ def find_sources(names: list[str]) -> list[tuple[str, str, str, str | None]]:
             found.append((prefix, lat, lon, next((fields[k] for k in ALT if k in fields), None)))
     vehicle = [s for s in found if s[0] in VEHICLE_SOURCES]
     vehicle.sort(key=lambda s: VEHICLE_SOURCES.index(s[0]))
-    others = [s for s in found if s[0] not in VEHICLE_SOURCES and not s[0].startswith(("estimator_", "home_position",
-                                                                                         "position_setpoint"))]
+    others = [s for s in found if s[0] not in VEHICLE_SOURCES and not s[0].startswith(
+        ("estimator_", "home_position", "position_setpoint", "frame_center", "target"))]  # footprints, not vehicles
     return vehicle + others
 
 
@@ -105,4 +105,32 @@ def run_tracks(run_id: uuid.UUID, window_s: float | None = Query(None, gt=0, le=
                     "t": ((tr["t_ns"] - r.t_start_ns) / 1e9).round(3).tolist(),
                     "lat": tr["lat"].round(7).tolist(), "lon": tr["lon"].round(7).tolist(),
                     "alt": tr["alt"].round(2).tolist()})
-    return {"t_start": r.t_start_ns / 1e9, "status": r.status, "tracks": out}
+    return {"t_start": r.t_start_ns / 1e9, "status": r.status, "tracks": out, "footprints": footprints(r, chans)}
+
+
+def footprints(r: Run, chans: dict[str, Channel], limit: int = 200) -> list[dict]:
+    """STANAG 4609 / MISB 0601 sensor footprint per metadata time: platform, frame centre, the 4 image corners."""
+    need = ["frame_center.lat", "frame_center.lon", "sensor.lat", "sensor.lon"]
+    if not all(n in chans for n in need):
+        return []
+    data = {n: storage.fetch_channel(r.id, ch.id) for n, ch in chans.items()
+            if n.split(".")[0] in ("frame_center", "sensor") or n.startswith("corner")}
+    t = data["frame_center.lat"][0]
+    at = {n: np.interp(t, tv[0], tv[1]) if len(tv[0]) else None for n, tv in data.items()}
+    out = []
+    for i in range(min(len(t), limit)):
+        corners = []
+        for k in range(1, 5):
+            dla, dlo = at.get(f"corner{k}.dlat"), at.get(f"corner{k}.dlon")
+            if dla is not None and dlo is not None:
+                corners.append([round(float(at["frame_center.lat"][i] + dla[i]), 7),
+                                round(float(at["frame_center.lon"][i] + dlo[i]), 7)])
+        alt = at.get("sensor.alt")
+        fc_alt = at.get("frame_center.alt")
+        out.append({"t": round((int(t[i]) - r.t_start_ns) / 1e9, 3),
+                    "platform": [float(at["sensor.lat"][i]), float(at["sensor.lon"][i]),
+                                 float(alt[i]) if alt is not None else 0.0],
+                    "center": [float(at["frame_center.lat"][i]), float(at["frame_center.lon"][i]),
+                               float(fc_alt[i]) if fc_alt is not None else 0.0],
+                    "corners": corners if len(corners) == 4 else []})
+    return out

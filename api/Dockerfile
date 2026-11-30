@@ -1,4 +1,6 @@
 FROM python:3.12-slim
+# ffmpeg: STANAG 4609 transport streams are remuxed (stream copy, no re-encode) to MP4 so browsers can play them
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY pyproject.toml .
 COPY app app

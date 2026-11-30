@@ -18,7 +18,7 @@ class Channel(NamedTuple):
 
 FORMATS = {".csv": "csv", ".ulg": "ulog", ".tlog": "tlog", ".log": "candump", ".blf": "blf", ".nmea": "nmea",
            ".txt": "nmea", ".mp4": "gopro", ".eng": "rasp",
-           ".ch10": "ch10", ".c10": "ch10"}
+           ".ch10": "ch10", ".c10": "ch10", ".ts": "mpegts", ".mpg": "mpegts", ".m2ts": "mpegts"}
 NEEDS_DBC = {"candump", "blf"}
 _UNIT = re.compile(r"^\s*(.*?)\s*[\[(]\s*([^\])]*)\s*[\])]\s*$")  # "alt [m]" or "alt (m)"
 
@@ -32,6 +32,8 @@ def sniff(head: bytes) -> str | None:
         return "ulog"
     if len(head) > 9 and head[0] == 0 and head[8] in (0xFE, 0xFD):
         return "tlog"
+    if len(head) >= 3 * 188 and all(head[k * 188] == 0x47 for k in range(3)):  # MPEG-2 TS (STANAG 4609)
+        return "mpegts"
     if len(head) >= 12 and head[4:8] == b"ftyp":  # MP4: GoPro camera with GPMF telemetry (the video plays too)
         return "gopro"
     if head[:2] == b"\x25\xeb":  # Ch10 packet sync 0xEB25, little-endian
@@ -71,6 +73,8 @@ def parse(path: str, fmt: str, dbc_path: str | None = None, csv_mapping: dict | 
         return parse_mapped(path, csv_mapping)
     if fmt in NEEDS_DBC:
         return parse_can(path, dbc_path)
+    if fmt == "mpegts":
+        return parse_klv(path)
     if fmt == "ch10":  # IRIG 106 Chapter 10: 1553 + ARINC 429, decoded with the program's ICDs
         from .icd import decode
 
@@ -109,6 +113,24 @@ def parse_rasp(path: str) -> Iterator[Channel]:
         pts = [(0.0, 0.0), *pts]  # RASP curves start at ignition with zero thrust
     yield Channel("thrust", "N", np.array([round(t * 1e9) for t, _ in pts], dtype=np.int64),
                   np.array([v for _, v in pts], dtype=np.float64))
+
+
+def parse_klv(path: str) -> Iterator[Channel]:
+    """STANAG 4609: MISB ST 0601 metadata from the transport stream, on its own UTC time stamps."""
+    from . import klv
+
+    acc: dict[str, tuple[list, list, str]] = {}
+    for ls in klv.packets(path):
+        if not ls["checksum_ok"] or ls["t_us"] is None:
+            continue  # a corrupted local set is not evidence
+        for name, (v, unit) in ls["values"].items():
+            ts, vs, _ = acc.setdefault(name, ([], [], unit))
+            ts.append(ls["t_us"] * 1000)
+            vs.append(v)
+    if not acc:
+        raise ValueError("no checksum-valid MISB ST 0601 metadata in this transport stream")
+    for name, (ts, vs, unit) in acc.items():
+        yield Channel(name, unit, np.asarray(ts, dtype=np.int64), np.asarray(vs, dtype=np.float64))
 
 
 def parse_gopro(path: str) -> Iterator[Channel]:
@@ -284,6 +306,17 @@ def metadata(path: str, fmt: str, csv_mapping: dict | None = None) -> dict:
         return _nmea_meta(path)
     if fmt == "rasp":
         return {"info": _rasp(path)[0], "events": []}
+    if fmt == "mpegts":
+        from . import klv
+
+        sets = list(klv.packets(path))
+        text = next((s["text"] for s in sets if s["text"]), {})
+        issues = sorted({i for s in sets for i in s["issues"]})
+        bad = sum(not s["checksum_ok"] for s in sets)
+        return {"info": {k: v[:120] for k, v in text.items()}, "events": [], "utc_offset_ns": 0,
+                "klv": {"local_sets": len(sets), "bad_checksum": bad, "issues": issues,
+                        "stream_types": [hex(t) for t in klv.stream_types(path)],
+                        "video_offset_s": klv.video_offset(path)}}
     if fmt == "ch10":
         from .icd import metadata as ch10_meta
 

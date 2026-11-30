@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./auth";
 
 export type Track = { id: string; name: string; kind: "vehicle" | "aircraft" | "vessel" | "feed"; source: string; t: number[]; lat: number[]; lon: number[]; alt: number[] };
-type TracksResp = { t_start: number | null; status: string; tracks: Track[] };
+type Footprint = { t: number; platform: [number, number, number]; center: [number, number, number]; corners: [number, number][] };
+type TracksResp = { t_start: number | null; status: string; tracks: Track[]; footprints?: Footprint[] };
 type Cesium = typeof import("@cesium/engine");
 
 const COLOR = { vehicle: "#257de0", aircraft: "#f47230", vessel: "#00b894", feed: "#6a4ce2" };
@@ -101,6 +102,16 @@ export function TrackMap({ runIds, live, windowS, height = 360 }: { runIds: stri
           horizontalOrigin: Cs.HorizontalOrigin.LEFT },
       });
     }
+    const fps = data.flatMap((d) => d.footprints ?? []);
+    for (const f of fps.slice(-20)) { // STANAG 4609: what the sensor saw — line of sight + image footprint on the ground
+      v.entities.add({ polyline: { positions: Cs.Cartesian3.fromDegreesArrayHeights([f.platform[1], f.platform[0], f.platform[2], f.center[1], f.center[0], f.center[2]]),
+        width: 1.5, material: new Cs.PolylineDashMaterialProperty({ color: Cs.Color.fromCssColorString("#f47230") }) } });
+      if (f.corners.length === 4) v.entities.add({ polygon: { hierarchy: Cs.Cartesian3.fromDegreesArray(f.corners.flatMap(([la, lo]) => [lo, la])),
+        material: Cs.Color.fromCssColorString("#f47230").withAlpha(0.25), outline: true, outlineColor: Cs.Color.fromCssColorString("#f47230") } });
+      v.entities.add({ position: Cs.Cartesian3.fromDegrees(f.center[1], f.center[0], f.center[2]), point: { pixelSize: 7, color: Cs.Color.fromCssColorString("#f47230") },
+        label: { text: "frame centre", font: "11px Arial, sans-serif", pixelOffset: new Cs.Cartesian2(8, -8), horizontalOrigin: Cs.HorizontalOrigin.LEFT,
+          fillColor: Cs.Color.fromCssColorString("#18181b"), showBackground: true, backgroundColor: Cs.Color.fromCssColorString("rgba(255,255,255,0.85)") } });
+    }
     if (!framed.current && all.length && results.every((r) => !r.isLoading)) { // frame once every feed has answered
       framed.current = true;
       fit();
@@ -111,7 +122,8 @@ export function TrackMap({ runIds, live, windowS, height = 360 }: { runIds: stri
   function fit() {
     const v = viewer.current, Cs = C.current;
     if (!v || !Cs || !all.length) return;
-    const pts = all.flatMap((tr) => tr.lon.map((lo, i) => Cs.Cartesian3.fromDegrees(lo, tr.lat[i], tr.alt[i])));
+    const pts = [...all.flatMap((tr) => tr.lon.map((lo, i) => Cs.Cartesian3.fromDegrees(lo, tr.lat[i], tr.alt[i]))),
+      ...data.flatMap((d) => d.footprints ?? []).map((f) => Cs.Cartesian3.fromDegrees(f.center[1], f.center[0], f.center[2]))];
     const sphere = Cs.BoundingSphere.fromPoints(pts);
     v.camera.flyToBoundingSphere(sphere, { duration: 0, offset: new Cs.HeadingPitchRange(0, -0.55, Math.max(sphere.radius * 4.5, 120)) });
     v.scene.requestRender();
@@ -144,11 +156,12 @@ export function TrackMap({ runIds, live, windowS, height = 360 }: { runIds: stri
           {counts.aircraft > 0 && <><span className="sw" style={{ background: COLOR.aircraft }} /> {counts.aircraft} aircraft </>}
           {counts.vessel > 0 && <><span className="sw" style={{ background: COLOR.vessel }} /> {counts.vessel} ships </>}
           {counts.feed > 0 && <><span className="sw" style={{ background: COLOR.feed }} /> {counts.feed} feed </>}
+          {data.some((d) => d.footprints?.length) && <><span className="sw" style={{ background: "#f47230" }} /> sensor footprint </>}
           {!all.length && (results.some((r) => r.isLoading) ? "loading positions…" : "no position data yet")}
           {all.length > 0 && <button className="btn ghost small map-fit" onClick={fit}>Fit all</button>}
         </span>
       </div>
-      {error ? <p className="muted small">{error}</p> : <div ref={el} className="map" style={{ height }} data-tracks={all.length} />}
+      {error ? <p className="muted small">{error}</p> : <div ref={el} className="map" style={{ height }} data-tracks={all.length} data-footprints={data.reduce((n, d) => n + (d.footprints?.length ?? 0), 0)} />}
     </div>
   );
 }

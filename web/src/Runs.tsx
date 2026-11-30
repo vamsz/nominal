@@ -25,7 +25,7 @@ type Check = { id: string; plan: string; plan_id: string; test_point: string; te
 type Workbook = { id: string; name: string; channels: string[] };
 type DataResp = { t0: number; t1: number; channels: Record<string, Series> };
 
-const ACCEPT = ".csv,.ulg,.tlog,.log,.blf,.nmea,.txt,.dat,.tsv,.mp4,.eng,.ch10,.c10";
+const ACCEPT = ".csv,.ulg,.tlog,.log,.blf,.nmea,.txt,.dat,.tsv,.mp4,.eng,.ch10,.c10,.ts,.mpg,.m2ts";
 // What engineers open first, per domain (PX4/MAVLink flight, CAN motor). Falls back to the most active signals.
 const PREFERRED = [
   "vehicle_local_position.z", "vehicle_local_position.vz", "battery_status.voltage_v", "battery_status.current_a",
@@ -310,7 +310,7 @@ export function RunView({ id, canWriteFor, me }: { id: string; canWriteFor: (pro
           {tab === "overview" && r && <>
             {r.status === "ready" && <RunSummary run={r} chans={chans} onRange={setRange} onFocus={focus} />}
             <div className="panel-grid">
-              {(videos.data ?? []).slice(0, 2).map((v) => <VideoPanel key={v.index} runId={r.id} v={v} cursor={cursor} canWrite={canWriteFor(r.program_id)} />)}
+              {(videos.data ?? []).slice(0, 2).map((v) => <VideoPanel key={v.index} runId={r.id} v={v} cursor={cursor} canWrite={canWriteFor(r.program_id)} controls={!r.duration_s} />)}
               {hasTracks && <TrackMap runIds={[r.id]} height={320} />}
               {valueChans.length > 0 && <PanelFrame title="Value table" actions={<span className="muted small mono">{clock(cursor, r.started_at_utc)}</span>}>
                 <ValueTable runId={r.id} chans={valueChans} cursor={cursor} />

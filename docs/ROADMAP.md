@@ -16,10 +16,10 @@ Status of the original phases lives in `PROGRESS.md`.
 - [ ] **Calibration Manager**: certificates + expiry; blocks tests on expired sensors
 - [ ] **HIL Bench Manager**: bench bookings, setups, HIL results
 - [ ] **Autonomy Data**: label segments, curate, export training datasets with lineage
-- [ ] **Vendor ↔ Govt Share Portal**: scoped grants (channels, time window), expiry, revoke, watermark, audit
+- [x] **Vendor ↔ Govt Share Portal**: scoped grants (channels, time window), expiry, revoke, watermark, audit
 - [ ] **Program Tracker**: milestones, risk, test progress per program
 - [ ] **Low-bandwidth Sync**: edge box at the range, resumable chunks, store-and-forward
-- Protocols: [x] MAVLink · [x] MIL-STD-1553 · [x] ARINC 429 · [x] IRIG 106 Ch10 (+ ICD import) · [ ] STANAG 4609 video
+- Protocols: [x] MAVLink · [x] MIL-STD-1553 · [x] ARINC 429 · [x] IRIG 106 Ch10 (+ ICD import) · [x] STANAG 4609 video (MISB 0601 KLV, footprint, remux)
 - [x] **Video Sync**: GoPro MP4 (GPMF GPS/IMU) is its own synced video; range/onboard videos attached with offset
 
 ## Maritime apps

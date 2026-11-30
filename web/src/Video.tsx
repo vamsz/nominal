@@ -12,7 +12,7 @@ export const useVideos = (runId: string) =>
 
 /** Nominal "Video player": frames follow the workbook time cursor (timeline scrub, plot hover, playback).
  * offset_s = run time of the video's first frame, so video time = cursor - offset. */
-export function VideoPanel({ runId, v, cursor, canWrite }: { runId: string; v: Vid; cursor: number; canWrite: boolean }) {
+export function VideoPanel({ runId, v, cursor, canWrite, controls }: { runId: string; v: Vid; cursor: number; canWrite: boolean; controls?: boolean }) {
   const el = useRef<HTMLVideoElement>(null);
   const playing = useRef(false);
   const [outside, setOutside] = useState(false);
@@ -64,8 +64,8 @@ export function VideoPanel({ runId, v, cursor, canWrite }: { runId: string; v: V
         : <span className="small muted">offset {v.offset_s} s</span>}
     </>}>
       <div className="video-wrap">
-        <video ref={el} src={`/api${v.url}`} preload="auto" muted playsInline onLoadedMetadata={() => seek(cursor)} />
-        {outside && <div className="video-outside">No video at this time · video covers {v.offset_s.toFixed(2)} s onward</div>}
+        <video ref={el} src={`/api${v.url}`} preload="auto" muted playsInline controls={controls} onLoadedMetadata={() => seek(cursor)} />
+        {outside && !controls && <div className="video-outside">No video at this time · video covers {v.offset_s.toFixed(2)} s onward</div>}
       </div>
     </PanelFrame>
   );

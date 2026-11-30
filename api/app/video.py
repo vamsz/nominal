@@ -38,6 +38,8 @@ def run_videos(r) -> list[dict]:
     if r.format == "gopro" and r.object_key:
         out.append({"key": r.object_key, "filename": r.filename, "size": r.size_bytes, "sha256": r.sha256,
                     "offset_s": meta.get("video_offset_s", 0.0), "source": "camera telemetry file"})
+    if (v := meta.get("video")) and r.format == "mpegts":  # remuxed from the TS by the worker
+        out.append({**v, "offset_s": meta.get("video_offset_s", v["offset_s"])})
     return out + list(meta.get("videos", []))
 
 
@@ -113,7 +115,7 @@ def set_offset(run_id: uuid.UUID, index: int, body: OffsetIn, c: Ctx = Depends(c
     if not 0 <= index < len(vids):
         raise HTTPException(404, "video not found")
     meta = dict(r.meta or {})
-    own = 1 if r.format == "gopro" else 0
+    own = 1 if r.format == "gopro" or (r.format == "mpegts" and meta.get("video")) else 0
     if index < own:
         meta["video_offset_s"] = body.offset_s
     else:

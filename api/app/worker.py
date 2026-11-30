@@ -26,6 +26,33 @@ APP_URL = os.environ.get("APP_URL", "http://localhost:3000")
 ASSET_IDS = ("sys_uuid",)  # board-unique IDs logged by the autopilot (PX4: MCU UUID); model names are not unique
 
 
+def remux_video(path: str, run: Run) -> dict:
+    """TS (H.264) → MP4 by stream copy: no re-encode, every frame as recorded; stored beside the immutable raw TS.
+    Video frame 0 sits `offset_s` on the run clock (run t = 0 is the first KLV sample)."""
+    import hashlib
+    import shutil
+    import subprocess
+
+    if not shutil.which("ffmpeg"):
+        return {"video_error": "ffmpeg is not installed on this worker"}
+    out = path + ".mp4"
+    r = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", path, "-map", "0:v:0", "-c", "copy",
+                        "-movflags", "+faststart", out], capture_output=True, timeout=1800)
+    if r.returncode != 0 or not os.path.exists(out):
+        return {"video_error": r.stderr.decode(errors="replace")[-500:] or "remux failed"}
+    data_sha = hashlib.sha256(open(out, "rb").read()).hexdigest()
+    size = os.path.getsize(out)
+    key = f"{run.org_id}/{run.program_id}/{run.id}/derived/{data_sha[:16]}.mp4"
+    with open(out, "rb") as f:
+        try:
+            storage.put_raw(key, f, size, data_sha)
+        except Exception:  # noqa: BLE001  same bytes already stored by an earlier parse: objects are immutable
+            pass
+    off = ((run.meta or {}).get("klv") or {}).get("video_offset_s")
+    return {"video": {"key": key, "size": size, "sha256": data_sha, "offset_s": -(off or 0.0),
+                      "filename": run.filename.rsplit(".", 1)[0] + ".mp4", "source": "STANAG 4609 (H.264 copy)"}}
+
+
 def detect_asset(db, run: Run) -> None:
     """Link the run to the asset whose serial is the hardware ID inside the file (unless a user already chose one)."""
     from sqlalchemy import func as f
@@ -91,6 +118,8 @@ def ingest(run_id: uuid.UUID) -> None:
                 mapping = (run.meta or {}).get("csv_mapping")
                 run.meta = {**(run.meta or {}), **parsers.metadata(path, run.format, mapping)}  # keep provenance
                 detect_asset(db, run)
+                if run.format == "mpegts":  # STANAG 4609: make the video playable in any browser
+                    run.meta = {**run.meta, **remux_video(path, run)}
             if not seen:
                 raise ValueError("no numeric channels found in file")
             run.t_start_ns, run.t_end_ns, run.sample_count, run.status = t0, t1, total, "ready"
