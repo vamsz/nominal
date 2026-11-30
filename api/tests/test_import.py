@@ -58,3 +58,25 @@ def test_import_queue_reports_failed_checks_and_stays_in_org(client, as_user, or
     assert (mine["checks_failed"], mine["checks_total"], mine["program_name"]) == (1, 1, "UAS")  # real overspeed
     outsider = as_user(org + "-x", "admin", "org_admin")
     assert all(x["id"] != run["id"] for x in client.get("/runs/recent", headers=outsider).json())
+
+
+def test_home_today_alerts_and_program_health(client, as_user, org, stores):  # noqa: F811
+    lead, pid = _setup(client, as_user, org)
+    plan = client.post(f"/programs/{pid}/test-plans", headers=lead, json={"name": "Yard"}).json()
+    for code, hi in (("TP-SPD", 50), ("TP-RPM", 2100)):
+        ch = "CCVS1.WheelBasedVehicleSpeed" if code == "TP-SPD" else "EEC1.EngineSpeed"
+        client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={
+            "code": code, "title": code, "limits": [{"channel": ch, "kind": "max", "hi": hi}]})
+    run = client.post(f"/programs/{pid}/runs", headers=lead, files={
+        "file": ("truck.log", (REAL / "kenworth_t660_drive.log").read_bytes()),
+        "dbc": ("j1939.dbc", (REAL / "j1939_demo.dbc").read_bytes())}).json()
+    worker.ingest(stores.queued[-1])
+    points = client.get(f"/test-plans/{plan['id']}", headers=lead).json()["points"]
+    tp = next(p for p in points if p["code"] == "TP-RPM")
+    client.post(f"/test-points/{tp['id']}/close", json={"run_id": run["id"], "note": "1791 rpm < 2100"}, headers=lead)
+
+    h = client.get("/home", headers=lead).json()
+    assert h["today"]["runs"] == 1 and h["today"]["checks_failed"] == 1  # the real overspeed
+    assert h["alerts"][0]["level"] == "fail" and "TP-SPD" in h["alerts"][0]["text"]
+    (ph,) = h["health"]
+    assert (ph["points"], ph["closed"], ph["next"]) == (2, 1, "TP-SPD TP-SPD")

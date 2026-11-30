@@ -9,6 +9,7 @@ import time
 import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
@@ -477,7 +478,54 @@ def home(c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
                   "samples": db.scalar(select(func.coalesce(func.sum(Run.sample_count), 0)).where(in_scope)),
                   "assets": db.scalar(select(func.count()).select_from(Asset).where(Asset.org_id == c.org.id))},
         "recent_runs": [{**_run_out(r), "program_name": names.get(r.program_id, "")} for r in recent],
+        **_home_ops(db, c, pids, names),
     }
+
+
+def _home_ops(db: Session, c: Ctx, pids: list, names: dict) -> dict:
+    """Today · alerts · program health: what a test lead checks first in the morning."""
+    from .models import Finding, TestPlan, TestPoint
+
+    day_ago = datetime.now(UTC) - timedelta(hours=24)
+    in_scope = Run.program_id.in_(pids)
+    today_ids = list(db.scalars(select(Run.id).where(in_scope, Run.created_at >= day_ago, Run.format != "live")))
+    failed_today = db.scalar(select(func.count()).select_from(CheckResult).where(
+        CheckResult.run_id.in_(today_ids), CheckResult.passed.is_(False))) if today_ids else 0
+    live_now = db.scalar(select(func.count()).select_from(Run).where(in_scope, Run.status == "live"))
+
+    alerts = []
+    fails = db.execute(select(CheckResult, Run.name, Run.id, TestPoint.code, TestPoint.title)
+                       .join(Run, Run.id == CheckResult.run_id)
+                       .join(TestPoint, TestPoint.id == CheckResult.test_point_id)
+                       .where(in_scope, CheckResult.passed.is_(False))
+                       .order_by(CheckResult.evaluated_at.desc()).limit(6)).all()
+    for cr, run_name, run_id, code, title in fails:
+        alerts.append({"level": "fail", "text": f"{run_name}: {code} {title}", "detail": cr.detail, "run_id": run_id,
+                       "at": cr.evaluated_at})
+    for r in db.scalars(select(Run).where(in_scope, Run.format == "live", Run.created_at >= day_ago)):
+        for e in (r.meta or {}).get("events", [])[-20:]:
+            if e.get("level") in ("REDLINE", "WATCH"):
+                alerts.append({"level": "fail" if e["level"] == "REDLINE" else "pending",
+                               "text": f"{r.name}: {e['text']}", "detail": e["level"].lower(), "run_id": r.id,
+                               "at": r.created_at})
+    failed_imports = select(Run).where(in_scope, Run.status == "failed").order_by(Run.created_at.desc()).limit(3)
+    for r in db.scalars(failed_imports):
+        alerts.append({"level": "fail", "text": f"{r.name}: import failed", "detail": r.error[:200], "run_id": r.id,
+                       "at": r.created_at})
+
+    health = []
+    for pid in pids:
+        pts = db.execute(select(TestPoint.code, TestPoint.title, TestPoint.status, TestPlan.name)
+                         .join(TestPlan, TestPlan.id == TestPoint.plan_id).where(TestPlan.program_id == pid)
+                         .order_by(TestPlan.created_at, TestPoint.code)).all()
+        open_findings = db.scalar(select(func.count()).select_from(Finding)
+                                  .where(Finding.program_id == pid, Finding.status == "open"))
+        nxt = next((f"{code} {title}" for code, title, st, _ in pts if st != "closed"), None)
+        health.append({"program_id": pid, "program": names.get(pid, ""), "points": len(pts),
+                       "closed": sum(1 for p in pts if p[2] == "closed"), "next": nxt, "open_findings": open_findings})
+    health.sort(key=lambda h: (-h["points"], h["program"]))
+    return {"today": {"runs": len(today_ids), "checks_failed": failed_today, "live_now": live_now},
+            "alerts": alerts[:8], "health": health}
 
 
 @app.get("/search")
