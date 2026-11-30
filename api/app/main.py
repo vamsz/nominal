@@ -563,7 +563,7 @@ def fleet_trend(channel: str = Query(min_length=1, max_length=255), asset_id: uu
             for i, n, at, a, lo, mn, hi, u in db.execute(q)]
 
 
-from . import analysis, analyst, config, connections, live, procedures, rangetest, tracks, watch  # noqa: E402
+from . import analysis, analyst, config, connections, live, procedures, rangetest, tracks, verification, watch  # noqa: E402
 
 app.include_router(rangetest.router)
 app.include_router(analysis.router)
@@ -574,6 +574,7 @@ app.include_router(tracks.router)
 app.include_router(watch.router)
 app.include_router(procedures.router)
 app.include_router(config.router)
+app.include_router(verification.router)
 
 
 @app.get("/metrics", include_in_schema=False)

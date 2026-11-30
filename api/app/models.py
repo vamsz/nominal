@@ -129,6 +129,9 @@ class Requirement(Base):
     code: Mapped[str] = mapped_column(String(40))
     title: Mapped[str] = mapped_column(String(300))
     text: Mapped[str] = mapped_column(Text, default="")
+    category: Mapped[str] = mapped_column(String(16), default="essential")  # GSQR: essential | desirable
+    reference: Mapped[str] = mapped_column(String(200), default="")  # e.g. "GSQR 1023 para 4.2.1"
+    target: Mapped[str] = mapped_column(String(300), default="")  # e.g. "Endurance >= 45 min at 2 km AMSL"
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (UniqueConstraint("program_id", "code"),)
 

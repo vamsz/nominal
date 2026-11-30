@@ -88,12 +88,16 @@ class RequirementIn(BaseModel):
     code: str = Field(min_length=1, max_length=40)
     title: str = Field(min_length=1, max_length=300)
     text: str = Field("", max_length=20_000)
+    category: Literal["essential", "desirable"] = "essential"
+    reference: str = Field("", max_length=200)
+    target: str = Field("", max_length=300)
 
 
 @router.get("/programs/{program_id}/requirements")
 def list_requirements(program_id: uuid.UUID, c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
     p, _ = _member(db, c, program_id)
-    return [{"id": r.id, "code": r.code, "title": r.title, "text": r.text}
+    return [{"id": r.id, "code": r.code, "title": r.title, "text": r.text, "category": r.category,
+             "reference": r.reference, "target": r.target}
             for r in db.scalars(select(Requirement).where(Requirement.program_id == p.id).order_by(Requirement.code))]
 
 
@@ -110,7 +114,8 @@ def create_requirement(program_id: uuid.UUID, body: RequirementIn, c: Ctx = Depe
         raise HTTPException(409, f"requirement {body.code} already exists") from None
     c.audit(db, "requirement.create", "requirement", r.id, code=r.code)
     db.commit()
-    return {"id": r.id, "code": r.code, "title": r.title, "text": r.text}
+    return {"id": r.id, "code": r.code, "title": r.title, "text": r.text, "category": r.category,
+            "reference": r.reference, "target": r.target}
 
 
 # ---------- test plans / points / limits ----------
