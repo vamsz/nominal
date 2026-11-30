@@ -20,7 +20,7 @@ const STATUS: Record<Row["status"], [string, string, string]> = {
 const VERDICT: Record<string, string> = { pass: "s-good-text", fail: "s-critical-text", no_data: "muted" };
 
 /** Open an authenticated export (CSV download / printable HTML) without exposing the token in a URL. */
-async function openAuthed(path: string, download?: string) {
+export async function openAuthed(path: string, download?: string) {
   const user = await oidc.getUser();
   const res = await fetch(`/api${path}`, { headers: { authorization: `Bearer ${user?.access_token}` } });
   if (!res.ok) { toast(`export failed (${res.status})`, "err"); return; }

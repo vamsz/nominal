@@ -592,6 +592,7 @@ from . import (  # noqa: E402
     live,
     procedures,
     rangetest,
+    staticfire,
     tracks,
     verification,
     video,
@@ -610,6 +611,7 @@ app.include_router(config.router)
 app.include_router(verification.router)
 app.include_router(video.router)
 app.include_router(csvmap.router)
+app.include_router(staticfire.router)
 
 
 @app.get("/metrics", include_in_schema=False)

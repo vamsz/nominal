@@ -17,7 +17,7 @@ class Channel(NamedTuple):
 
 
 FORMATS = {".csv": "csv", ".ulg": "ulog", ".tlog": "tlog", ".log": "candump", ".blf": "blf", ".nmea": "nmea",
-           ".txt": "nmea", ".mp4": "gopro"}
+           ".txt": "nmea", ".mp4": "gopro", ".eng": "rasp"}
 NEEDS_DBC = {"candump", "blf"}
 _UNIT = re.compile(r"^\s*(.*?)\s*[\[(]\s*([^\])]*)\s*[\])]\s*$")  # "alt [m]" or "alt (m)"
 
@@ -69,8 +69,40 @@ def parse(path: str, fmt: str, dbc_path: str | None = None, csv_mapping: dict | 
         return parse_mapped(path, csv_mapping)
     if fmt in NEEDS_DBC:
         return parse_can(path, dbc_path)
-    readers = {"csv": parse_csv, "ulog": parse_ulog, "tlog": parse_tlog, "nmea": parse_nmea, "gopro": parse_gopro}
+    readers = {"csv": parse_csv, "ulog": parse_ulog, "tlog": parse_tlog, "nmea": parse_nmea, "gopro": parse_gopro,
+               "rasp": parse_rasp}
     return readers[fmt](path)
+
+
+def _rasp(path: str) -> tuple[dict, list[tuple[float, float]]]:
+    """RASP .eng (static-fire thrust curve, the format of motor certification data): ';' comments, a header
+    `name diameter_mm length_mm delays propellant_kg total_kg mfg`, then `t_s thrust_N` pairs from ignition."""
+    head, pts = None, []
+    with open(path, encoding="latin-1") as f:
+        for line in f:
+            line = line.split(";", 1)[0].strip()
+            if not line:
+                continue
+            if head is None:
+                head = line.split()
+                if len(head) < 7:
+                    raise ValueError("RASP header needs: name diameter length delays propellant_kg total_kg mfg")
+                continue
+            t, v = line.split()[:2]
+            pts.append((float(t), float(v)))
+    if not pts:
+        raise ValueError("no thrust points in .eng file")
+    info = {"motor": head[0], "diameter_mm": head[1], "length_mm": head[2], "delays": head[3],
+            "propellant_kg": head[4], "total_kg": head[5], "manufacturer": head[6]}
+    return info, pts
+
+
+def parse_rasp(path: str) -> Iterator[Channel]:
+    _, pts = _rasp(path)
+    if pts[0][0] > 0:
+        pts = [(0.0, 0.0), *pts]  # RASP curves start at ignition with zero thrust
+    yield Channel("thrust", "N", np.array([round(t * 1e9) for t, _ in pts], dtype=np.int64),
+                  np.array([v for _, v in pts], dtype=np.float64))
 
 
 def parse_gopro(path: str) -> Iterator[Channel]:
@@ -244,6 +276,8 @@ def metadata(path: str, fmt: str, csv_mapping: dict | None = None) -> dict:
         return {"utc_offset_ns": 0} if csv_mapping.get("time_format") == "datetime" else {}
     if fmt == "nmea":
         return _nmea_meta(path)
+    if fmt == "rasp":
+        return {"info": _rasp(path)[0], "events": []}
     if fmt == "gopro":  # the MP4 is also the run's video: telemetry t=0 is the first video frame
         from . import gpmf
 

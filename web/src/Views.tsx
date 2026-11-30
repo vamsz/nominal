@@ -41,12 +41,14 @@ export type Row = { title?: string; unit?: string; lines: Line[] };
 type ChartProps = {
   title: string; unit?: string; lines?: Line[]; rows?: Row[]; x: [number, number]; bands?: Band[]; onZoom?: (r: [number, number]) => void;
   live?: boolean; height?: number; caption?: string; startEpoch?: number | null; events?: PlotEvent[]; actions?: ReactNode;
+  yLog?: boolean; // log y (spectra)
+  xUnit?: string; // plain numeric x axis ("s", "Hz"): not the run clock, not synced with the workbook cursor
 };
 
 /** Nominal-style time series chart: rows stacked on one shared time axis, step / mode strip and grouped event
  * badges above the first row, wall-clock x axis on the last row, hover tooltip, and a legend column on the right
  * (row · axis · channels with the value at the cursor; click to hide). */
-export function Panel({ title, unit, lines, rows, x, bands, onZoom, live, height, caption, startEpoch, events, actions }: ChartProps) {
+export function Panel({ title, unit, lines, rows, x, bands, onZoom, live, height, caption, startEpoch, events, actions, xUnit, yLog }: ChartProps) {
   const all: Row[] = rows ?? [{ unit, lines: lines ?? [] }];
   const plots = useRef<(uPlot | null)[]>([]);
   const vals = useRef<Record<string, HTMLSpanElement | null>>({});
@@ -72,7 +74,7 @@ export function Panel({ title, unit, lines, rows, x, bands, onZoom, live, height
         <div className="ts-rows">
           {all.map((r, ri) => (
             <RowPlot key={ri} row={r} rowIdx={ri} colors={colored[ri]} x={x} height={rowH + (ri === 0 && (bands?.length || events?.length) ? 16 : 0) + (ri === all.length - 1 ? 42 : 0)}
-              first={ri === 0} last={ri === all.length - 1} bands={bands} events={ri === 0 ? events : undefined} live={live} startEpoch={startEpoch}
+              first={ri === 0} last={ri === all.length - 1} bands={bands} events={ri === 0 ? events : undefined} live={live} startEpoch={startEpoch} xUnit={xUnit} yLog={yLog}
               onZoom={onZoom} vals={vals} plots={plots} hidden={hidden} />
           ))}
         </div>
@@ -112,10 +114,11 @@ function clusterEvents(u: uPlot, evs: PlotEvent[], gap: number) {
   return out;
 }
 
-function RowPlot({ row, rowIdx, colors, x, height, first, last, bands, events, live, startEpoch, onZoom, vals, plots, hidden }: {
+function RowPlot({ row, rowIdx, colors, x, height, first, last, bands, events, live, startEpoch, onZoom, vals, plots, hidden, xUnit, yLog }: {
   row: Row; rowIdx: number; colors: string[]; x: [number, number]; height: number; first: boolean; last: boolean; bands?: Band[]; events?: PlotEvent[];
   live?: boolean; startEpoch?: number | null; onZoom?: (r: [number, number]) => void;
   vals: MutableRefObject<Record<string, HTMLSpanElement | null>>; plots: MutableRefObject<(uPlot | null)[]>; hidden: Set<string>;
+  xUnit?: string; yLog?: boolean;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const tip = useRef<HTMLDivElement>(null);
@@ -135,7 +138,7 @@ function RowPlot({ row, rowIdx, colors, x, height, first, last, bands, events, l
 
   useEffect(() => {
     const dpr = devicePixelRatio;
-    const t0 = live ? 0 : startEpoch ?? null; // live x is epoch s; recorded x is run-relative s -> wall clock when the run knows its start
+    const t0 = xUnit ? null : live ? 0 : startEpoch ?? null; // live x is epoch s; recorded x is run-relative s -> wall clock
     const wall = (v: number) => new Date((t0! + v) * 1000).toISOString();
     const xAxis: uPlot.Axis = {
       ...AXIS, incrs: TIME_INCRS, space: 70, show: last, size: last ? 28 : 0,
@@ -144,14 +147,15 @@ function RowPlot({ row, rowIdx, colors, x, height, first, last, bands, events, l
         for (let v = Math.ceil((t0 + min) / incr) * incr - t0; v <= max + 1e-9; v += incr) out.push(v);
         return out;
       },
-      values: (_u, ticks, _i, _s, incr) => ticks.map((v) => t0 == null ? mmss(v) : wall(v).slice(11, incr < 1 ? 23 : 19)),
+      values: (_u, ticks, _i, _s, incr) => ticks.map((v) => xUnit ? String(+v.toFixed(4)) : t0 == null ? mmss(v) : wall(v).slice(11, incr < 1 ? 23 : 19)),
       ...(t0 != null && last ? { label: `${wall(xWin.current[0]).slice(0, 10)} UTC`, labelSize: 14, labelGap: 0 } : {}),
+      ...(xUnit && last ? { label: xUnit, labelSize: 14, labelGap: 0 } : {}),
     };
     const u = new uPlot({
       width: el.current!.clientWidth, height,
       padding: [strip ? 26 : 8, 12, last ? 0 : 6, 0],
-      cursor: { sync: { key: live ? "live" : "run" }, drag: { x: !live, y: false, setScale: false }, points: { size: 6 }, y: false },
-      scales: { x: { time: false, range: () => [xWin.current[0], xWin.current[1]] } },
+      cursor: { sync: { key: xUnit ? `x-${xUnit}` : live ? "live" : "run" }, drag: { x: !live, y: false, setScale: false }, points: { size: 6 }, y: false },
+      scales: { x: { time: false, range: () => [xWin.current[0], xWin.current[1]] }, ...(yLog ? { y: { distr: 3 } } : {}) },
       legend: { show: false },
       axes: [xAxis, { ...AXIS, size: 54, label: `Axis ${rowIdx}${row.unit ? ` - ${row.unit}` : ""}`, labelSize: 16, labelGap: 2, ...(lines.length === 1 ? { stroke: colors[0] } : {}) }],
       series: [{}, ...lines.map((l, i) => ({ label: l.label, stroke: colors[i], width: 1.25, spanGaps: true,
@@ -211,14 +215,14 @@ function RowPlot({ row, rowIdx, colors, x, height, first, last, bands, events, l
             if (left < 0 || !parts.length || !over.current) t.style.display = "none";
             else {
               const tv = u.posToVal(left, "x");
-              const tt = live ? new Date(tv * 1000).toISOString().slice(11, 23) : startEpoch != null ? new Date((startEpoch + tv) * 1000).toISOString().slice(11, 23) : mmss(tv);
+              const tt = xUnit ? `${+tv.toFixed(3)} ${xUnit}` : live ? new Date(tv * 1000).toISOString().slice(11, 23) : startEpoch != null ? new Date((startEpoch + tv) * 1000).toISOString().slice(11, 23) : mmss(tv);
               t.innerHTML = `<b>${tt}</b>${parts.map((p) => `<span>${p}</span>`).join("")}`;
               t.style.display = "block";
               const flip = left > u.over.clientWidth - 150;
               t.style.transform = `translate(${u.over.offsetLeft + left + (flip ? -12 : 12)}px, ${u.over.offsetTop + 4}px) translateX(${flip ? "-100%" : "0"})`;
             }
           }
-          if (left >= 0 && first) window.dispatchEvent(new CustomEvent("redline:cursor", { detail: { t: u.posToVal(left, "x"), live: !!live } }));
+          if (left >= 0 && first && !xUnit) window.dispatchEvent(new CustomEvent("redline:cursor", { detail: { t: u.posToVal(left, "x"), live: !!live } }));
         }],
         setSelect: [(u) => {
           if (u.select.width < 4) return;
@@ -231,7 +235,7 @@ function RowPlot({ row, rowIdx, colors, x, height, first, last, bands, events, l
     plot.current = u;
     plots.current[rowIdx] = u;
     lines.forEach((_, i) => { if (hidden.has(`${rowIdx}:${i}`)) u.setSeries(i + 1, { show: false }); });
-    if (!live && first) plotRegistry.add(u); // timeline seeks one row; cursor sync moves the others
+    if (!live && first && !xUnit) plotRegistry.add(u); // timeline seeks one row; cursor sync moves the others
     const ro = new ResizeObserver(() => plot.current?.setSize({ width: el.current!.clientWidth, height }));
     ro.observe(el.current!);
     return () => { ro.disconnect(); plotRegistry.delete(u); u.destroy(); };

@@ -28,6 +28,10 @@ Sources (all public):
   hanaro_knsb_250220_*.csv  raw DAQ exports of a real KNSB solid rocket motor static fire (Seoul National University
                             HANARO team, 2025-02-20; snu-hanaro/static-fire-toolkit, MIT): headerless transposed
                             load-cell log (row 1 time s, row 2 amplifier V, ~100 Hz) + ';' pressure logger (bar, 10 Hz)
+  hanaro_knsb_250220_*_result.csv  the HANARO team's own processed output of that firing (their toolkit): an
+                            independent oracle for our impulse / peak-pressure numbers
+  tmt_aerotech_i284w_199*.eng two real Tripoli Motor Testing static-fire thrust curves of the same AeroTech I284W motor
+                            (1997, 1999), RASP format via ThrustCurve.org: motor-to-motor comparison
   ais_digitraffic_baltic.json a real live AIS snapshot of vessels in Finnish/Baltic waters (Fintraffic Digitraffic,
                             CC BY 4.0)
 Derived only from the real files above (format conversions, no values invented):
@@ -69,13 +73,35 @@ SOURCES = {
                                          "main/examples/data/_thrust_raw/KNSB_250220_thrust_raw.csv",
     "hanaro_knsb_250220_pressure_raw.csv": "https://raw.githubusercontent.com/snu-hanaro/static-fire-toolkit/"
                                            "main/examples/data/_pressure_raw/KNSB_250220_pressure_raw.csv",
+    "hanaro_knsb_250220_thrust_result.csv": "https://raw.githubusercontent.com/snu-hanaro/static-fire-toolkit/"
+                                            "main/examples/results/thrust/KNSB_250220_thrust.csv",
+    "hanaro_knsb_250220_pressure_result.csv": "https://raw.githubusercontent.com/snu-hanaro/static-fire-toolkit/"
+                                              "main/examples/results/pressure/KNSB_250220_pressure.csv",
+    "tmt_aerotech_i284w_1997.eng": ("thrustcurve", "5f4294d200023100000000c5", "5f4294d20002e90000000039"),
+    "tmt_aerotech_i284w_1999.eng": ("thrustcurve", "5f4294d200023100000000c5", "5f4294d20002e9000000003b"),
     "ais_digitraffic_baltic.json": "https://meri.digitraffic.fi/api/ais/v1/locations",
     "opensky_bengaluru.json": "https://opensky-network.org/api/states/all?lamin=12.8&lomin=77.4&lamax=13.4&lomax=78.0",
 }
 
 
-def download(name: str, url: str, dest: pathlib.Path):
+def thrustcurve(motor_id: str, simfile_id: str) -> bytes:
+    """ThrustCurve.org's public API (direct file links refuse scripts): one data file of a motor, as uploaded."""
+    import base64
+    import json
+
+    req = urllib.request.Request("https://www.thrustcurve.org/api/v1/download.json", method="POST",
+                                 data=json.dumps({"motorIds": [motor_id], "data": "file"}).encode(),
+                                 headers={"Content-Type": "application/json", "User-Agent": "REDline-testdata"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        files = json.load(r)["results"]
+    return base64.b64decode(next(f["data"] for f in files if f["simfileId"] == simfile_id))
+
+
+def download(name: str, url, dest: pathlib.Path):
     print("downloading", name, flush=True)
+    if isinstance(url, tuple):  # API source
+        dest.write_bytes(thrustcurve(*url[1:]))
+        return
     req = urllib.request.Request(url, headers={"User-Agent": "REDline-testdata", "Digitraffic-User": "REDline-testdata",
                                                "Accept-Encoding": "gzip"})
     with urllib.request.urlopen(req, timeout=180) as r:

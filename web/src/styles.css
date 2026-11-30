@@ -226,7 +226,7 @@ a.stat:hover { background: var(--glass-hover); }
 .run-layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 16px; align-items: start; }
 .chan-list { position: sticky; top: 8px; display: grid; gap: 10px; padding: 14px; max-height: calc(100vh - 110px); }
 .chan-list input:not([type]) { width: 100%; }
-.chan-scroll { overflow: auto; display: grid; gap: 1px; }
+.chan-scroll { overflow: auto; display: grid; gap: 1px; align-content: start; } /* few channels: top, not stretched */
 .chan { display: flex; gap: 8px; align-items: center; padding: 5px 7px; border-radius: 8px; cursor: pointer; color: var(--ink-2); min-width: 0; }
 .chan > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chan:hover { background: rgba(0, 0, 0, 0.04); }
@@ -690,3 +690,11 @@ main > .wb-panel { margin-bottom: 12px; }
 .req-form { display: grid; grid-template-columns: 120px minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 130px auto; gap: 8px; padding: 12px; }
 .vm-table td { vertical-align: top; }
 .vm-tp + .vm-tp { margin-top: 6px; }
+
+/* static fire */
+.sf-controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; margin-bottom: 10px; }
+.sf-controls label { display: grid; gap: 4px; font-size: 12px; color: var(--ink-2); }
+.sf-controls input { width: 80px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--ink); }
+.sf-tiles { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); margin-bottom: 10px; }
+.sf-checks { display: grid; gap: 10px; padding: 12px; }
+.sf-cmp-pick { display: flex; flex-wrap: wrap; gap: 14px; padding: 10px 12px; }

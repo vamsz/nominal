@@ -11,6 +11,7 @@ import { ProcedurePanel, stepBands, useExecutions } from "./Procedures";
 import { RunSummary } from "./Summary";
 import { ConfigPanel } from "./Config";
 import { Icon } from "./Icons";
+import { hasThrust, StaticFireTab } from "./StaticFire";
 import { useVideos, VideoAttach, VideoPanel } from "./Video";
 import { Mapping, MappingWizard, needsMapping, Preview } from "./Wizard";
 import { envelope, Panel, ReportPanel, seekPlots, useReport } from "./Views";
@@ -23,7 +24,7 @@ type Check = { id: string; plan: string; plan_id: string; test_point: string; te
 type Workbook = { id: string; name: string; channels: string[] };
 type DataResp = { t0: number; t1: number; channels: Record<string, Series> };
 
-const ACCEPT = ".csv,.ulg,.tlog,.log,.blf,.nmea,.txt,.dat,.tsv,.mp4";
+const ACCEPT = ".csv,.ulg,.tlog,.log,.blf,.nmea,.txt,.dat,.tsv,.mp4,.eng";
 // What engineers open first, per domain (PX4/MAVLink flight, CAN motor). Falls back to the most active signals.
 const PREFERRED = [
   "vehicle_local_position.z", "vehicle_local_position.vz", "battery_status.voltage_v", "battery_status.current_a",
@@ -252,8 +253,8 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
     return () => window.removeEventListener("keydown", on);
   }, [r?.duration_s]);
 
-  const TABS: [string, string][] = [["overview", "Overview"], ...report.groups.map((g) => [g.g, g.g] as [string, string]),
-    ["channels", "Channels"], ["checks", "Checks & events"], ["config", "Config"], ["details", "Details"]];
+  const TABS: [string, string][] = [["overview", "Overview"], ...(r && hasThrust(r, chans) ? [["static", "Static fire"] as [string, string]] : []),
+    ...report.groups.map((g) => [g.g, g.g] as [string, string]), ["channels", "Channels"], ["checks", "Checks & events"], ["config", "Config"], ["details", "Details"]];
   const pick = (cid: string) => { toggle(cid); setTab("channels"); };
 
   return (
@@ -340,6 +341,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
                 })} />
             )}
           </div>}
+          {tab === "static" && r && <StaticFireTab run={r} />}
           {tab === "checks" && r && <>
             <ProcedurePanel runId={r.id} programId={r.program_id} live={false} canWrite={canWriteFor(r.program_id)} />
             <ChecksAndEvents run={r} canWrite={canWriteFor(r.program_id)} onFocus={focus} />
