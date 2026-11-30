@@ -506,3 +506,185 @@ class AnalystMessage(Base):
     citations: Mapped[list] = mapped_column(JSON, default=list)
     grounding: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+# ---------- Defense Apps: Flight Test Cards, FRACAS, Calibration Manager, HIL Bench Manager ----------
+
+
+class FlightTestCard(Base):
+    """Printable / tablet sortie card per flight or test run: preflight items, test points, limits, abort rules."""
+
+    __tablename__ = "flight_test_cards"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    program_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("programs.id"), index=True)
+    card_number: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(300))
+    asset_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("test_plans.id", ondelete="SET NULL"), nullable=True)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"), nullable=True)
+    pilot: Mapped[str] = mapped_column(String(200), default="")
+    conductor: Mapped[str] = mapped_column(String(200), default="")
+    weather_limits: Mapped[str] = mapped_column(Text, default="")
+    abort_criteria: Mapped[str] = mapped_column(Text, default="")
+    preflight_items: Mapped[list] = mapped_column(JSON, default=list)  # [{item, checked}]
+    points: Mapped[list] = mapped_column(
+        JSON, default=list
+    )  # [{code, condition, target, limit_text, abort_rule, status}]
+    status: Mapped[str] = mapped_column(String(16), default="draft")  # draft|briefed|active|debriefed|closed
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("program_id", "card_number"),)
+
+
+class FracasReport(Base):
+    """Failure Reporting, Analysis, and Corrective Action System: failure -> root cause -> fix -> retest -> closed."""
+
+    __tablename__ = "fracas_reports"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    program_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("programs.id"), index=True)
+    code: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(300))
+    severity: Mapped[str] = mapped_column(String(16), default="major")  # critical|major|minor
+    status: Mapped[str] = mapped_column(String(24), default="open")  # open|root_cause|corrective_action|retest|closed
+    asset_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)
+    failure_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"), nullable=True)
+    retest_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"), nullable=True)
+    finding_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("findings.id", ondelete="SET NULL"), nullable=True)
+    test_point_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("test_points.id", ondelete="SET NULL"), nullable=True
+    )
+    t0_s: Mapped[float | None] = mapped_column(nullable=True)
+    t1_s: Mapped[float | None] = mapped_column(nullable=True)
+    failure_mode: Mapped[str] = mapped_column(Text, default="")
+    root_cause: Mapped[str] = mapped_column(Text, default="")
+    corrective_action: Mapped[str] = mapped_column(Text, default="")
+    waiver_reason: Mapped[str] = mapped_column(Text, default="")
+    owner: Mapped[str] = mapped_column(String(320), default="")
+    closed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("program_id", "code"),)
+
+
+class CalibrationCert(Base):
+    """Sensor calibration certificate + expiry; blocks procedure execution on expired calibrations unless overridden."""
+
+    __tablename__ = "calibration_certs"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    program_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("programs.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    asset_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("assets.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    sensor_name: Mapped[str] = mapped_column(String(200))
+    serial_number: Mapped[str] = mapped_column(String(100), default="")
+    channel_pattern: Mapped[str] = mapped_column(String(255))
+    cert_number: Mapped[str] = mapped_column(String(100))
+    lab_name: Mapped[str] = mapped_column(String(200), default="")
+    uncertainty: Mapped[str] = mapped_column(String(100), default="")
+    calibrated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(16), default="active")  # active|revoked
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class HilBench(Base):
+    """Hardware-in-the-loop test bench inventory."""
+
+    __tablename__ = "hil_benches"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    location: Mapped[str] = mapped_column(String(200), default="")
+    hardware_stack: Mapped[str] = mapped_column(Text, default="")
+    icd_summary: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="available")  # available|maintenance|offline
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("org_id", "name"),)
+
+
+class HilBooking(Base):
+    """Scheduled or completed HIL bench session; links HIL run + flight run for HIL-vs-flight comparison."""
+
+    __tablename__ = "hil_bookings"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    bench_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hil_benches.id", ondelete="CASCADE"), index=True)
+    program_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("programs.id"), index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    firmware_version: Mapped[str] = mapped_column(String(200), default="")
+    setup_notes: Mapped[str] = mapped_column(Text, default="")
+    start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"), nullable=True)
+    flight_compare_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("runs.id", ondelete="SET NULL"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(16), default="scheduled")  # scheduled|active|completed|cancelled
+    booked_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+# ---------- P10 Autonomy Data: Label Schemas, Time-Series Segments, Curated Datasets with SHA-256 Lineage ----------
+
+
+class LabelSchema(Base):
+    """Program label taxonomy for autonomy / ML data curation."""
+
+    __tablename__ = "label_schemas"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    program_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("programs.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    labels: Mapped[list] = mapped_column(JSON, default=list)  # [{name, color, description}]
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("program_id", "name"),)
+
+
+class DataSegment(Base):
+    """Labeled time slice [t0_s, t1_s] of a real run, human-annotated or auto-proposed from telemetry."""
+
+    __tablename__ = "data_segments"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    program_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("programs.id"), index=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    label: Mapped[str] = mapped_column(String(100))
+    split: Mapped[str] = mapped_column(String(16), default="train")  # train|val|test
+    t0_s: Mapped[float] = mapped_column()
+    t1_s: Mapped[float] = mapped_column()
+    source: Mapped[str] = mapped_column(String(16), default="human")  # human|auto_rule|ai_watch
+    review_status: Mapped[str] = mapped_column(String(16), default="draft")  # draft|approved|rejected
+    notes: Mapped[str] = mapped_column(Text, default="")
+    channels: Mapped[list] = mapped_column(JSON, default=list)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AutonomyDataset(Base):
+    """Immutable curated dataset version locking approved DataSegments and per-segment raw SHA-256 lineage."""
+
+    __tablename__ = "autonomy_datasets"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    program_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("programs.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[str] = mapped_column(String(40), default="v1")
+    segment_ids: Mapped[list] = mapped_column(JSON, default=list)
+    channels: Mapped[list] = mapped_column(JSON, default=list)
+    sample_rate_hz: Mapped[float | None] = mapped_column(nullable=True)
+    manifest: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("program_id", "name", "version"),)

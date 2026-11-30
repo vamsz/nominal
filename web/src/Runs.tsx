@@ -13,6 +13,8 @@ import { ConfigPanel } from "./Config";
 import { Icon } from "./Icons";
 import { hasThrust, StaticFireTab } from "./StaticFire";
 import { ShareButton } from "./Share";
+import { RunCalBadge } from "./DefenseOps";
+import { RunLabelBar, segmentBands, useRunSegments } from "./Autonomy";
 import { useVideos, VideoAttach, VideoPanel } from "./Video";
 import { Mapping, MappingWizard, needsMapping, Preview } from "./Wizard";
 import { envelope, Panel, ReportPanel, seekPlots, useReport } from "./Views";
@@ -214,6 +216,7 @@ export function RunView({ id, canWriteFor, me }: { id: string; canWriteFor: (pro
   const r = run.data;
   const hasTracks = useHasTracks(r?.status === "ready" ? r.id : undefined);
   const execs = useExecutions(r?.id);
+  const segments = useRunSegments(r?.status === "ready" ? r.id : undefined);
   const report = useReport(id, chans);
   const hasReport = report.panels.length >= 2;
   const [tabPick, setTab] = useState<string | null>(null);
@@ -224,7 +227,7 @@ export function RunView({ id, canWriteFor, me }: { id: string; canWriteFor: (pro
   const keyChans = useMemo(() => report.panels.filter((p) => p.group === "Motion" || p.group === "Attitude & control")
     .flatMap((p) => p.series.slice(0, 1).map((x) => ({ chan: x.chan, label: x.label }))).slice(0, 8), [report.panels]);
   const valueChans = keyChans.length ? keyChans : selected.map((cid) => byId[cid]).filter(Boolean).slice(0, 8).map((c) => ({ chan: c, label: c.name.split(".").pop() ?? c.name }));
-  const allBands = [...report.bands, ...stepBands(execs.data)];
+  const allBands = [...report.bands, ...stepBands(execs.data), ...segmentBands(segments.data)];
   const startEpoch = r?.started_at_utc ? new Date(r.started_at_utc).getTime() / 1000 : null; // x axes in wall-clock UTC
   const firstKey = keyChans[0]?.chan.id;
   const start = useQuery({ queryKey: ["data-start", id, firstKey], enabled: !!firstKey && r?.status === "ready",
@@ -269,6 +272,7 @@ export function RunView({ id, canWriteFor, me }: { id: string; canWriteFor: (pro
           <h2>{r?.name}</h2>
           <span className="muted mono small">{r && `${fmtDur(r.duration_s)} · ${chans.length} channels · ${r.format} · sha256 ${r.sha256.slice(0, 10)}…`}</span>
           <div className="head-actions">
+            {r && <RunCalBadge runId={id} />}
             {r?.status === "ready" && <ShareButton runId={id} programId={r.program_id} me={me} chans={chans} range={range} />}
             {r?.status === "live" && <a className="btn small" href={`#/live/${r.id}`}>● Watch live</a>}
             <select value="" onChange={(e) => applyWb(e.target.value)} title="Apply a saved channel set">
@@ -310,6 +314,7 @@ export function RunView({ id, canWriteFor, me }: { id: string; canWriteFor: (pro
           )}
           {tab === "overview" && r && <>
             {r.status === "ready" && <RunSummary run={r} chans={chans} onRange={setRange} onFocus={focus} />}
+            {r.status === "ready" && <RunLabelBar runId={r.id} programId={r.program_id} canWrite={canWriteFor(r.program_id)} chans={chans} range={range} cursor={cursor} />}
             <div className="panel-grid">
               {(videos.data ?? []).slice(0, 2).map((v) => <VideoPanel key={v.index} runId={r.id} v={v} cursor={cursor} canWrite={canWriteFor(r.program_id)} controls={!r.duration_s} />)}
               {hasTracks && <TrackMap runIds={[r.id]} height={320} />}
@@ -331,10 +336,11 @@ export function RunView({ id, canWriteFor, me }: { id: string; canWriteFor: (pro
             </div>
           ))}
           {tab === "channels" && <div className="charts">
+            {r?.status === "ready" && <RunLabelBar runId={r.id} programId={r.program_id} canWrite={canWriteFor(r.program_id)} chans={chans} range={range} cursor={cursor} />}
             {compareId && other.data && <div className="legend-bar small"><span className="sw a" /> {r?.name} <span className="sw b" /> {other.data.name}</div>}
             {!selected.length && <p className="glass card muted">Tick channels on the left to plot them here. Drag on a chart to zoom; every chart follows.</p>}
             {selected.length > 0 && a.data && (
-              <Panel title="Time series chart" actions={<AddChannel chans={chans} onAdd={(cid) => { if (!selected.includes(cid)) toggle(cid); }} />} x={[a.data.t0, a.data.t1]} onZoom={setRange} bands={stepBands(execs.data)} startEpoch={startEpoch} events={r?.events}
+              <Panel title="Time series chart" actions={<AddChannel chans={chans} onAdd={(cid) => { if (!selected.includes(cid)) toggle(cid); }} />} x={[a.data.t0, a.data.t1]} onZoom={setRange} bands={allBands} startEpoch={startEpoch} events={r?.events}
                 height={selected.length > 3 ? 110 : 150}
                 rows={selected.filter((cid) => a.data!.channels[cid] && byId[cid]).map((cid) => {
                   const bid = bByName[byId[cid].name];

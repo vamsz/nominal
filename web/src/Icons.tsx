@@ -19,6 +19,7 @@ const P: Record<string, string> = {
   signal: "M2 12h3l2-6 3 9 2-5 2 2h4",
   flag: "M5 17V3m0 1h9l-2 3.5 2 3.5H5",
   share: "M14.5 6.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM5.5 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm9 5.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM7.3 9l5.4-2.6M7.3 11l5.4 2.6",
+  autonomy: "M3 6.5 10 3l7 3.5L10 10zM3 10l7 3.5 7-3.5M3 13.5 10 17l7-3.5",
 };
 
 export function Icon({ name, size = 18, title }: { name: keyof typeof P | string; size?: number; title?: string }) {
