@@ -17,7 +17,7 @@ class Channel(NamedTuple):
 
 
 FORMATS = {".csv": "csv", ".ulg": "ulog", ".tlog": "tlog", ".log": "candump", ".blf": "blf", ".nmea": "nmea",
-           ".txt": "nmea"}
+           ".txt": "nmea", ".mp4": "gopro"}
 NEEDS_DBC = {"candump", "blf"}
 _UNIT = re.compile(r"^\s*(.*?)\s*[\[(]\s*([^\])]*)\s*[\])]\s*$")  # "alt [m]" or "alt (m)"
 
@@ -31,6 +31,8 @@ def sniff(head: bytes) -> str | None:
         return "ulog"
     if len(head) > 9 and head[0] == 0 and head[8] in (0xFE, 0xFD):
         return "tlog"
+    if len(head) >= 12 and head[4:8] == b"ftyp":  # MP4: GoPro camera with GPMF telemetry (the video plays too)
+        return "gopro"
     if head[:2] == b"\x25\xeb":  # Ch10 packet sync 0xEB25, little-endian
         return "ch10"
     if looks_like_nmea(head):
@@ -55,13 +57,23 @@ def detect(filename: str, head: bytes = b"") -> str | None:
         return "candump" if ext == ".log" else s
     if fmt is None and head:
         return sniff(head)
+    if fmt == "gopro" and head and sniff(head) != "gopro":  # a name is not proof: MP4s start with an ftyp box
+        return None
     return fmt
 
 
 def parse(path: str, fmt: str, dbc_path: str | None = None) -> Iterator[Channel]:
     if fmt in NEEDS_DBC:
         return parse_can(path, dbc_path)
-    return {"csv": parse_csv, "ulog": parse_ulog, "tlog": parse_tlog, "nmea": parse_nmea}[fmt](path)
+    readers = {"csv": parse_csv, "ulog": parse_ulog, "tlog": parse_tlog, "nmea": parse_nmea, "gopro": parse_gopro}
+    return readers[fmt](path)
+
+
+def parse_gopro(path: str) -> Iterator[Channel]:
+    from . import gpmf
+
+    for name, (t, v, unit) in gpmf.parse(path)["channels"].items():
+        yield Channel(name, unit, (np.asarray(t) * 1e9).astype(np.int64), np.asarray(v, dtype=np.float64))
 
 
 class _Acc:
@@ -226,6 +238,14 @@ def metadata(path: str, fmt: str) -> dict:
     """Vehicle/firmware info, logged events (warnings, errors, mode changes) and UTC offset when known."""
     if fmt == "nmea":
         return _nmea_meta(path)
+    if fmt == "gopro":  # the MP4 is also the run's video: telemetry t=0 is the first video frame
+        from . import gpmf
+
+        g = gpmf.parse(path)
+        meta = {"info": {"device": g["device"]} if g["device"] else {}, "events": []}
+        if g["utc_start"]:
+            meta["utc_offset_ns"] = int(g["utc_start"].timestamp() * 1e9)
+        return meta
     if fmt != "ulog":
         return {}
     from pyulog import ULog

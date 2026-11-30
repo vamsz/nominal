@@ -21,6 +21,10 @@ Sources (all public):
                             Furuno GNSS, pypilot sailboat autopilot (XDR/HDM; no timestamps)
   ais_gpsd_sample.aivdm     real AIS sentences (Kurt Schwehr, AISHub, ...) with decoded values checked by two
                             independent decoders (gpsd project, BSD-2): the AIS decoder's test oracle
+  karma_drone.mp4           real GoPro Hero 5 video flown on a GoPro Karma drone, with the camera's embedded GPMF
+                            telemetry (accelerometer, gyro); gopro/gpmf-parser samples (Apache-2.0)
+  gopro_hero6_gps.mp4       real GoPro Hero 6 video with GPMF telemetry incl. a moving GPS track (Carlsbad, CA),
+                            gopro/gpmf-parser samples (Apache-2.0)
   ais_digitraffic_baltic.json a real live AIS snapshot of vessels in Finnish/Baltic waters (Fintraffic Digitraffic,
                             CC BY 4.0)
 Derived only from the real files above (format conversions, no values invented):
@@ -56,6 +60,8 @@ SOURCES = {
     "nmea_furuno_gnss.nmea": "https://gitlab.com/gpsd/gpsd/-/raw/master/test/daemon/furuno_gl_ga.log",
     "nmea_pypilot.nmea": "https://gitlab.com/gpsd/gpsd/-/raw/master/test/daemon/pypilot.log",
     "ais_gpsd_sample.aivdm": "https://gitlab.com/gpsd/gpsd/-/raw/master/test/sample.aivdm",
+    "karma_drone.mp4": "https://raw.githubusercontent.com/gopro/gpmf-parser/main/samples/karma.mp4",
+    "gopro_hero6_gps.mp4": "https://raw.githubusercontent.com/gopro/gpmf-parser/main/samples/hero6.mp4",
     "ais_digitraffic_baltic.json": "https://meri.digitraffic.fi/api/ais/v1/locations",
     "opensky_bengaluru.json": "https://opensky-network.org/api/states/all?lamin=12.8&lomin=77.4&lamax=13.4&lomax=78.0",
 }

@@ -18,9 +18,9 @@ router = APIRouter()
 
 # One position source per vehicle, best first: fused estimate beats raw GPS.
 VEHICLE_SOURCES = ("vehicle_global_position", "vehicle_gps_position", "sensor_gps", "GLOBAL_POSITION_INT",
-                   "GPS_RAW_INT", "GGA", "RMC", "GNS", "GLL")  # PX4 · MAVLink · NMEA 0183
-LAT, LON = ("lat", "latitude", "latitude_deg"), ("lon", "longitude", "longitude_deg")
-ALT = ("alt", "altitude_msl_m", "geo_alt", "baro_alt", "altitude")
+                   "GPS_RAW_INT", "GGA", "RMC", "GNS", "GLL", "gps")  # PX4 · MAVLink · NMEA 0183 · GoPro
+LAT, LON = ("lat", "latitude", "latitude_deg", "lat_deg"), ("lon", "longitude", "longitude_deg", "lon_deg")
+ALT = ("alt", "alt_m", "altitude_msl_m", "geo_alt", "baro_alt", "altitude")
 
 
 def find_sources(names: list[str]) -> list[tuple[str, str, str, str | None]]:

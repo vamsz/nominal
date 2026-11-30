@@ -11,6 +11,7 @@ import { ProcedurePanel, stepBands, useExecutions } from "./Procedures";
 import { RunSummary } from "./Summary";
 import { ConfigPanel } from "./Config";
 import { Icon } from "./Icons";
+import { useVideos, VideoAttach, VideoPanel } from "./Video";
 import { envelope, Panel, ReportPanel, seekPlots, useReport } from "./Views";
 import { clock, LogsPanel, PanelFrame, Timeline, ValueTable } from "./Workbook";
 
@@ -21,7 +22,7 @@ type Check = { id: string; plan: string; plan_id: string; test_point: string; te
 type Workbook = { id: string; name: string; channels: string[] };
 type DataResp = { t0: number; t1: number; channels: Record<string, Series> };
 
-const ACCEPT = ".csv,.ulg,.tlog,.log,.blf,.nmea,.txt";
+const ACCEPT = ".csv,.ulg,.tlog,.log,.blf,.nmea,.txt,.mp4";
 // What engineers open first, per domain (PX4/MAVLink flight, CAN motor). Falls back to the most active signals.
 const PREFERRED = [
   "vehicle_local_position.z", "vehicle_local_position.vz", "battery_status.voltage_v", "battery_status.current_a",
@@ -106,7 +107,7 @@ export function RunsSection({ programId, canWrite }: { programId: string; canWri
           {progress != null ? (
             <div className="progress"><div style={{ width: `${progress}%` }} /><span className="mono small">{progress < 100 ? `Uploading ${progress}%` : "Verifying checksum…"}</span></div>
           ) : (
-            <span className="muted">Drop a log here or click: <span className="mono small">CSV · PX4 .ulg · MAVLink .tlog · CAN .log/.blf (+ .dbc)</span></span>
+            <span className="muted">Drop a log here or click: <span className="mono small">CSV · PX4 .ulg · MAVLink .tlog · CAN .log/.blf (+ .dbc) · NMEA · GoPro .mp4 (video + telemetry)</span></span>
           )}
         </div>
       )}
@@ -205,8 +206,9 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
   const report = useReport(id, chans);
   const hasReport = report.panels.length >= 2;
   const [tabPick, setTab] = useState<string | null>(null);
-  const tab = tabPick ?? (hasReport && !params.get("ch") && !params.get("t0") ? "overview" : "channels");
   const [cursor, setCursorState] = useState(0);
+  const videos = useVideos(id);
+  const tab = tabPick ?? ((hasReport || videos.data?.length) && !params.get("ch") && !params.get("t0") ? "overview" : "channels");
   const setCursor = useCallback((t: number) => { setCursorState(t); seekPlots(t); }, []);
   const keyChans = useMemo(() => report.panels.filter((p) => p.group === "Motion" || p.group === "Attitude & control")
     .flatMap((p) => p.series.slice(0, 1).map((x) => ({ chan: x.chan, label: x.label }))).slice(0, 8), [report.panels]);
@@ -296,6 +298,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
           {tab === "overview" && r && <>
             {r.status === "ready" && <RunSummary run={r} chans={chans} onRange={setRange} onFocus={focus} />}
             <div className="panel-grid">
+              {(videos.data ?? []).slice(0, 2).map((v) => <VideoPanel key={v.index} runId={r.id} v={v} cursor={cursor} canWrite={canWriteFor(r.program_id)} />)}
               {hasTracks && <TrackMap runIds={[r.id]} height={320} />}
               {valueChans.length > 0 && <PanelFrame title="Value table" actions={<span className="muted small mono">{clock(cursor, r.started_at_utc)}</span>}>
                 <ValueTable runId={r.id} chans={valueChans} cursor={cursor} />
@@ -341,6 +344,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
               </div>
             )}
             <RunMeta run={r} canWrite={canWriteFor(r.program_id)} />
+            <VideoAttach runId={r.id} canWrite={canWriteFor(r.program_id)} cursor={cursor} />
           </>}
         </section>
       </div>

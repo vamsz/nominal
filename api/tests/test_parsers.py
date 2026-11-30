@@ -17,7 +17,7 @@ def test_detect():
     assert parsers.detect("run.csv") == "csv"
     assert parsers.detect("sortie.tlog") == "tlog"
     assert parsers.detect("truck.log") == "candump" and parsers.detect("truck.blf") == "blf"
-    assert parsers.detect("video.mp4") is None
+    assert parsers.detect("GOPR0001.mp4") == "gopro"  # camera MP4 with GPMF telemetry
     assert parsers.detect("noext") is None
 
 

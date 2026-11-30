@@ -39,6 +39,10 @@ export function Timeline({ duration, range, cursor, setCursor, events, startUtc,
   cur.current = cursor;
   const [a, b] = range ?? [0, duration];
 
+  useEffect(() => { // the video panel plays along (it keeps its own frame clock, corrected from the cursor)
+    window.dispatchEvent(new CustomEvent("redline:play", { detail: { playing, speed } }));
+  }, [playing, speed]);
+
   useEffect(() => { // playback: 10 Hz ticks across the visible window
     if (!playing) return;
     const id = window.setInterval(() => {

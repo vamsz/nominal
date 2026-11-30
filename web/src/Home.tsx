@@ -28,7 +28,7 @@ export function Home({ me }: { me?: Me }) {
       {empty && (
         <div className="glass card empty">
           <p>No data yet.</p>
-          <p className="muted"><a href="#/import">Import</a> a log (ULog, MAVLink, CSV, NMEA, CAN) or start a <a href="#/live">live feed</a>.</p>
+          <p className="muted"><a href="#/import">Import</a> a log (ULog, MAVLink, CSV, NMEA, CAN, GoPro video) or start a <a href="#/live">live feed</a>.</p>
         </div>
       )}
       <div className="home-grid">

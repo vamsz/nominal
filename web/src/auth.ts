@@ -15,7 +15,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const user = await oidc.getUser();
   const res = await fetch("/api" + path, {
     ...init,
-    headers: { "content-type": "application/json", authorization: `Bearer ${user?.access_token}`, ...init.headers },
+    headers: { ...(init.body instanceof FormData ? {} : { "content-type": "application/json" }), // multipart sets its own
+      authorization: `Bearer ${user?.access_token}`, ...init.headers },
   });
   if (res.status === 401) {
     await oidc.signinRedirect();

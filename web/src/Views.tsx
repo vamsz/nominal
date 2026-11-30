@@ -287,6 +287,11 @@ export const PX4_PANELS: PanelDef[] = [
   { title: "Altitude", unit: "m", series: [["VFR_HUD.alt", "VFR HUD altitude"]] },
   { title: "Speed", unit: "m/s", series: [["VFR_HUD.groundspeed", "Ground speed"], ["VFR_HUD.airspeed", "Air speed"], ["VFR_HUD.climb", "Climb rate"]] },
   { title: "Battery (MAVLink)", unit: "mV", series: [["SYS_STATUS.voltage_battery", "Voltage"]] },
+  // GoPro camera telemetry (GPMF): what GoPro's own telemetry overlay shows
+  { title: "Speed (GPS)", unit: "m/s", series: [["gps.speed_2d_ms", "Ground speed (2D)"], ["gps.speed_3d_ms", "3D speed"]] },
+  { title: "Altitude (GPS)", unit: "m", series: [["gps.alt_m", "GPS altitude"]] },
+  { title: "Camera acceleration", unit: "m/s²", series: [["accl.x_ms2", "X"], ["accl.y_ms2", "Y"], ["accl.z_ms2", "Z"]] },
+  { title: "Camera rotation rate", unit: "rad/s", series: [["gyro.x_rads", "X"], ["gyro.y_rads", "Y"], ["gyro.z_rads", "Z"]] },
   // Marine: NMEA 0183 (vessel instruments)
   { title: "Speed over ground", unit: "kn", series: [["RMC.sog_kn", "SOG (RMC)"], ["VTG.sog_kn", "SOG (VTG)"], ["VHW.water_speed_kn", "Speed through water"]] },
   { title: "Depth", unit: "m", series: [["DBT.depth_m", "Below transducer"], ["DPT.depth_m", "Depth (DPT)"]] },
