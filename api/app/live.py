@@ -297,6 +297,7 @@ class LiveIn(BaseModel):
     bbox: list[float] | None = Field(None, min_length=4, max_length=4, description="lat_min, lon_min, lat_max, lon_max")
     source_run_id: uuid.UUID | None = None
     speed: float = Field(1.0, gt=0, le=20)
+    app: str = Field("", max_length=40, pattern=r"^[a-z0-9_-]*$", description="Connect-page app id (qgc, opencpn…)")
 
 
 def _live_out(r: Run, channels: int | None = None, program: str = "") -> dict:
@@ -313,7 +314,7 @@ def _live_out(r: Run, channels: int | None = None, program: str = "") -> dict:
 def start_live(program_id: uuid.UUID, body: LiveIn, c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
     p, role = _program(db, c, program_id)
     _can_write(c, role)
-    src: dict = {"kind": body.kind}
+    src: dict = {"kind": body.kind, **({"app": body.app} if body.app else {})}
     if body.kind in ("mavlink_udp", "nmea_udp"):
         lo, hi = MAV_PORTS if body.kind == "mavlink_udp" else NMEA_PORTS
         port = body.port or lo
@@ -456,14 +457,18 @@ def discovered(c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
     except Exception:  # noqa: BLE001  redis down: nothing discovered, page still works
         raw = [None] * len(ports)
     pids = _readable_programs(db, c)
-    recording = {}
+    feeds = []
     for r in db.scalars(select(Run).where(Run.status == "live", Run.org_id == c.org.id)):
         src = (r.meta or {}).get("source", {})
-        if src.get("port"):
-            recording[src["port"]] = {"run_id": r.id, "name": r.name, "kind": src.get("kind"),
-                                      "visible": r.program_id in pids, "received_age_s": _age(r)}
+        age = _age(r)
+        feeds.append({"run_id": r.id, "name": r.name, "kind": src.get("kind"), "port": src.get("port"),
+                      "app": src.get("app"), "visible": r.program_id in pids, "received_age_s": age,
+                      "connected": age is not None and age <= STALE_S.get(src.get("kind"), 10)})
+    owned = {f["port"]: f for f in feeds if f["port"]}
     return {"agent_online": agent_online(), "mavlink_ports": list(MAV_PORTS), "nmea_ports": list(NMEA_PORTS),
-            "sources": [json.loads(x) for x in raw if x], "recording": recording}
+            # a port a feed owns is the feed's: discovery's last word on it is stale
+            "sources": [d for d in map(json.loads, filter(None, raw)) if d["port"] not in owned], "feeds": feeds,
+            "recording": owned}
 
 
 def _age(r: Run) -> float | None:

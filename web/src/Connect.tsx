@@ -9,8 +9,9 @@ import { PanelFrame } from "./Workbook";
 type Sys = { sysid: number; autopilot?: string | null; vehicle?: string; messages: number };
 type Source = { port: number; protocol: "mavlink" | "nmea"; what: string; senders: string[]; packets: number; rate_hz: number;
   last_seen: number; systems: Sys[]; sentences: Record<string, number> };
-type Rec = { run_id: string; name: string; kind: string; visible: boolean; received_age_s: number | null };
-type Disc = { agent_online: boolean; mavlink_ports: number[]; nmea_ports: number[]; sources: Source[]; recording: Record<string, Rec> };
+type Rec = { run_id: string; name: string; kind: string; port: number | null; app: string | null; visible: boolean;
+  received_age_s: number | null; connected: boolean };
+type Disc = { agent_online: boolean; mavlink_ports: number[]; nmea_ports: number[]; sources: Source[]; feeds: Rec[]; recording: Record<string, Rec> };
 type Program = { id: string; name: string; my_role: string | null };
 
 type How = "listen-mavlink" | "listen-nmea" | "pull-adsb" | "pull-ais" | "push" | "link";
@@ -69,6 +70,11 @@ export function Connect() {
     onSuccess: (f) => { qc.invalidateQueries({ queryKey: ["discovered"] }); qc.invalidateQueries({ queryKey: ["live"] }); toast(`Recording ${f.name}`); },
     onError: (e) => toast(e.message, "err"),
   });
+  const stop = useMutation({
+    mutationFn: (id: string) => api(`/live/${id}/stop`, { method: "POST" }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["discovered"] }),
+  });
+  const feedOf = (a: App) => d?.feeds.find((f) => f.app === a.id);
   const record = (s: Source) => start.mutateAsync({ kind: s.protocol === "mavlink" ? "mavlink_udp" : "nmea_udp", port: s.port, name: s.what.split(" · ")[0] })
     .then((f) => go(`/live/${f.id}`)).catch(() => {});
 
@@ -100,7 +106,7 @@ export function Connect() {
             );
           })}
           {Object.entries(d?.recording ?? {}).filter(([p]) => !d?.sources.some((s) => String(s.port) === p)).map(([p, r]) => (
-            <div key={p} className="cx-src"><div className="cx-src-head"><span className="stat-icon s-warning">○</span><b>{r.name}</b></div>
+            <div key={p} className="cx-src" data-port={p}><div className="cx-src-head"><span className={`stat-icon ${r.connected ? "s-good" : "s-warning"}`}>{r.connected ? "●" : "○"}</span><b>{r.name}</b></div>
               <div className="small muted mono">recording on :{p} · {r.received_age_s == null ? "waiting for data" : `last data ${Math.round(r.received_age_s)} s ago`}</div>
               {r.visible && <button className="btn small" onClick={() => go(`/live/${r.run_id}`)}>Open live view →</button>}</div>
           ))}
@@ -115,10 +121,15 @@ export function Connect() {
           <h3 className="cx-group-title">{g}</h3>
           <div className="cx-apps">
             {APPS.filter((a) => a.group === g).map((a) => {
+              const f = feedOf(a);
               return (
-                <div key={a.id} className="cx-app">
-                  <div><b>{a.name}</b><div className="small muted">{a.blurb}</div></div>
-                  <button className="btn small" onClick={() => a.how === "link" ? go(a.link === "import" ? "/import" : `/programs/${program}/${a.link}`) : setOpen(a)}>Connect</button>
+                <div key={a.id} className={`cx-app${f?.connected ? " on" : ""}`} data-app={a.id}>
+                  <div><b>{a.name}</b><div className="small muted">{a.blurb}</div>
+                    {f && <div className="small cx-state"><FeedState f={f} /></div>}</div>
+                  {f ? <div className="cx-btns">
+                      <button className="btn small" onClick={() => setOpen(a)}>{f.connected ? "Details" : "Setup"}</button>
+                      <button className="btn ghost small" disabled={stop.isPending} onClick={() => stop.mutate(f.run_id)}>Disconnect</button></div>
+                    : <button className="btn small" onClick={() => a.how === "link" ? go(a.link === "import" ? "/import" : `/programs/${program}/${a.link}`) : setOpen(a)}>Connect</button>}
                 </div>
               );
             })}
@@ -126,37 +137,48 @@ export function Connect() {
         </section>
       ))}
 
-      {open && <ConnectDrawer app={open} disc={d} host={host} program={program} onClose={() => setOpen(null)} start={start.mutateAsync} />}
+      {open && <ConnectDrawer app={open} disc={d} feed={feedOf(open)} host={host} program={program} onClose={() => setOpen(null)} start={start.mutateAsync} />}
     </>
   );
 }
 
-function ConnectDrawer({ app, disc, host, program, onClose, start }: {
-  app: App; disc?: Disc; host: string; program: string; onClose: () => void; start: (b: Record<string, unknown>) => Promise<Feed>;
+/** Connected = the agent received data in the last few seconds (decided server-side), not just "a feed exists". */
+function FeedState({ f }: { f: Rec }) {
+  const on = f.port ? ` on :${f.port}` : "";
+  if (f.connected) return <span className="cx-ok">● Connected · receiving{on}</span>;
+  if (f.received_age_s != null) return <span className="cx-warn">○ No data for {Math.round(f.received_age_s)} s{on}</span>;
+  return <span className="muted">○ Waiting for data{on}…</span>;
+}
+
+function ConnectDrawer({ app, disc, feed: existing, host, program, onClose, start }: {
+  app: App; disc?: Disc; feed?: Rec; host: string; program: string; onClose: () => void; start: (b: Record<string, unknown>) => Promise<Feed>;
 }) {
   const mav = app.how === "listen-mavlink";
   const range = mav ? disc?.mavlink_ports ?? [14550, 14559] : disc?.nmea_ports ?? [10110, 10119];
   // first port nobody is recording or sending on, chosen once when the drawer opens
   const [port] = useState(() => {
+    if (existing?.port) return existing.port;
     for (let p = range[0]; p <= range[1]; p++) if (!disc?.recording[String(p)] && !disc?.sources.some((s) => s.port === p)) return p;
     return range[0];
   });
-  const [auto, setAuto] = useState(true);
   const [feed, setFeed] = useState<Feed | null>(null);
+  const [opened] = useState(() => Date.now());
+  const [, tick] = useState(0);
   const [err, setErr] = useState("");
   const started = useRef(false);
-  const heard = disc?.sources.find((s) => s.port === port);
-  const recording = disc?.recording[String(port)];
+  const live = existing ?? (feed ? disc?.feeds.find((f) => f.run_id === feed.id) : undefined);
   const listen = app.how.startsWith("listen");
 
   const go2 = async (body: Record<string, unknown>) => {
     if (started.current) return;
     started.current = true;
-    try { setFeed(await start(body)); } catch (e) { setErr((e as Error).message); started.current = false; }
+    try { setFeed(await start({ ...body, app: app.id })); } catch (e) { setErr((e as Error).message); started.current = false; }
   };
-  useEffect(() => { // data arrived on the port we told them: start recording without another click
-    if (listen && auto && heard && !recording && program) void go2({ kind: mav ? "mavlink_udp" : "nmea_udp", port, name: `${app.name} · ${heard.what.split(" · ")[0]}` });
-  }, [heard?.packets, auto]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { // Connect = listen on this app's port now; it records the moment the app sends
+    if (listen && !existing && program) void go2({ kind: mav ? "mavlink_udp" : "nmea_udp", port, name: app.name });
+  }, [program]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
+  const slow = !live?.connected && live?.received_age_s == null && Date.now() - opened > 20000;
 
   return (
     <div className="palette-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -168,19 +190,23 @@ function ConnectDrawer({ app, disc, host, program, onClose, start }: {
             {/^(localhost|127\.)/.test(host) && <p className="small cx-note">You opened REDline as <b>{host}</b>. On another machine (the GCS laptop, the vehicle) use this server's network address instead — the one in the browser bar of other users, e.g. 192.168.1.50.</p>}
             <ol className="cx-steps">{app.steps!(host, port).map((s, i) => <li key={i}>{s.includes("\n") || /^[a-z_./-]+ /.test(s) && !s.endsWith(".") ? <pre className="mono">{s}</pre> : s}
               {/\d+\.\d+|:\d{4,5}|port/.test(s) && <button className="btn ghost small cx-copy" onClick={() => navigator.clipboard?.writeText(s.replace(/^.*?: /, ""))}>Copy</button>}</li>)}</ol>
-            <div className={`cx-status ${recording ? "ok" : heard ? "ok" : ""}`} role="status">
-              {recording ? <>✓ Connected and recording: <b>{recording.name}</b> <button className="btn small" onClick={() => go(`/live/${recording.run_id}`)}>Open live view →</button></>
-                : heard ? <>✓ Data arriving: <b>{heard.what}</b> · {heard.rate_hz} msg/s {!auto && <button className="btn primary small" onClick={() => go2({ kind: mav ? "mavlink_udp" : "nmea_udp", port, name: app.name })}>Start recording</button>}</>
+            <div className={`cx-status ${live?.connected ? "ok" : ""}`} role="status">
+              {live?.connected ? <>✓ Connected and recording: <b>{live.name}</b> <button className="btn small" onClick={() => go(`/live/${live.run_id}`)}>Open live view →</button></>
+                : live?.received_age_s != null ? <>○ Was connected; no data for {Math.round(live.received_age_s)} s on <b className="mono">{host}:{port}</b>. Is {app.name} still sending?</>
                   : <><span className="cx-spin" /> Waiting for data on UDP <b className="mono">{host}:{port}</b>…</>}
             </div>
-            <label className="small"><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Start recording automatically when data arrives</label>
+            {slow && <ul className="small muted cx-hints">
+              <li>{app.name} only sends while it is itself receiving telemetry (vehicle, radio or simulator connected and live).</li>
+              <li>Different computer? Use this server's network address, not localhost, and allow UDP {port} through the firewall.</li>
+              <li>A vehicle sending straight to UDP 14550 on this server is picked up directly: it shows under <b>Detected now</b>.</li>
+            </ul>}
           </>}
-          {app.how === "pull-adsb" && <PullStart label="Bengaluru airspace (HAL + BLR)" onStart={() => go2({ kind: "opensky", name: "ADS-B · Bengaluru", bbox: [12.8, 77.4, 13.4, 78.0] })} feed={feed} />}
-          {app.how === "pull-ais" && <PullStart label="Gulf of Finland shipping lanes" onStart={() => go2({ kind: "ais_digitraffic", name: "AIS · Gulf of Finland", bbox: [59.4, 22.5, 60.6, 27.5] })} feed={feed} />}
+          {app.how === "pull-adsb" && !existing && <PullStart label="Bengaluru airspace (HAL + BLR)" onStart={() => go2({ kind: "opensky", name: "ADS-B · Bengaluru", bbox: [12.8, 77.4, 13.4, 78.0] })} feed={feed} />}
+          {app.how === "pull-ais" && !existing && <PullStart label="Gulf of Finland shipping lanes" onStart={() => go2({ kind: "ais_digitraffic", name: "AIS · Gulf of Finland", bbox: [59.4, 22.5, 60.6, 27.5] })} feed={feed} />}
           {app.how === "push" && (feed ? <PushHelp feed={feed} /> : <>
             <p className="small">Creates a live channel your script writes to (InfluxDB line protocol or the Python SDK), authenticated with a program API key.</p>
             <button className="btn primary small" disabled={!program} onClick={() => go2({ kind: "push", name: "Lab push" })}>Create live channel</button></>)}
-          {feed && !app.how.startsWith("listen") && app.how !== "push" && <p className="small">✓ {feed.name} is live. <a href={`#/live/${feed.id}`}>Open live view →</a></p>}
+          {(feed || existing) && !listen && app.how !== "push" && <p className="small">{live ? <FeedState f={live} /> : "Starting…"} · <a href={`#/live/${existing?.run_id ?? feed?.id}`}>Open live view →</a></p>}
           {err && <p className="error small">{err}</p>}
         </div>
       </div>

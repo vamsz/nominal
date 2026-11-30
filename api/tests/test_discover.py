@@ -95,3 +95,46 @@ def test_connect_endpoint_lists_what_the_agent_hears(client, as_user, org, monke
     assert d["mavlink_ports"] == [14550, 14559] and d["nmea_ports"] == [10110, 10119]
     assert [s["port"] for s in d["sources"]] == [14552] and d["sources"][0]["what"].startswith("ArduPilot submarine")
     assert client.get("/connect/discovered", headers=as_user(org, "govt", "external_viewer")).status_code == 403
+
+
+def test_connected_app_shows_waiting_then_connected(client, as_user, org, monkeypatch):
+    """Connect on QGroundControl creates its feed at once (tagged with the app); it reads as connected only once the
+    agent has actually received data on its port."""
+    from app import live
+
+    rx: dict[str, str] = {}
+    st = discover.PortState(14553)
+    for dg in tlog_datagrams(REAL / "ardusub_bench.tlog", 50):
+        st.feed(dg, "10.0.0.7")
+
+    class R:
+        def mget(self, keys):  # discovery still has a word on 14553 from before the feed took it over
+            return [json.dumps(st.summary()) if k.endswith(":14553") else None for k in keys]
+
+        def get(self, k):
+            return rx.get(k)
+
+        def exists(self, k):
+            return 0
+
+    monkeypatch.setattr(live, "_redis", lambda: R())
+    from test_live import _program
+
+    lead, pid = _program(client, as_user, org)
+    f = client.post(f"/programs/{pid}/live", headers=lead,
+                    json={"kind": "mavlink_udp", "port": 14553, "name": "QGroundControl", "app": "qgc"}).json()
+    assert f["source"]["app"] == "qgc"
+
+    def mine():
+        feeds = client.get("/connect/discovered", headers=lead).json()["feeds"]
+        return next(x for x in feeds if x["run_id"] == f["id"])
+
+    w = mine()
+    assert w["app"] == "qgc" and w["port"] == 14553 and w["connected"] is False and w["received_age_s"] is None
+    assert client.get("/connect/discovered", headers=lead).json()["sources"] == []  # the feed owns :14553 now
+    rx[f"live:rx:{f['id']}"] = str(time.time())  # the agent heard a packet
+    assert mine()["connected"] is True
+    rx[f"live:rx:{f['id']}"] = str(time.time() - 60)  # vehicle went quiet
+    assert mine()["connected"] is False
+    bad = client.post(f"/programs/{pid}/live", headers=lead, json={"kind": "push", "app": "Q G C"})
+    assert bad.status_code == 422

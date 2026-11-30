@@ -20,39 +20,54 @@ function frames(): Buffer[] {
   return out;
 }
 
-// A pilot opens Connect, picks QGroundControl, applies the one forwarding setting (here: the real ArduSub stream sent
-// to the port REDline shows) — REDline detects the vehicle and starts recording by itself.
-test("connect: pick the app, data arrives, REDline detects and records it automatically", async ({ page }) => {
+// A pilot opens Connect and clicks Connect on QGroundControl: REDline listens on a port at once and the card says
+// "Waiting". They apply the one forwarding setting (here: the real ArduSub stream sent to that port) → the card says
+// Connected (survives closing the drawer and reloading); when the app goes quiet it says so; Disconnect stops it.
+test("connect: app card goes waiting → connected → no data → disconnected", async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1500, height: 1000 });
   await login(page);
+  const prior = await api<{ feeds: { run_id: string; app: string | null }[] }>(page, "/connect/discovered");
+  for (const f of prior.feeds.filter((x) => x.app === "qgc")) await api(page, `/live/${f.run_id}/stop`, { method: "POST", data: {} });
   const prog = await api<{ id: string }>(page, "/programs", { method: "POST", data: { name: `E2E connect ${Date.now().toString(36)}` } });
   await page.goto("/#/");
   await page.getByRole("link", { name: "Connect a source" }).click();
   await expect(page.locator(".page-head h2")).toHaveText("Connect");
   await page.getByLabel("Record into program").selectOption(prog.id);
-  await page.locator(".cx-app", { hasText: "QGroundControl" }).getByRole("button", { name: "Connect" }).click();
+  const card = page.locator('.cx-app[data-app="qgc"]');
+  await card.getByRole("button", { name: "Connect" }).click();
   const drawer = page.getByRole("dialog", { name: "Connect QGroundControl" });
   await expect(drawer).toContainText("Enable MAVLink forwarding");
+  await expect(drawer.locator(".cx-status")).toContainText("Waiting for data on UDP");
   const port = Number(/Waiting for data on UDP \S+:(\d+)/.exec((await drawer.locator(".cx-status").textContent())!)![1]);
+  await expect(card).toContainText(`Waiting for data on :${port}`); // listening already, before any data
   await shot(page, "connect-waiting");
 
   const sock = dgram.createSocket("udp4"), fr = frames();
   let i = 0;
-  const timer = setInterval(() => { for (let k = 0; k < 20; k++) sock.send(fr[i++ % fr.length], port, "127.0.0.1"); }, 100);
+  let timer: ReturnType<typeof setInterval> | undefined = setInterval(() => { for (let k = 0; k < 20; k++) sock.send(fr[i++ % fr.length], port, "127.0.0.1"); }, 100);
   try {
     await expect(drawer.locator(".cx-status")).toContainText("Connected and recording", { timeout: 30_000 });
-    await expect(drawer.locator(".cx-status")).toContainText("QGroundControl · ArduPilot");
     await shot(page, "connect-recording");
     await drawer.getByRole("button", { name: "Close" }).click();
-    await expect(page.locator(`.cx-src[data-port="${port}"]`)).toContainText(`:${port}`);
-    await page.locator(`.cx-src[data-port="${port}"]`).getByRole("button", { name: /Recording/ }).click();
+    await expect(card).toContainText(`Connected · receiving on :${port}`);
+    await page.reload();
+    await expect(card).toContainText(`Connected · receiving on :${port}`, { timeout: 10_000 });
+    await shot(page, "connect-card-connected");
+
+    await card.getByRole("button", { name: "Details" }).click();
+    await drawer.getByRole("button", { name: /Open live view/ }).click();
     await expect(page.locator(".ts-chart").first()).toBeVisible({ timeout: 30_000 });
-    const feedId = page.url().split("/live/")[1];
     await shot(page, "connect-live");
-    await api(page, `/live/${feedId}/stop`, { method: "POST", data: {} }); // free the port for the next run
-  } finally {
+
     clearInterval(timer);
+    timer = undefined; // the ground station stops sending
+    await page.goto("/#/connect");
+    await expect(card).toContainText("No data for", { timeout: 30_000 });
+    await card.getByRole("button", { name: "Disconnect" }).click();
+    await expect(card.getByRole("button", { name: "Connect" })).toBeVisible({ timeout: 10_000 });
+  } finally {
+    if (timer) clearInterval(timer);
     sock.close();
   }
 });

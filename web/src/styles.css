@@ -793,3 +793,9 @@ main > .wb-panel { margin-bottom: 12px; }
 .cx-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--ink); animation: cxspin 0.9s linear infinite; }
 @keyframes cxspin { to { transform: rotate(360deg); } }
 .cx-note { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--warn-bg); color: var(--ink); }
+.cx-app.on { border-color: var(--good); }
+.cx-state { margin-top: 4px; }
+.cx-ok { color: var(--good); font-weight: 600; }
+.cx-warn { color: var(--ink-2); }
+.cx-btns { display: flex; gap: 6px; grid-column: 2; grid-row: 1; }
+.cx-hints { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
