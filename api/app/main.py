@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import ingest, keycloak, security, storage, worker
-from .access import _can_write, _deny_external, _program, _readable_programs, _run, _run_out
+from .access import _can_write, _deny_external, _deny_external_org, _program, _readable_programs, _run, _run_out
 from .auth import Ctx, ctx
 from .db import get_db
 from .models import Asset, AuditLog, Channel, CheckResult, Program, ProgramMember, Run, User
@@ -433,7 +433,9 @@ def run_data(run_id: uuid.UUID, channels: str, t0: float | None = None, t1: floa
 
 # ---------- connected data: assets, run metadata, home, search, fleet ----------
 
-AssetKind = Literal["vehicle", "motor", "sensor", "ground_station", "spacecraft", "vessel", "other"]
+AssetKind = Literal[
+    "vehicle", "motor", "sensor", "ground_station", "spacecraft", "vessel", "uuv", "usv", "auv", "other"
+]
 Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 
 
@@ -460,6 +462,7 @@ def _like(q: str) -> str:
 
 @app.get("/assets")
 def list_assets(c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    _deny_external_org(c)
     pids = _readable_programs(db, c)
     counts = dict(db.execute(select(Run.asset_id, func.count())
                              .where(Run.program_id.in_(pids), Run.asset_id.is_not(None)).group_by(Run.asset_id)).all())
@@ -608,6 +611,7 @@ from . import (  # noqa: E402
     edge,
     icd,
     live,
+    maritime,
     procedures,
     rangetest,
     share,
@@ -638,6 +642,7 @@ app.include_router(tracker.router)
 app.include_router(edge.router)
 app.include_router(defense.router)
 app.include_router(autonomy.router)
+app.include_router(maritime.router)
 
 
 @app.get("/metrics", include_in_schema=False)

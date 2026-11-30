@@ -6,7 +6,8 @@ import { api } from "./auth";
 import { Asset, label, Me, toast } from "./lib";
 
 type TrendPt = { run_id: string; run_name: string; at: string; min: number; mean: number; max: number; unit: string };
-const KINDS = ["vehicle", "motor", "sensor", "ground_station", "spacecraft", "vessel", "other"];
+const KINDS = ["vehicle", "motor", "sensor", "ground_station", "spacecraft", "vessel", "uuv", "usv", "auv", "other"];
+const MARITIME_KINDS = new Set(["vessel", "uuv", "usv", "auv"]);
 
 export function Assets({ me }: { me?: Me }) {
   const qc = useQueryClient();
@@ -71,7 +72,7 @@ export function Assets({ me }: { me?: Me }) {
           <tbody>
             {assets.data?.map((a) => (
               <tr key={a.id} className={a.id === assetId ? "selected" : "clickable"} onClick={() => setAssetId(a.id)}>
-                <td>{a.name}</td>
+                <td>{a.name}{MARITIME_KINDS.has(a.kind) && <> <a className="small muted" href={`#/maritime?asset=${a.id}`} onClick={(e) => e.stopPropagation()}>Vessel record →</a></>}</td>
                 <td><span className="pill">{label(a.kind)}</span></td>
                 <td className="mono small">{a.serial || "—"}</td>
                 <td className="mono small right">{a.runs}</td>

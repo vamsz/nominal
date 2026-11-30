@@ -40,6 +40,12 @@ def _deny_external(c: Ctx, role: str | None):
         raise HTTPException(403, "external viewers can only see explicitly shared datasets")
 
 
+def _deny_external_org(c: Ctx):
+    """Org-wide reads (assets, fleet, vessel records): external viewers only ever see what a Share grant gives them."""
+    if not (c.roles - {"external_viewer"}):
+        raise HTTPException(403, "external viewers can only see explicitly shared datasets")
+
+
 def _can_write(c: Ctx, role: str | None):
     if "org_admin" not in c.roles and role not in WRITE_ROLES:
         raise HTTPException(403, "only program leads and test engineers can upload or re-parse")

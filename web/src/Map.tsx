@@ -29,7 +29,7 @@ function at(tr: Track, t: number): [number, number, number] | null {
 }
 
 /** 3D map of every track in the given runs (recorded or live). Offline globe; follows the plot cursor. */
-export function TrackMap({ runIds, live, windowS, height = 360, follow }: { runIds: string[]; live?: boolean; windowS?: number; height?: number; follow?: boolean }) {
+export function TrackMap({ runIds, live, windowS, height = 360, follow, plannedRoute }: { runIds: string[]; live?: boolean; windowS?: number; height?: number; follow?: boolean; plannedRoute?: number[][] }) {
   const el = useRef<HTMLDivElement>(null);
   const viewer = useRef<import("@cesium/engine").CesiumWidget | null>(null);
   const C = useRef<Cesium | null>(null);
@@ -112,12 +112,22 @@ export function TrackMap({ runIds, live, windowS, height = 360, follow }: { runI
         label: { text: "frame centre", font: "11px Arial, sans-serif", pixelOffset: new Cs.Cartesian2(8, -8), horizontalOrigin: Cs.HorizontalOrigin.LEFT,
           fillColor: Cs.Color.fromCssColorString("#18181b"), showBackground: true, backgroundColor: Cs.Color.fromCssColorString("rgba(255,255,255,0.85)") } });
     }
+    if (plannedRoute && plannedRoute.length >= 2) {
+      const pos = Cs.Cartesian3.fromDegreesArray(plannedRoute.flatMap(([la, lo]) => [lo, la]));
+      v.entities.add({ polyline: { positions: pos, width: 2, material: new Cs.PolylineDashMaterialProperty({ color: Cs.Color.fromCssColorString("#f2a600") }) } });
+      plannedRoute.forEach(([la, lo], wi) => v.entities.add({
+        position: Cs.Cartesian3.fromDegrees(lo, la, 0),
+        point: { pixelSize: 6, color: Cs.Color.fromCssColorString("#f2a600"), outlineColor: Cs.Color.WHITE, outlineWidth: 1 },
+        label: { show: plannedRoute.length <= 15, text: `WP${wi + 1}`, font: "11px Arial, sans-serif", pixelOffset: new Cs.Cartesian2(8, -8),
+          fillColor: Cs.Color.fromCssColorString("#18181b"), showBackground: true, backgroundColor: Cs.Color.fromCssColorString("rgba(255,255,255,0.85)") },
+      }));
+    }
     if (!framed.current && all.length && results.every((r) => !r.isLoading)) { // frame once every feed has answered
       framed.current = true;
       fit();
     }
     v.scene.requestRender();
-  }, [ready, JSON.stringify(all.map((t) => [t.key, t.t.length, t.t[t.t.length - 1]]))]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, JSON.stringify(all.map((t) => [t.key, t.t.length, t.t[t.t.length - 1]])), JSON.stringify(plannedRoute ?? [])]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function fit() {
     const v = viewer.current, Cs = C.current;

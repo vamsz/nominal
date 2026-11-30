@@ -1,6 +1,7 @@
 # Progress
 
-## Current phase: P3–P9 + P11 + P12 done → next: P10 Autonomy Data, external CERT-In pen test
+## Current phase: P3–P12 done on `main` (three feature branches merged 2026-11-30) → next: real 1 GB ULog ingest run, external CERT-In pen test, ROS2 bags
+
 
 ## 2026-11-30 (3) — P12 Analyst AI Hardening, 1 GB Streaming Ingest & Pen-Test Security Hardening
 - **P12 Analyst AI Hardening** (migration `0014_analyst_hardening`):
@@ -10,13 +11,12 @@
   - Upgraded `web/src/Analyst.tsx` + `styles.css` with session history selector, New/Delete session controls, grounding verification pills, clickable citations, and 1-click "Save workbook".
 - **1 GB Streaming Ingest Verification**:
   - Bounded-memory streaming parsers (`parse_stream`, `parse_csv_stream`, `parse_can_stream`, `parse_ulog_stream`) + `FLUSH_BATCH_SAMPLES = 500_000` batch flushing in `worker.py` & `storage.py` with exact `t_start_ns`, `t_end_ns`, `sample_count`, and per-channel `(v_min, v_max, v_mean)`.
-  - `deploy/bench_1gb.py` on 1,074.5 MB real `sample_imu.csv` (456×, 46,703,520 samples, 6 channels, 94 flushes): **41.27 s** (26.0 MB/s, 1.13 M samples/s), **132.4 MB** peak Python heap, **286.5 MB** peak OS RSS (`docs/bench-1gb.json`).
+  - `deploy/bench_1gb.py`: the real 4 MB `sample_imu.csv` repeated 456× with re-stamped time to 1,074.5 MB (a streaming memory/throughput test, not a real 1 GB recording; CSV path only — a real 1 GB ULog is still to run; 46,703,520 samples, 6 channels, 94 flushes): **41.27 s** (26.0 MB/s, 1.13 M samples/s), **132.4 MB** peak Python heap, **286.5 MB** peak OS RSS (`docs/bench-1gb.json`).
 - **Pen-Test & ASVS L2/L3 Security Hardening** (`api/app/security.py`):
   - CSV formula injection neutralization (`sanitize_csv_cell`) across `/audit/export.csv`, `/programs/{id}/verification.csv`, `/shared/{id}/export.csv`.
   - Enhanced SSRF guard (`validate_external_url`) blocking obfuscated IPv4 (`2130706433`, `0x7f000001`, `0177.0.0.1`, `127.1`), IPv4-mapped IPv6 (`::ffff:127.0.0.1`), credentials, and non-HTTP schemes.
   - Strict filename/path-traversal sanitization (`safe_filename`), `Cache-Control: no-store` on sensitive endpoints, generic 500 error handler (no trace/SQL leaks), and cross-program `test_point_id` IDOR fix in `rangetest.py`.
 - Tests: **165 API passed** (1 Postgres-only trigger test skipped on sqlite), `ruff check` clean, `web` `tsc && vite build` clean.
-## Current phase: P3–P11 done → next: external pen test, real 1 GB ingest run, P12 hardening of Analyst AI
 
 ## 2026-11-30 (3) — Remaining Defense Apps + P10 Autonomy Data
 - **Flight Test Cards**: sortie cards (`FTC-001`) with preflight checklist, test points, limits, abort criteria, status state machine (`draft → briefed → active → debriefed → closed`), check-result sync onto card points, printable HTML sortie card (`migration 0014`)
@@ -25,6 +25,14 @@
 - **HIL Bench Manager**: HIL bench inventory + bookings with overlap conflict detection (`409`), HIL-vs-flight comparison (`RMS error`, `peak diff`, `mean bias` across shared channels)
 - **P10 Autonomy Data**: label schemas, time-series `DataSegment` annotation + band overlays on plots, auto-proposal from real telemetry (PX4 `nav_state`/climb/descent, J1939 CAN overspeed & ABS braking, STANAG 4609 target lock, static-fire burn), curated dataset locking approved segments with per-segment raw SHA-256 lineage, real sample export (`export.json` / `export.jsonl`)
 - **UI**: `DefenseOps.tsx` + `Autonomy.tsx` wired into `Program.tsx` tabs, `#/autonomy` Autonomy Data Studio sidebar link, and `Runs.tsx` inline segment labeling + calibration status badge
+
+## 2026-11-30 (3) — Maritime Suite (full vertical slices, real data only)
+- Parsers (`api/app/maritime_parsers.py`): Sea-Bird `.cnv` CTD (metadata headers, UNESCO depth, temp, conductivity, salinity, O2, sound velocity), Triton `.xtf` Sonar (pure stdlib `struct`, ping nav + backscatter channels + waterfall downsampler), and NMEA 2000 (`canboat` JSON + Actisense raw `.n2k` text for PGNs 127250/127251/127257/128259/128267/129025/129026/129029/130306/130310/130311)
+- Real datasets pinned in `testdata/real/` (`SHA256SUMS`, `testdata/fetch_real.py`): `seabird_sta0860.cnv` (R/V Dr. Fridtjof Nansen), `seabird_dpirx003.cnv`, `sonar_rtsys_001.xtf` (RTSYS 455 kHz Delaware Bay), `n2k_susteranna2020.n2k`, `n2k_canboat_json.json`
+- DB & Migration `0014_maritime.py`: `VesselProfile`, `VesselLog`, `SeaTrialReport`; `AssetKind` expanded with `uuv`, `usv`, `auv`
+- Maritime Analytics & API (`api/app/maritime.py`): Vessel Record & Maintenance Scheduler (auto running hours + hull vibration slope), Sea Trial Auto-Validation & Certification HTML (raw SHA-256), Nav Drift Analyzer (GPS vs DR ENU + CEP50/95), Dive Profile Analyzer, Acoustic Signature & Hull Vibration PSD, Endurance & Battery, Comms Link Quality, Sonar Waterfall Viewer, Weather Overlay correlation, Planned vs Actual Route XTE
+- Frontend (`web/src/Maritime.tsx`): `#/maritime` Sea & Maritime Operations Center + `Maritime` tab in `RunView` (sonar waterfall canvas, planned-route Cesium overlay, drift/dive/PSD plots, certification export)
+- Tests: `api/tests/test_maritime.py` (8 real-data test suites covering parsers, analytics, vessel records, certification HTML, cross-org 404, RBAC 403, audit log)
 
 ## 2026-11-30 (2) — six more slices
 - P5 Share Portal: grants to a person / external org, channels + time window, expiry, revoke, watermark (view + CSV),

@@ -17,8 +17,10 @@ from .models import Channel, Run
 router = APIRouter()
 
 # One position source per vehicle, best first: fused estimate beats raw GPS.
-VEHICLE_SOURCES = ("vehicle_global_position", "vehicle_gps_position", "sensor_gps", "GLOBAL_POSITION_INT",
-                   "GPS_RAW_INT", "GGA", "RMC", "GNS", "GLL", "gps", "sensor")  # PX4·MAVLink·NMEA·GoPro·0601
+VEHICLE_SOURCES = (
+    "vehicle_global_position", "vehicle_gps_position", "sensor_gps", "GLOBAL_POSITION_INT",
+    "GPS_RAW_INT", "GGA", "RMC", "GNS", "GLL", "GNSS", "sonar", "gps", "sensor",
+)  # PX4·MAVLink·NMEA·N2K·XTF·GoPro·0601
 LAT, LON = ("lat", "latitude", "latitude_deg", "lat_deg"), ("lon", "longitude", "longitude_deg", "lon_deg")
 ALT = ("alt", "alt_m", "altitude_msl_m", "geo_alt", "baro_alt", "altitude")
 
