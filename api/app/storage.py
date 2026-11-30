@@ -144,3 +144,34 @@ def values_at(run_id: uuid.UUID, channel_ids: list[uuid.UUID], t_ns: int, lookba
            GROUP BY channel_id""",
         parameters={"r": run_id, "c": channel_ids, "t": t_ns, "t0": t_ns - lookback_ns}).result_rows
     return {str(cid): (v, int(ts)) for cid, v, ts in rows}
+
+
+STAGING_BUCKET = "staging"  # resumable-upload chunks (mutable, deleted after assembly); raw stays immutable
+
+
+def _staging():
+    m = minio()
+    if not m.bucket_exists(STAGING_BUCKET):
+        m.make_bucket(STAGING_BUCKET)
+    return m
+
+
+def put_chunk(key: str, data: bytes):
+    import io
+
+    _staging().put_object(STAGING_BUCKET, key, io.BytesIO(data), len(data))
+
+
+def get_chunk(key: str) -> bytes:
+    r = _staging().get_object(STAGING_BUCKET, key)
+    try:
+        return r.read()
+    finally:
+        r.close()
+        r.release_conn()
+
+
+def delete_chunks(prefix: str):
+    m = _staging()
+    for o in m.list_objects(STAGING_BUCKET, prefix=prefix, recursive=True):
+        m.remove_object(STAGING_BUCKET, o.object_name)

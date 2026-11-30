@@ -731,3 +731,4 @@ main > .wb-panel { margin-bottom: 12px; }
 .replay-side { display: grid; gap: 10px; min-width: 0; }
 .replay-side .wb-panel { margin: 0; }
 @media (max-width: 1250px) { .replay-grid { grid-template-columns: minmax(0, 1fr); } }
+.edge-howto { padding: 12px; } .edge-howto pre { margin: 8px 0 0; padding: 10px 12px; background: var(--glass-2); border-radius: 6px; overflow-x: auto; font-size: 11.5px; }

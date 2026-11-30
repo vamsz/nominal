@@ -1,0 +1,6 @@
+# root context is only used by edge/Dockerfile: send it the agent + the one real capture its tests replay
+*
+!edge/Cargo.toml
+!edge/Cargo.lock
+!edge/src
+!testdata/real/ardusub_bench.tlog

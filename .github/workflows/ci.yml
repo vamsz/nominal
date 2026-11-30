@@ -32,3 +32,11 @@ jobs:
         with: { node-version: "22", cache: npm, cache-dependency-path: web/package-lock.json }
       - run: npm ci
       - run: npm run build
+
+  edge:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: edge } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --release --locked  # incl. real ArduSub MAVLink over UDP → .tlog
+      - run: cargo build --release --locked

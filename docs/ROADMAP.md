@@ -18,7 +18,7 @@ Status of the original phases lives in `PROGRESS.md`.
 - [ ] **Autonomy Data**: label segments, curate, export training datasets with lineage
 - [x] **Vendor ↔ Govt Share Portal**: scoped grants (channels, time window), expiry, revoke, watermark, audit
 - [x] **Program Tracker**: milestones (gated on test plans), 5×5 risks, test progress per program from real check results
-- [ ] **Low-bandwidth Sync**: edge box at the range, resumable chunks, store-and-forward
+- [x] **Low-bandwidth Sync**: Rust edge agent (folder watch + MAVLink UDP → tlog), store-and-forward, resumable SHA-256 chunks, bandwidth cap, Ed25519-signed device identity
 - Protocols: [x] MAVLink · [x] MIL-STD-1553 · [x] ARINC 429 · [x] IRIG 106 Ch10 (+ ICD import) · [x] STANAG 4609 video (MISB 0601 KLV, footprint, remux)
 - [x] **Video Sync**: GoPro MP4 (GPMF GPS/IMU) is its own synced video; range/onboard videos attached with offset
 
@@ -51,7 +51,7 @@ Status of the original phases lives in `PROGRESS.md`.
 ## Import (how data gets in)
 Done: drag & drop of files / folders, format from first bytes, asset from hardware ID, queue with outcomes.
 Done: Mapping Wizard + lab templates (transposed / headerless / ';' / local-clock exports, calibration scale).
-Next: asset QR, edge-agent folder scan, USB auto-detect.
+Done: edge-agent folder scan. Next: asset QR, USB auto-detect.
 
 Ways in: drag & drop (files / folders) · edge agent folder scan · USB/SD auto-detect · live streams (MAVLink UDP,
 NMEA) · API / Python SDK · connectors (PX4 Flight Review, URL; LabVIEW / MATLAB via push).

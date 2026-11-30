@@ -1,0 +1,20 @@
+[package]
+name = "redline-edge"
+version = "0.1.0"
+edition = "2021"
+description = "REDline edge agent: offline capture at the range, store-and-forward, resumable signed sync"
+license = "Proprietary"
+
+[dependencies]
+ureq = { version = "2.10", default-features = false, features = ["tls", "json"] }
+sha2 = "0.10"
+ed25519-dalek = "2.1"
+getrandom = "0.2"
+base64 = "0.22"
+hex = "0.4"
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

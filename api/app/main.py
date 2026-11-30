@@ -590,6 +590,7 @@ from . import (  # noqa: E402
     config,
     connections,
     csvmap,
+    edge,
     icd,
     live,
     procedures,
@@ -619,6 +620,7 @@ app.include_router(staticfire.router)
 app.include_router(icd.router)
 app.include_router(share.router)
 app.include_router(tracker.router)
+app.include_router(edge.router)
 
 
 @app.get("/metrics", include_in_schema=False)

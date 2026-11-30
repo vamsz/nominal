@@ -5,6 +5,7 @@ import { api } from "./auth";
 import { ago, go, label, Me, toast } from "./lib";
 import { Connections } from "./Connections";
 import { ProceduresTab } from "./Procedures";
+import { DevicesTab } from "./Devices";
 import { IcdsTab } from "./Icds";
 import { RunsSection } from "./Runs";
 import { SharesTab } from "./Share";
@@ -24,7 +25,7 @@ type Formula = { id: string; name: string; unit: string; expression: string; inp
 type Workbook = { id: string; name: string; channels: string[]; created_at: string };
 
 const MEMBER_ROLES = ["program_lead", "test_engineer", "analyst", "external_viewer"];
-const TABS = [["runs", "Runs"], ["tracker", "Tracker"], ["requirements", "Requirements"], ["plans", "Test plans"], ["findings", "Findings"], ["analysis", "Formulas & workbooks"], ["procedures", "Procedures"], ["icds", "Avionics ICDs"], ["shares", "Shares"], ["connections", "Connections"], ["members", "Members"]] as const;
+const TABS = [["runs", "Runs"], ["tracker", "Tracker"], ["requirements", "Requirements"], ["plans", "Test plans"], ["findings", "Findings"], ["analysis", "Formulas & workbooks"], ["procedures", "Procedures"], ["icds", "Avionics ICDs"], ["devices", "Edge devices"], ["shares", "Shares"], ["connections", "Connections"], ["members", "Members"]] as const;
 
 export function ProgramDetail({ id, tab, me }: { id: string; tab?: string; me?: Me }) {
   const program = useQuery({ queryKey: ["program", id], queryFn: () => api<Program>(`/programs/${id}`) });
@@ -55,6 +56,7 @@ export function ProgramDetail({ id, tab, me }: { id: string; tab?: string; me?: 
       {active === "procedures" && <ProceduresTab programId={id} canWrite={canWrite} />}
       {active === "icds" && <IcdsTab programId={id} canWrite={canWrite} />}
       {active === "shares" && <SharesTab programId={id} />}
+      {active === "devices" && <DevicesTab programId={id} canWrite={canWrite} />}
       {active === "connections" && <Connections programId={id} canWrite={canWrite} canAdmin={canPlan} />}
       {active === "members" && <Members programId={id} canManage={canPlan} />}
     </>
