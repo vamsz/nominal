@@ -74,3 +74,34 @@ def test_marine_live_start_rules(client, as_user, org, monkeypatch):
     monkeypatch.setattr(connections, "INTERNET", False)
     assert client.post(f"/programs/{pid}/live", json={"kind": "ais_digitraffic", "bbox": [59, 22, 61, 30]},
                        headers=lead).status_code == 403
+
+
+def test_quiet_feeds_close_automatically(client, as_user, org, monkeypatch):
+    """A feed that stopped sending is closed and saved; one that is still sending stays live."""
+    import time
+    from datetime import UTC, datetime, timedelta
+
+    from app import live
+    from app.db import SessionLocal
+    from app.models import Run
+
+    lead = as_user(org, "lead", "program_lead")
+    pid = client.post("/programs", json={"name": "Quiet"}, headers=lead).json()["id"]
+    quiet = client.post(f"/programs/{pid}/live", json={"kind": "push", "name": "quiet"}, headers=lead).json()["id"]
+    busy = client.post(f"/programs/{pid}/live", json={"kind": "push", "name": "busy"}, headers=lead).json()["id"]
+    with SessionLocal() as db:
+        for rid in (quiet, busy):
+            db.get(Run, uuid.UUID(rid)).created_at = datetime.now(UTC) - timedelta(hours=2)
+        db.commit()
+    monkeypatch.setattr(live, "last_rx", lambda rid: time.time() - 5 if str(rid) == busy else None)
+    monkeypatch.setattr(live, "publish", lambda *a: None)
+    from app import worker
+    monkeypatch.setattr(worker, "enqueue", lambda *a, **k: None)  # other tests' feeds may close too: no real queue
+    monkeypatch.setattr(liveagent, "AGENT_START", time.time())
+    assert liveagent.close_idle() == []  # just restarted: grace period, nothing closed yet
+    monkeypatch.setattr(liveagent, "AGENT_START", 0.0)
+    closed = liveagent.close_idle()
+    assert uuid.UUID(quiet) in closed and uuid.UUID(busy) not in closed
+    q = client.get(f"/runs/{quiet}", headers=lead).json()
+    assert q["status"] == "failed" and "no data received" in q["error"]  # never sent anything
+    assert client.get(f"/runs/{busy}", headers=lead).json()["status"] == "live"

@@ -59,8 +59,19 @@ def _redis() -> redis.Redis:
     return redis.Redis(host=REDIS_HOST, socket_timeout=2)
 
 
+def last_rx(run_id: uuid.UUID) -> float | None:
+    """Wall-clock time the API / agent last received data for this feed (sample stamps may be historical)."""
+    try:
+        v = _redis().get(f"live:rx:{run_id}")
+        return float(v) if v else None
+    except redis.RedisError:
+        return None
+
+
 def publish(run_id: uuid.UUID, msg: dict):
     try:
+        if msg.get("ch"):
+            _redis().set(f"live:rx:{run_id}", time.time(), ex=7 * 86400)
         _redis().publish(f"live:{run_id}", json.dumps(msg, separators=(",", ":")))
     except redis.RedisError as e:  # data is already stored; only the live view misses this batch
         log.warning("live publish failed: %s", e)
@@ -289,11 +300,12 @@ class LiveIn(BaseModel):
 
 def _live_out(r: Run, channels: int | None = None, program: str = "") -> dict:
     src = (r.meta or {}).get("source", {})
-    age = time.time() - r.t_end_ns / 1e9 if r.t_end_ns else None
+    rx = last_rx(r.id) if r.status == "live" else None  # when we last RECEIVED data (AIS stamps can be minutes old)
+    age = time.time() - rx if rx else (time.time() - r.t_end_ns / 1e9 if r.t_end_ns else None)
     alerts = sum(1 for e in (r.meta or {}).get("events", []) if e.get("level") == "REDLINE")
     return {**_run_out(r), "source": src, "program": program, "channels": channels, "alerts": alerts,
             "age_s": age, "stale": r.status == "live" and (age is None or age > STALE_S.get(src.get("kind"), 10)),
-            "t_start": r.t_start_ns / 1e9 if r.t_start_ns else None}
+            "t_start": r.t_start_ns / 1e9 if r.t_start_ns else None, "received_age_s": time.time() - rx if rx else None}
 
 
 @router.post("/programs/{program_id}/live", status_code=201)

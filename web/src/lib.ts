@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 // ---------- routing: hash URLs (#/runs/<id>) — deep links + back button, no router dependency ----------
 
@@ -58,3 +58,30 @@ export type Run = {
 };
 export type Chan = { id: string; name: string; unit: string; sample_count: number; v_min: number; v_max: number; v_mean: number | null; formula?: string | null };
 export type Asset = { id: string; name: string; kind: string; serial: string; created_at: string; runs: number };
+
+
+// ---------- appearance: light / dark / system (Settings menu); remembered per browser ----------
+export type ThemePref = "light" | "dark" | "system";
+const THEME_KEY = "redline.theme";
+export const themePref = (): ThemePref => (localStorage.getItem(THEME_KEY) as ThemePref) || "light";
+export function applyTheme(p: ThemePref = themePref()): "light" | "dark" {
+  const dark = p === "dark" || (p === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  return dark ? "dark" : "light";
+}
+export function setThemePref(p: ThemePref) {
+  localStorage.setItem(THEME_KEY, p);
+  applyTheme(p);
+  window.dispatchEvent(new Event("redline:theme"));
+}
+export function useTheme(): [ThemePref, "light" | "dark"] {
+  const [pref, setPref] = useState<ThemePref>(themePref());
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const on = () => { applyTheme(); setPref(themePref()); };
+    window.addEventListener("redline:theme", on);
+    mq.addEventListener("change", on);
+    return () => { window.removeEventListener("redline:theme", on); mq.removeEventListener("change", on); };
+  }, []);
+  return [pref, (document.documentElement.dataset.theme as "light" | "dark") || "light"];
+}

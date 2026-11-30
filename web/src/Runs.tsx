@@ -398,7 +398,7 @@ function Chart({ title, unit, s, sB, x, onZoom, bands }: { title: string; unit: 
   const compare = !!sB;
 
   useEffect(() => {
-    const axis = { stroke: "#6b6b74", grid: { stroke: "rgba(0,0,0,0.07)" }, ticks: { stroke: "rgba(0,0,0,0.12)" }, font: "11px Geist Mono Variable" };
+    const axis = { stroke: "#6b6b74", grid: { stroke: "rgba(128,128,128,0.16)" }, ticks: { stroke: "rgba(128,128,128,0.3)" }, font: "11px Geist Mono Variable" };
     const fmt = (_u: uPlot, v: number | null) => (v == null ? "—" : v.toPrecision(6));
     const series: uPlot.Series[] = [
       { label: "t [s]", value: (_u, v) => (v == null ? "—" : v.toFixed(3)) },

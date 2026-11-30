@@ -7,6 +7,7 @@ Each thread buffers samples and hands them to live.push every FLUSH_S → ClickH
 
 import json
 import logging
+import os
 import threading
 import time
 import urllib.request
@@ -290,6 +291,25 @@ SOURCES = {"mavlink_udp": mavlink_udp, "nmea_udp": nmea_udp, "opensky": opensky,
            "replay": replay}
 
 
+IDLE_STOP_S = int(os.environ.get("LIVE_IDLE_STOP_S", "1800"))  # quiet feeds close (saved as runs) after 30 min
+AGENT_START = time.time()  # after a restart every feed gets a full grace period before "quiet" counts
+
+
+def close_idle(now: float | None = None) -> list[uuid.UUID]:
+    """Feeds that stopped sending become ordinary runs: no zombie "LIVE" sessions on the dashboard."""
+    now = now or time.time()
+    closed = []
+    with SessionLocal() as db:
+        for r in db.scalars(select(Run).where(Run.status == "live")):
+            if (r.meta or {}).get("source", {}).get("kind") == "replay":
+                continue  # replays finish themselves
+            last = live.last_rx(r.id) or max(r.created_at.timestamp(), AGENT_START)
+            if now - last > IDLE_STOP_S:
+                live.finish(db, r, f"no data for {IDLE_STOP_S // 60} min")
+                closed.append(r.id)
+    return closed
+
+
 WATCH_EVERY_S, WATCH_REPEAT_S = 10, 60
 _watched: dict[tuple[uuid.UUID, str], float] = {}
 
@@ -341,8 +361,10 @@ def main():
             last_watch = time.monotonic()
             try:
                 watch_live(list(wanted))
+                for rid in close_idle():
+                    log.info("closed idle feed %s", rid)
             except Exception:
-                log.exception("watch failed")
+                log.exception("watch / idle check failed")
         time.sleep(2)
 
 

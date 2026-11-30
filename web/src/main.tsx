@@ -1,6 +1,9 @@
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./styles.css";
+import { applyTheme } from "./lib";
+
+applyTheme(); // before first paint: no light flash for dark users
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";

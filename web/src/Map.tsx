@@ -55,9 +55,11 @@ export function TrackMap({ runIds, live, windowS, height = 360 }: { runIds: stri
         // offline world imagery shipped with Cesium (no ion, no CDN), rendered monochrome to match the UI
         const base = new Cs.ImageryLayer(imagery, { saturation: 0.35, brightness: 1.05, contrast: 1.0 });
         viewer.current = new Cs.CesiumWidget(el.current, { baseLayer: base, requestRenderMode: true, scene3DOnly: true });
-        const sc = viewer.current.scene; // light map surface, like the rest of the workspace
-        sc.globe.baseColor = Cs.Color.fromCssColorString("#dfe3e6");
-        sc.backgroundColor = Cs.Color.fromCssColorString("#eceef0");
+        const sc = viewer.current.scene; // map surface follows the theme
+        const dark = document.documentElement.dataset.theme === "dark";
+        sc.globe.baseColor = Cs.Color.fromCssColorString(dark ? "#1a1d20" : "#dfe3e6");
+        sc.backgroundColor = Cs.Color.fromCssColorString(dark ? "#101214" : "#eceef0");
+        if (dark) { base.brightness = 0.55; base.saturation = 0.2; }
         if (sc.skyBox) sc.skyBox.show = false;
         if (sc.skyAtmosphere) sc.skyAtmosphere.show = false;
         if (sc.sun) sc.sun.show = false;

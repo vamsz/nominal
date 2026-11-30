@@ -8,7 +8,7 @@ import { ProcedurePanel, stepBands, useExecutions } from "./Procedures";
 import { Line, Panel, resolvePanels } from "./Views";
 
 type Source = { kind: string; port?: number; bbox?: number[]; source_run?: string; speed?: number; stop_reason?: string };
-type Feed = Run & { source: Source; program: string; channels: number | null; alerts: number; age_s: number | null; stale: boolean; t_start: number | null };
+type Feed = Run & { source: Source; program: string; channels: number | null; alerts: number; age_s: number | null; stale: boolean; t_start: number | null; received_age_s: number | null };
 type LiveResp = { agent_online: boolean; mavlink_ports: number[]; nmea_ports: number[]; feeds: Feed[] };
 type Msg = { status?: string; ping?: number; ch?: Record<string, { n: string; u: string; t: number[]; v: number[] }>; alerts?: Alert[]; events?: Ev[] };
 type Alert = { test_point: string; title: string; channel: string; observed: number; detail: string; t_ns: number; text: string };
@@ -214,7 +214,8 @@ const WINDOWS = [30, 120, 600];
 
 export function LiveView({ id }: { id: string }) {
   const qc = useQueryClient();
-  const run = useQuery({ queryKey: ["run", id], queryFn: () => api<Run & { channels: Chan[]; events: Ev[]; program_id: string }>(`/runs/${id}`) });
+  const run = useQuery({ queryKey: ["run", id], queryFn: () => api<Run & { channels: Chan[]; events: Ev[]; program_id: string }>(`/runs/${id}`), refetchInterval: 15000 });
+  const r0 = run.data;
   const feeds = useQuery({ queryKey: ["live"], queryFn: () => api<LiveResp>("/live"), refetchInterval: 5000 });
   const feed = feeds.data?.feeds.find((f) => f.id === id);
   const bufs = useRef<Record<string, Buf>>({});
@@ -258,15 +259,47 @@ export function LiveView({ id }: { id: string }) {
   const flight = allPanels.filter((p) => p.group === "Motion");
   const panels = allPlots || !flight.length ? allPanels : flight;
 
-  const latest = Math.max(0, ...Object.values(bufs.current).map((b) => b.t[b.t.length - 1] ?? 0));
-  const now = latest || Date.now() / 1000;
+  // history: what the feed already recorded, so opening a feed (or a quiet one) shows real data, not empty axes
+  const tStart = feed?.t_start ?? null;
+  const endEpoch = tStart != null && r0?.duration_s != null ? tStart + r0.duration_s : null;
+  const histIds = useMemo(() => [...new Set([...allPanels.flatMap((p) => p.series.map((x) => x.chan.id)), ...picked])].slice(0, 20), [allPanels, picked]);
+  const hist = useQuery({
+    queryKey: ["live-history", id, histIds.join(","), win, Math.floor((r0?.duration_s ?? 0) / win)],
+    enabled: histIds.length > 0 && endEpoch != null,
+    queryFn: () => api<{ channels: Record<string, { t: number[]; min: number[]; max: number[] }> }>(
+      `/runs/${id}/data?channels=${histIds.join(",")}&t0=${Math.max(0, (r0!.duration_s ?? 0) - Math.max(win * 2, 600))}&max_points=1500`),
+  });
+  useEffect(() => { // merge history under the streamed buffer (streamed samples are newer and win)
+    if (!hist.data || tStart == null) return;
+    for (const [cid, d] of Object.entries(hist.data.channels)) {
+      const c = all.find((x) => x.id === cid);
+      const b = (bufs.current[cid] ??= { name: c?.name ?? cid, unit: c?.unit ?? "", t: [], v: [], last: NaN });
+      const first = b.t.length ? b.t[0] : Infinity;
+      const ht: number[] = [], hv: number[] = [];
+      d.t.forEach((t, i) => { const e = tStart + t; if (e < first) { ht.push(e); hv.push(d.min[i]); if (d.max[i] !== d.min[i]) { ht.push(e + 1e-6); hv.push(d.max[i]); } } });
+      b.t = [...ht, ...b.t]; b.v = [...hv, ...b.v];
+      if (Number.isNaN(b.last) && hv.length) b.last = hv[hv.length - 1];
+    }
+    setTick((x) => x + 1);
+  }, [hist.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const latest = Math.max(0, ...Object.values(bufs.current).map((b) => b.t[b.t.length - 1] ?? 0), endEpoch ?? 0);
+  const now = latest || Date.now() / 1000; // anchored to the newest real sample, never scrolling over empty time
+  // quiet = we stopped RECEIVING (server clock), not "sample stamps are old" (AIS reports carry the ship's own time)
+  const quietFor = feed?.received_age_s ?? (latest ? Date.now() / 1000 - latest : null);
   const x: [number, number] = [now - win, now];
   const execs = useExecutions(id, true);
   const bands = stepBands(execs.data, true, now);
-  const line = (cid: string, label: string, step = false): Line => {
+  // sparse channels (an AIS ship reporting every few minutes) widen their own window to show the last report,
+  // instead of an empty plot
+  const fromFor = (cid: string) => {
+    const b = bufs.current[cid];
+    const lastT = b?.t[b.t.length - 1];
+    return lastT != null && lastT < now - win ? lastT - win * 0.25 : now - win;
+  };
+  const line = (cid: string, label: string, step = false, from0?: number): Line => {
     const b = bufs.current[cid];
     if (!b) return { label, t: [], v: [], step };
-    const from = b.t.findIndex((t) => t >= now - win);
+    const from = b.t.findIndex((t) => t >= (from0 ?? now - win));
     return { label, step, t: from < 0 ? [] : b.t.slice(from), v: from < 0 ? [] : b.v.slice(from) };
   };
   const shown = all.filter((c) => c.name.toLowerCase().includes(filter.toLowerCase()));
@@ -290,6 +323,14 @@ export function LiveView({ id }: { id: string }) {
             : <a className="btn" href={`#/runs/${id}`}>Open recorded run</a>}
         </div>
       </header>
+      {isLive && (quietFor == null || quietFor > (feed?.source.kind === "ais_digitraffic" ? 120 : feed?.source.kind === "opensky" ? 60 : 30)) && (
+        <div className="glass card quiet-box" role="status">
+          {quietFor == null
+            ? <><b>No data received yet.</b> <span className="muted">Send data to this feed (see the Live page for how); plots appear as samples arrive.</span></>
+            : <><b>Feed quiet for {quietFor < 3600 ? `${Math.round(quietFor / 60)} min` : `${(quietFor / 3600).toFixed(1)} h`}.</b>{" "}
+              <span className="muted">Last data received {new Date(Date.now() - quietFor * 1000).toLocaleString()}. The plots show the last data received; quiet feeds close automatically after 30 min.</span></>}
+        </div>
+      )}
       {watchItems.length > 0 && (
         <div className="glass card watch-box">
           <div className="small muted">AI watch · what changed (last 15 s vs the minute before)</div>
@@ -312,7 +353,7 @@ export function LiveView({ id }: { id: string }) {
                 <label key={c.id} className={picked.includes(c.id) ? "chan on" : "chan"}>
                   <input type="checkbox" checked={picked.includes(c.id)} onChange={() => setPicked((p) => (p.includes(c.id) ? p.filter((x) => x !== c.id) : [...p, c.id].slice(-8)))} />
                   <span className="mono small">{c.name}</span>
-                  <span className="mono small live-val">{b ? b.last.toPrecision(4) : ""}</span>
+                  <span className="mono small live-val">{b && Number.isFinite(b.last) ? b.last.toPrecision(4) : ""}</span>
                 </label>
               );
             })}
@@ -320,10 +361,12 @@ export function LiveView({ id }: { id: string }) {
         </aside>
         <div className="charts">
           {all.some((c) => /\.(lat|latitude|latitude_deg)$/.test(c.name)) && <TrackMap runIds={[id]} live windowS={Math.max(win, 600)} />}
-          {!picked.length && !panels.length && <p className="glass card muted">{conn === "open" ? "Waiting for samples… pick channels on the left as they appear." : "Connecting to the live stream…"}</p>}
+          {!picked.length && !panels.length && <p className="glass card muted">{conn === "open" ? all.length ? "Tick channels on the left to plot them; their recent history loads straight away." : "Waiting for the first samples…" : "Connecting to the live stream…"}</p>}
           {picked.map((cid) => {
             const c = all.find((x) => x.id === cid);
-            return c ? <Panel key={cid} live title={c.name} unit={c.unit} lines={[line(cid, c.name)]} x={x} bands={bands} height={180} /> : null;
+            const f0 = fromFor(cid);
+            return c ? <Panel key={cid} live title={c.name} unit={c.unit} lines={[line(cid, c.name, false, f0)]} x={[Math.min(f0, now - win), now]} bands={bands} height={180}
+              caption={f0 < now - win ? `sparse channel: last report ${Math.round(now - (bufs.current[cid]?.t.slice(-1)[0] ?? now))} s ago` : undefined} /> : null;
           })}
           {flight.length > 0 && flight.length < allPanels.length && (
             <button className="plot-group-head" onClick={() => setAllPlots((v) => !v)}>

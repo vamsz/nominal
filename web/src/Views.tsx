@@ -7,7 +7,9 @@ import { Chan } from "./lib";
 
 // Series colours, fixed order (never cycled): light-surface categorical palette, validated for colour-blind separation
 // (worst adjacent CVD dE 11.8 on white); legends + labels always on (relief rule for the lighter slots).
-export const PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+const LIGHT = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+const DARK = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"]; // dark-surface column
+export const palette = () => (document.documentElement.dataset.theme === "dark" ? DARK : LIGHT);
 
 /** Every mounted recorded-run plot: the workbook timeline seeks them all to one time. */
 export const plotRegistry = new Set<uPlot>();
@@ -28,7 +30,7 @@ export function seekPlots(t: number) {
 export type Line = { label: string; t: number[]; v: (number | null)[]; step?: boolean };
 export type Band = { t0: number; t1: number; label: string; color: string; bottom?: boolean };
 
-const AXIS = { stroke: "#6b6b74", grid: { stroke: "rgba(0,0,0,0.07)" }, ticks: { stroke: "rgba(0,0,0,0.12)" }, font: "11px Geist Mono Variable" };
+const AXIS = { stroke: "#6b6b74", grid: { stroke: "rgba(128,128,128,0.16)" }, ticks: { stroke: "rgba(128,128,128,0.3)" }, font: "11px Geist Mono Variable" };
 const mmss = (v: number) => { const s = Math.max(0, v); return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`; };
 
 /** Multi-series engineering plot: legend, units, synced cursor, drag-to-zoom, optional flight-mode bands. */
@@ -53,7 +55,7 @@ export function Panel({ title, unit, lines, x, bands, onZoom, live, height = 220
       axes: [{ ...AXIS, ...(live ? {} : { values: (_u: uPlot, ticks: number[]) => ticks.map(mmss) }) }, { ...AXIS, size: 60 }],
       series: [
         { label: live ? "time" : "t", value: (_u, v) => (v == null ? "—" : live ? new Date(v * 1000).toLocaleTimeString() : `${mmss(v)}.${String(Math.floor((v % 1) * 1000)).padStart(3, "0")}`) },
-        ...lines.map((l, i) => ({ label: l.label, stroke: PALETTE[i % PALETTE.length], width: 1.4, value: fmt, spanGaps: true,
+        ...lines.map((l, i) => ({ label: l.label, stroke: palette()[i % 8], width: 1.4, value: fmt, spanGaps: true,
           ...(l.step ? { paths: uPlot.paths.stepped!({ align: 1 }) } : {}) })),
       ],
       hooks: {
@@ -183,7 +185,7 @@ const NAV_STATE: Record<number, string> = {
   8: "Land (engine fail)", 9: "Land (GPS fail)", 10: "Acro", 12: "Descend", 13: "Termination", 14: "Offboard", 15: "Stabilized",
   17: "Takeoff", 18: "Land", 19: "Follow target", 20: "Precision land", 21: "Orbit", 22: "VTOL takeoff",
 };
-const MODE_COLORS = PALETTE;
+
 
 export function modeBands(t: number[], v: number[]): Band[] {
   const out: Band[] = [];
@@ -192,7 +194,7 @@ export function modeBands(t: number[], v: number[]): Band[] {
     const last = out[out.length - 1];
     if (last && last.label === (NAV_STATE[m] ?? `Mode ${m}`)) { last.t1 = t[i]; continue; }
     if (last) last.t1 = t[i];
-    out.push({ t0: t[i], t1: t[i], label: NAV_STATE[m] ?? `Mode ${m}`, color: MODE_COLORS[m % MODE_COLORS.length] });
+    out.push({ t0: t[i], t1: t[i], label: NAV_STATE[m] ?? `Mode ${m}`, color: palette()[m % 8] });
   }
   return out;
 }

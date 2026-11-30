@@ -8,7 +8,7 @@ import { Icon } from "./Icons";
 import { PanelFrame } from "./Workbook";
 import { Import } from "./Import";
 import { LiveOps, LiveView } from "./Live";
-import { ago, go, label, Me, toast, useRoute, useToasts } from "./lib";
+import { ago, go, label, Me, setThemePref, ThemePref, toast, useRoute, useTheme, useToasts } from "./lib";
 import { Analyst } from "./Analyst";
 import { Palette } from "./Palette";
 import { PlanView } from "./Plans";
@@ -77,6 +77,37 @@ const SECTION: Record<string, string> = { "": "Home", import: "Import", live: "L
   people: "People", audit: "Audit log", system: "System" };
 const initials = (n: string) => n.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("");
 
+/** Avatar → profile, appearance (light / dark / system), sign out. */
+function SettingsMenu({ me }: { me?: Me }) {
+  const [open, setOpen] = useState(false);
+  const [pref] = useTheme();
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest(".me-menu")) setOpen(false); };
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [open]);
+  return (
+    <div className="me-menu">
+      <button className="avatar avatar-btn" onClick={() => setOpen((o) => !o)} aria-label="Settings and profile" aria-expanded={open}>{initials(me?.name || me?.email || "")}</button>
+      {open && (
+        <div className="menu" role="menu">
+          <div className="menu-who"><b>{me?.name || me?.email}</b><span className="muted small">{me?.email} · {me?.org} · {label(primaryRole(me?.roles ?? []))}</span></div>
+          <div>
+            <div className="menu-label">Appearance</div>
+            <div className="seg" role="radiogroup" aria-label="Appearance">
+              {(["light", "dark", "system"] as ThemePref[]).map((p) => (
+                <button key={p} role="radio" aria-checked={pref === p} className={pref === p ? "on" : ""} onClick={() => setThemePref(p)}>{p === "light" ? "Light" : p === "dark" ? "Dark" : "System"}</button>
+              ))}
+            </div>
+          </div>
+          <button className="btn ghost small" onClick={() => oidc.signoutRedirect()}>Sign out</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Logo() {
   return (
     <a className="logo" href="#/">REDline</a>
@@ -113,6 +144,7 @@ function Shell() {
     <a href={`#/${to}`} className={section === to ? "active" : ""} aria-label={text} title={text}><Icon name={icon} size={19} /></a>;
 
   const [help, setHelp] = useState(false);
+  const [, theme] = useTheme(); // pages remount so plots and the map redraw in the new palette
   useEffect(() => { // global shortcuts (ignored while typing)
     const on = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
@@ -147,8 +179,7 @@ function Shell() {
       <div className="appbar-right">
         <button className="btn ghost small ai-btn" onClick={() => window.dispatchEvent(new Event("redline:ai"))} title="Ask the AI analyst">✦ Ask AI</button>
         <button className="icon-btn" onClick={() => setHelp(true)} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
-        <span className="avatar" title={`${me.data?.name || me.data?.email} · ${me.data?.org} · ${label(primaryRole(me.data?.roles ?? []))}`}>{initials(me.data?.name || me.data?.email || "")}</span>
-        <button className="btn black small" onClick={() => oidc.signoutRedirect()}>Sign out</button>
+        <SettingsMenu me={me.data} />
       </div>
     </header>
     <div className="shell">
@@ -168,7 +199,7 @@ function Shell() {
         </nav>
       </aside>
       <div className="main-col">
-      <main key={route.join("/")}>
+      <main key={route.join("/") + theme}>
         <Guard label="This page">
         {!page && <Home me={me.data} />}
         {page === "programs" && !id && <Programs me={me.data} programs={programs.data} loading={programs.isLoading} />}
