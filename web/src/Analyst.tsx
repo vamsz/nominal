@@ -37,6 +37,11 @@ export function Analyst() {
   };
   const sendRef = useRef(send);
   sendRef.current = send;
+  useEffect(() => { // the top bar's Ask AI button opens / closes the panel
+    const toggle = () => setOpen((o) => !o);
+    window.addEventListener("redline:ai", toggle);
+    return () => window.removeEventListener("redline:ai", toggle);
+  }, []);
   useEffect(() => { // other screens can hand the analyst a question ("Ask AI what changed")
     const onAsk = (e: Event) => { setOpen(true); sendRef.current((e as CustomEvent<string>).detail); };
     window.addEventListener("redline:ask", onAsk);
@@ -45,7 +50,6 @@ export function Analyst() {
 
   return (
     <>
-      <button className="analyst-fab" onClick={() => setOpen((o) => !o)} title="Ask the AI analyst">✦ Ask AI</button>
       {open && (
         <aside className="glass analyst">
           <div className="analyst-head">

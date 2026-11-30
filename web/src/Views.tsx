@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import uPlot from "uplot";
 
 import { api } from "./auth";
@@ -8,6 +8,22 @@ import { Chan } from "./lib";
 // Series colours, fixed order (never cycled): light-surface categorical palette, validated for colour-blind separation
 // (worst adjacent CVD dE 11.8 on white); legends + labels always on (relief rule for the lighter slots).
 export const PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+
+/** Every mounted recorded-run plot: the workbook timeline seeks them all to one time. */
+export const plotRegistry = new Set<uPlot>();
+
+/** Move every plot's cursor to t (s from run start); hidden / out-of-range plots are skipped. Map + value table
+ * follow through the same "redline:cursor" event the plots emit. */
+export function seekPlots(t: number) {
+  let moved = false;
+  for (const u of plotRegistry) {
+    const { min, max } = u.scales.x;
+    if (min == null || max == null || t < min || t > max || !u.over.isConnected) continue;
+    u.setCursor({ left: u.valToPos(t, "x"), top: u.over.clientHeight / 2 });
+    moved = true;
+  }
+  if (!moved) window.dispatchEvent(new CustomEvent("redline:cursor", { detail: { t, live: false } }));
+}
 
 export type Line = { label: string; t: number[]; v: (number | null)[]; step?: boolean };
 export type Band = { t0: number; t1: number; label: string; color: string; bottom?: boolean };
@@ -29,7 +45,7 @@ export function Panel({ title, unit, lines, x, bands, onZoom, live, height = 220
 
   useEffect(() => {
     const fmt = (_u: uPlot, v: number | null) => (v == null ? "—" : Math.abs(v) >= 1e5 ? v.toExponential(3) : v.toPrecision(5));
-    plot.current = new uPlot({
+    const u = new uPlot({
       width: el.current!.clientWidth, height,
       cursor: { sync: { key: live ? "live" : "run" }, drag: { x: !live, y: false, setScale: false } },
       scales: { x: { time: !!live } },
@@ -71,9 +87,11 @@ export function Panel({ title, unit, lines, x, bands, onZoom, live, height = 220
         }],
       },
     }, [[], ...lines.map(() => [])] as unknown as uPlot.AlignedData, el.current!);
+    plot.current = u;
+    if (!live) plotRegistry.add(u);
     const ro = new ResizeObserver(() => plot.current?.setSize({ width: el.current!.clientWidth, height }));
     ro.observe(el.current!);
-    return () => { ro.disconnect(); plot.current?.destroy(); };
+    return () => { ro.disconnect(); plotRegistry.delete(u); u.destroy(); };
   }, [shape, live, height]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -192,7 +210,7 @@ export function envelope(s: Series): { t: number[]; v: number[] } {
   return { t, v };
 }
 
-function ReportPanel({ runId, panel, range, bands, onZoom }: { runId: string; panel: ResolvedPanel; range: [number, number] | null; bands: Band[]; onZoom: (r: [number, number]) => void }) {
+export function ReportPanel({ runId, panel, range, bands, onZoom }: { runId: string; panel: ResolvedPanel; range: [number, number] | null; bands: Band[]; onZoom: (r: [number, number]) => void }) {
   const ids = panel.series.map((s) => s.chan.id);
   const q = useQuery({
     queryKey: ["data", runId, ids, range],
@@ -214,8 +232,8 @@ function ReportPanel({ runId, panel, range, bands, onZoom }: { runId: string; pa
   return <Panel title={panel.title} unit={panel.unit} lines={lines} x={x} bands={bands} onZoom={onZoom} caption={panel.caption} />;
 }
 
-/** The flight report a PX4 user expects (Flight Review layout), from any ULog / tlog in REDline. */
-export function FlightReport({ runId, chans, range, onZoom, extraBands = [] }: { runId: string; chans: Chan[]; range: [number, number] | null; onZoom: (r: [number, number]) => void; extraBands?: Band[] }) {
+/** Flight-report panels for a run + its flight-mode bands (PX4 nav_state). The workbook lays them out in tabs. */
+export function useReport(runId: string, chans: Chan[]) {
   const panels = useMemo(() => resolvePanels(chans), [chans]);
   const nav = chans.find((c) => c.name === "vehicle_status.nav_state");
   const modes = useQuery({
@@ -229,28 +247,5 @@ export function FlightReport({ runId, chans, range, onZoom, extraBands = [] }: {
   }, [modes.data, nav]);
   const legend = [...new Map(bands.map((b) => [b.label, b.color])).entries()];
   const groups = GROUPS.map((g) => ({ g, items: panels.filter((p) => p.group === g) })).filter((x) => x.items.length);
-  const [open, setOpen] = useState<Set<string>>(() => new Set()); // one section at a time stays readable
-  const shown = open.size ? open : new Set(groups.length ? [groups[0].g] : []);
-  const toggle = (g: string) => setOpen(() => { const n = new Set(shown); if (n.has(g)) n.delete(g); else n.add(g); return n; });
-  return (
-    <div className="charts">
-      {legend.length > 0 && (
-        <div className="legend-bar small">
-          <span className="muted">Flight modes</span>
-          {legend.map(([l, c]) => <span key={l} className="mode-chip"><span className="sw" style={{ background: c }} />{l}</span>)}
-        </div>
-      )}
-      {groups.map(({ g, items }) => (
-        <section key={g} className={`plot-group ${shown.has(g) ? "open" : ""}`}>
-          <button className="plot-group-head" onClick={() => toggle(g)} aria-expanded={shown.has(g)}>
-            <span className="chev">{shown.has(g) ? "\u25BE" : "\u25B8"}</span>
-            <b>{g}</b>
-            <span className="muted small">{items.length} plot{items.length > 1 ? "s" : ""}</span>
-            {!shown.has(g) && <span className="muted small clamp">{items.map((p) => p.title).join(" \u00B7 ")}</span>}
-          </button>
-          {shown.has(g) && items.map((p) => <ReportPanel key={p.title} runId={runId} panel={p} range={range} bands={[...bands, ...extraBands]} onZoom={onZoom} />)}
-        </section>
-      ))}
-    </div>
-  );
+  return { panels, bands, legend, groups };
 }

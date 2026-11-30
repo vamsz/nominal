@@ -23,6 +23,7 @@ test("config tracker: hardware, firmware and parameter diff between two real log
   for (const id of ids) await expect.poll(async () => (await api<{ status: string }>(page, `/runs/${id}`)).status, { timeout: 60_000 }).toBe("ready");
 
   await page.goto(`/#/runs/${ids[0]}`);
+  await page.getByRole("tab", { name: "Config" }).click();
   const panel = page.locator(".config");
   await expect(panel).toContainText("AUAV_X21");
   await expect(panel).toContainText("Changed during this run");  // 6 real in-flight parameter changes

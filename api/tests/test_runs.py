@@ -41,6 +41,16 @@ class FakeStores:
         return window_stats_np({str(c): tv for (r, c), tv in self.samples.items() if r == run_id}, t_end, base_s,
                                recent_s)
 
+    def values_at(self, run_id, ids, t_ns, lookback_ns):
+        import numpy as np
+        out = {}
+        for c in ids:
+            t, v = self.samples.get((run_id, c), (np.array([], dtype=np.int64), np.array([])))
+            i = int(np.searchsorted(t, t_ns, side="right")) - 1
+            if i >= 0 and t[i] >= t_ns - lookback_ns:
+                out[str(c)] = (float(v[i]), int(t[i]))
+        return out
+
     def delete_channel_samples(self, run_id, ids):
         for c in ids:
             self.samples.pop((run_id, c), None)
@@ -58,7 +68,7 @@ class FakeStores:
 def stores(monkeypatch):
     f = FakeStores()
     for name in ("put_raw", "get_raw", "delete_run_samples", "insert_samples", "downsample", "fetch_channel",
-                 "delete_channel_samples", "insert_many", "window_stats"):
+                 "delete_channel_samples", "insert_many", "window_stats", "values_at"):
         monkeypatch.setattr(storage, name, getattr(f, name))
     f.refreshes = []
     monkeypatch.setattr(worker, "enqueue",

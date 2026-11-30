@@ -1,7 +1,7 @@
 import "uplot/dist/uPlot.min.css";
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { DragEvent, FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { DragEvent, FormEvent, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 
 import { api, oidc } from "./auth";
@@ -11,7 +11,9 @@ import { TrackMap, useHasTracks } from "./Map";
 import { ProcedurePanel, stepBands, useExecutions } from "./Procedures";
 import { RunSummary } from "./Summary";
 import { ConfigPanel } from "./Config";
-import { Band, FlightReport, resolvePanels } from "./Views";
+import { Icon } from "./Icons";
+import { Band, plotRegistry, ReportPanel, seekPlots, useReport } from "./Views";
+import { clock, LogsPanel, PanelFrame, Timeline, ValueTable } from "./Workbook";
 
 type Series = { t: number[]; min: number[]; max: number[] };
 type RunDetail = Run & { channels: Chan[]; info: Record<string, string>; events: { t: number; level: string; text: string }[] };
@@ -174,7 +176,7 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
     setSelected(ids);
   };
   const focus = (channel: string, t0: number | null, t1: number | null) => {
-    setView("channels");
+    setTab("channels");
     const c = chans.find((x) => x.name === channel);
     if (c && !selected.includes(c.id)) setSelected((cur) => [c.id, ...cur].slice(0, 8));
     if (t0 != null) { const pad = Math.max(0.5, ((t1 ?? t0) - t0) * 0.5); setRange([Math.max(0, t0 - pad), (t1 ?? t0) + pad]); }
@@ -199,11 +201,26 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
   const shown = chans.filter((c) => c.name.toLowerCase().includes(filter.toLowerCase()))
     .sort((a, b) => Number(selected.includes(b.id)) - Number(selected.includes(a.id)));  // selected pinned on top
   const r = run.data;
-  const hasReport = useMemo(() => resolvePanels(chans).length >= 2, [chans]);
   const hasTracks = useHasTracks(r?.status === "ready" ? r.id : undefined);
   const execs = useExecutions(r?.id);
-  const [viewPick, setView] = useState<"report" | "channels" | null>(null);
-  const view = viewPick ?? (hasReport && !params.get("ch") && !params.get("t0") ? "report" : "channels");
+  const report = useReport(id, chans);
+  const hasReport = report.panels.length >= 2;
+  const [tabPick, setTab] = useState<string | null>(null);
+  const tab = tabPick ?? (hasReport && !params.get("ch") && !params.get("t0") ? "overview" : "channels");
+  const [cursor, setCursorState] = useState(0);
+  const setCursor = useCallback((t: number) => { setCursorState(t); seekPlots(t); }, []);
+  const keyChans = useMemo(() => report.panels.filter((p) => p.group === "Motion" || p.group === "Attitude & control")
+    .flatMap((p) => p.series.slice(0, 1).map((x) => ({ chan: x.chan, label: x.label }))).slice(0, 8), [report.panels]);
+  const valueChans = keyChans.length ? keyChans : selected.map((cid) => byId[cid]).filter(Boolean).slice(0, 8).map((c) => ({ chan: c, label: c.name.split(".").pop() ?? c.name }));
+  const allBands = [...report.bands, ...stepBands(execs.data)];
+  const firstKey = keyChans[0]?.chan.id;
+  const start = useQuery({ queryKey: ["data-start", id, firstKey], enabled: !!firstKey && r?.status === "ready",
+    queryFn: () => api<DataResp>(`/runs/${id}/data?channels=${firstKey}&max_points=10`) });
+  const started = useRef(false);
+  useEffect(() => { // first view: cursor a little into the real data (PX4 logs boot topics minutes before flight)
+    const t = start.data?.channels[firstKey ?? ""]?.t;
+    if (!started.current && t?.length) { started.current = true; setCursorState(t[0] + (t[t.length - 1] - t[0]) * 0.25); }
+  }, [start.data, firstKey]);
   const compareRef = useRef<HTMLSelectElement>(null);
   useEffect(() => { // Z reset zoom · ←/→ pan a quarter window · C compare
     const on = (e: globalThis.KeyboardEvent) => {
@@ -224,77 +241,104 @@ export function RunView({ id, canWriteFor }: { id: string; canWriteFor: (program
     return () => window.removeEventListener("keydown", on);
   }, [r?.duration_s]);
 
+  const TABS: [string, string][] = [["overview", "Overview"], ...report.groups.map((g) => [g.g, g.g] as [string, string]),
+    ["channels", "Channels"], ["checks", "Checks & events"], ["config", "Config"], ["details", "Details"]];
+  const pick = (cid: string) => { toggle(cid); setTab("channels"); };
+
   return (
-    <>
-      <div className="crumbs muted small">
-        <a href="#/programs">Programs</a> / <a href={`#/programs/${r?.program_id ?? ""}`}>{program.data?.name ?? "…"}</a> / <span>{r?.name}</span>
+    <div className="wb">
+      <div className="wb-head">
+        <div className="crumbs muted small">
+          <a href="#/programs">Programs</a> / <a href={`#/programs/${r?.program_id ?? ""}`}>{program.data?.name ?? "…"}</a> / <span>{r?.name}</span>
+        </div>
+        <header className="page-head">
+          <h2>{r?.name}</h2>
+          <span className="muted mono small">{r && `${fmtDur(r.duration_s)} · ${chans.length} channels · ${r.format} · sha256 ${r.sha256.slice(0, 10)}…`}</span>
+          <div className="head-actions">
+            {r?.status === "live" && <a className="btn small" href={`#/live/${r.id}`}>● Watch live</a>}
+            <select value="" onChange={(e) => applyWb(e.target.value)} title="Apply a saved channel set">
+              <option value="">Workbook…</option>
+              {workbooks.data?.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            </select>
+            {selected.length > 0 && <button className="btn ghost small" onClick={() => { const n = prompt("Workbook name"); if (n?.trim()) saveWb.mutate(n.trim()); }}>Save view</button>}
+            <select ref={compareRef} value={compareId} onChange={(e) => setCompareId(e.target.value)} title="Overlay another run (channels matched by name) · C">
+              <option value="">Compare with…</option>
+              {siblings.data?.filter((x) => x.id !== id && x.status === "ready").map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select>
+          </div>
+        </header>
       </div>
-      <header className="page-head">
-        <h2>{r?.name}</h2>
-        <span className="muted mono small">{r && `${fmtDur(r.duration_s)} · ${chans.length} channels · ${r.format} · sha256 ${r.sha256.slice(0, 10)}…`}</span>
-        <div className="head-actions">
-          {r?.status === "live" && <a className="btn small" href={`#/live/${r.id}`}>● Watch live</a>}
-          {hasReport && (
-            <div className="seg">
-              <button className={view === "report" ? "on" : ""} onClick={() => setView("report")}>Flight report</button>
-              <button className={view === "channels" ? "on" : ""} onClick={() => setView("channels")}>Channels</button>
-            </div>
-          )}
-          <select value="" onChange={(e) => applyWb(e.target.value)} title="Apply a saved channel set">
-            <option value="">Workbook…</option>
-            {workbooks.data?.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
-          </select>
-          {selected.length > 0 && <button className="btn ghost small" onClick={() => { const n = prompt("Workbook name"); if (n?.trim()) saveWb.mutate(n.trim()); }}>Save view</button>}
-          <select ref={compareRef} value={compareId} onChange={(e) => setCompareId(e.target.value)} title="Overlay another run (channels matched by name) · C">
-            <option value="">Compare with…</option>
-            {siblings.data?.filter((x) => x.id !== id && x.status === "ready").map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-          </select>
-          {range && <button className="btn ghost small" onClick={() => setRange(null)}>Reset zoom</button>}
-        </div>
-      </header>
-      {r && (Object.keys(r.info ?? {}).length > 0 || r.started_at_utc) && (
-        <div className="info-chips" title={Object.entries(r.info ?? {}).map(([k, v]) => `${k}: ${v}`).join("\n")}>
-          {r.info?.ver_hw && <span className="chip"><span className="muted">hardware</span> <span className="mono">{r.info.ver_hw}</span></span>}
-          {(r.info?.ver_sw_release || r.info?.ver_sw) && <span className="chip"><span className="muted">firmware</span> <span className="mono">{(r.info.ver_sw_release || r.info.ver_sw).slice(0, 12)}</span></span>}
-          {r.info?.sys_os_name && <span className="chip"><span className="muted">os</span> <span className="mono">{r.info.sys_os_name}</span></span>}
-          {r.started_at_utc && <span className="chip"><span className="muted">started</span> <span className="mono">{new Date(r.started_at_utc).toLocaleString()}</span></span>}
-          <span className="chip muted">{Object.keys(r.info ?? {}).length} fields · hover for all</span>
-        </div>
-      )}
-      {r?.status === "ready" && <RunSummary run={r} chans={chans} onRange={setRange} onFocus={focus} />}
-      {view === "report" && r && hasTracks && <TrackMap runIds={[r.id]} />}
-      {view === "report" && r && <div className="run-layout report"><FlightReport runId={r.id} chans={chans} range={range} onZoom={setRange} extraBands={stepBands(execs.data)} /></div>}
-      {view === "channels" && <div className="run-layout">
-        <aside className="glass card chan-list">
-          <input placeholder={`Search ${chans.length} channels`} value={filter} onChange={(e) => setFilter(e.target.value)} />
+      <div className="wb-body">
+        <aside className="chan-list wb-chans">
+          <div className="wb-side-head"><span>Channels</span><span className="muted">{chans.length}</span></div>
+          <input placeholder="Search" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Search channels" />
           <div className="chan-scroll">
             {shown.map((c) => (
               <label key={c.id} className={selected.includes(c.id) ? "chan on" : "chan"} title={`min ${c.v_min.toPrecision(4)} · max ${c.v_max.toPrecision(4)} · ${c.sample_count.toLocaleString()} samples`}>
-                <input type="checkbox" checked={selected.includes(c.id)} onChange={() => toggle(c.id)} />
-                <span className="mono small">{c.formula && <span className="fx" title={c.formula}>ƒ </span>}{c.name}</span>
-                {c.unit && <span className="muted small">{c.unit}</span>}
+                <input type="checkbox" checked={selected.includes(c.id)} onChange={() => pick(c.id)} />
+                <Icon name="signal" size={14} />
+                <span className="chan-name">{c.formula && <span className="fx" title={c.formula}>ƒ </span>}{c.name}</span>
+                <span className="chan-unit">{c.unit}</span>
               </label>
             ))}
           </div>
         </aside>
-        <div className="charts">
-          {compareId && other.data && <div className="legend-bar small"><span className="sw a" /> {r?.name} <span className="sw b" /> {other.data.name}</div>}
-          {!selected.length && <p className="glass card muted">Pick channels on the left. Drag on a chart to zoom; all charts follow.</p>}
-          {selected.map((cid) => {
-            const s = a.data?.channels[cid];
-            const bid = bByName[byId[cid]?.name];
-            return s && byId[cid] ? (
-              <Chart key={cid} title={byId[cid].name} unit={byId[cid].unit} s={s} sB={bid ? b.data?.channels[bid] : undefined}
-                x={[a.data!.t0, a.data!.t1]} onZoom={setRange} bands={stepBands(execs.data)} />
-            ) : null;
-          })}
-        </div>
-      </div>}
-      {r && <ProcedurePanel runId={r.id} programId={r.program_id} live={false} canWrite={canWriteFor(r.program_id)} />}
-      {r?.status === "ready" && <ConfigPanel runId={r.id} siblings={siblings.data ?? []} onRange={setRange} />}
-      {r && <ChecksAndEvents run={r} canWrite={canWriteFor(r.program_id)} onFocus={focus} />}
-      {r && <RunMeta run={r} canWrite={canWriteFor(r.program_id)} />}
-    </>
+        <section className="wb-main">
+          <nav className="wb-tabs" role="tablist">
+            {TABS.map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{label}</button>)}
+          </nav>
+          {report.legend.length > 0 && (tab === "overview" || report.groups.some((g) => g.g === tab)) && (
+            <div className="legend-bar small">
+              <span className="muted">Flight modes</span>
+              {report.legend.map(([l, c]) => <span key={l} className="mode-chip"><span className="sw" style={{ background: c }} />{l}</span>)}
+            </div>
+          )}
+          {tab === "overview" && r && <>
+            {r.status === "ready" && <RunSummary run={r} chans={chans} onRange={setRange} onFocus={focus} />}
+            <div className="panel-grid">
+              {hasTracks && <TrackMap runIds={[r.id]} height={320} />}
+              {valueChans.length > 0 && <PanelFrame title="Value table" actions={<span className="muted small mono">{clock(cursor, r.started_at_utc)}</span>}>
+                <ValueTable runId={r.id} chans={valueChans} cursor={cursor} />
+              </PanelFrame>}
+            </div>
+            {(report.groups.find((g) => g.g === "Motion")?.items ?? []).map((p) => <ReportPanel key={p.title} runId={r.id} panel={p} range={range} bands={allBands} onZoom={setRange} />)}
+            <PanelFrame title="Logs"><LogsPanel events={r.events} onSeek={setCursorState} /></PanelFrame>
+          </>}
+          {r && report.groups.filter((g) => g.g === tab).map(({ g, items }) => (
+            <div key={g} className="panel-grid">
+              {items.map((p) => <ReportPanel key={p.title} runId={r.id} panel={p} range={range} bands={allBands} onZoom={setRange} />)}
+            </div>
+          ))}
+          {tab === "channels" && <div className="charts">
+            {compareId && other.data && <div className="legend-bar small"><span className="sw a" /> {r?.name} <span className="sw b" /> {other.data.name}</div>}
+            {!selected.length && <p className="glass card muted">Tick channels on the left to plot them here. Drag on a chart to zoom; every chart follows.</p>}
+            {selected.map((cid) => {
+              const s = a.data?.channels[cid];
+              const bid = bByName[byId[cid]?.name];
+              return s && byId[cid] ? (
+                <Chart key={cid} title={byId[cid].name} unit={byId[cid].unit} s={s} sB={bid ? b.data?.channels[bid] : undefined}
+                  x={[a.data!.t0, a.data!.t1]} onZoom={setRange} bands={stepBands(execs.data)} />
+              ) : null;
+            })}
+          </div>}
+          {tab === "checks" && r && <>
+            <ProcedurePanel runId={r.id} programId={r.program_id} live={false} canWrite={canWriteFor(r.program_id)} />
+            <ChecksAndEvents run={r} canWrite={canWriteFor(r.program_id)} onFocus={focus} />
+          </>}
+          {tab === "config" && r?.status === "ready" && <ConfigPanel runId={r.id} siblings={siblings.data ?? []} onRange={setRange} />}
+          {tab === "details" && r && <>
+            {(Object.keys(r.info ?? {}).length > 0 || r.started_at_utc) && (
+              <div className="info-chips">
+                {Object.entries(r.info ?? {}).map(([k, v]) => <span key={k} className="chip"><span className="muted">{k}</span> <span className="mono">{v}</span></span>)}
+                {r.started_at_utc && <span className="chip"><span className="muted">started</span> <span className="mono">{new Date(r.started_at_utc).toLocaleString()}</span></span>}
+              </div>
+            )}
+            <RunMeta run={r} canWrite={canWriteFor(r.program_id)} />
+          </>}
+        </section>
+      </div>
+      {r?.duration_s ? <Timeline duration={r.duration_s} range={range} cursor={cursor} setCursor={setCursor} events={r.events} startUtc={r.started_at_utc} onRange={setRange} /> : null}
+    </div>
   );
 }
 
@@ -367,7 +411,7 @@ function Chart({ title, unit, s, sB, x, onZoom, bands }: { title: string; unit: 
       series[1].spanGaps = series[2].spanGaps = true;
       bands.push({ series: [4, 3], fill: "rgba(244,114,48,0.12)" });
     }
-    plot.current = new uPlot({
+    const u = new uPlot({
       width: el.current!.clientWidth, height: 200,
       cursor: { sync: { key: "run" }, drag: { x: true, y: false, setScale: false } },
       scales: { x: { time: false } },
@@ -404,9 +448,11 @@ function Chart({ title, unit, s, sB, x, onZoom, bands }: { title: string; unit: 
         }],
       },
     }, compare ? [[], [], [], [], []] : [[], [], []], el.current!);
+    plot.current = u;
+    plotRegistry.add(u);
     const ro = new ResizeObserver(() => plot.current?.setSize({ width: el.current!.clientWidth, height: 200 }));
     ro.observe(el.current!);
-    return () => { ro.disconnect(); plot.current?.destroy(); };
+    return () => { ro.disconnect(); plotRegistry.delete(u); u.destroy(); };
   }, [compare]);
 
   useEffect(() => {

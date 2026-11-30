@@ -373,6 +373,22 @@ def reparse_run(run_id: uuid.UUID, c: Ctx = Depends(ctx), db: Session = Depends(
     return _run_out(r)
 
 
+@app.get("/runs/{run_id}/values")
+def run_values(run_id: uuid.UUID, t: float, channels: str, c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    """Each channel's latest value at or before t (s from run start, last 30 s): value table + playback readout."""
+    r, _ = _run(db, c, run_id)
+    if r.t_start_ns is None:
+        return {"t": t, "values": {}}
+    try:
+        ids = [uuid.UUID(x) for x in channels.split(",") if x][:40]
+    except ValueError:
+        raise HTTPException(422, "channels must be comma-separated UUIDs") from None
+    known = set(db.scalars(select(Channel.id).where(Channel.run_id == r.id, Channel.id.in_(ids))))
+    t_ns = r.t_start_ns + int(t * 1e9)
+    vals = storage.values_at(r.id, [i for i in ids if i in known], t_ns, 30 * 10**9) if known else {}
+    return {"t": t, "values": {k: {"v": v, "age_s": (t_ns - ts) / 1e9} for k, (v, ts) in vals.items()}}
+
+
 @app.get("/runs/{run_id}/data")
 def run_data(run_id: uuid.UUID, channels: str, t0: float | None = None, t1: float | None = None,
              max_points: int = Query(2000, ge=10, le=20000), c: Ctx = Depends(ctx), db: Session = Depends(get_db)):

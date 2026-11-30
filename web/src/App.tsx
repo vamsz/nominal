@@ -144,6 +144,7 @@ function Shell() {
         <Icon name="search" size={16} /><span>Search or type a command</span><kbd>/</kbd>
       </button>
       <div className="appbar-right">
+        <button className="btn ghost small ai-btn" onClick={() => window.dispatchEvent(new Event("redline:ai"))} title="Ask the AI analyst">✦ Ask AI</button>
         <button className="icon-btn" onClick={() => setHelp(true)} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
         <span className="avatar" title={`${me.data?.name || me.data?.email} · ${me.data?.org} · ${label(primaryRole(me.data?.roles ?? []))}`}>{initials(me.data?.name || me.data?.email || "")}</span>
         <button className="btn black small" onClick={() => oidc.signoutRedirect()}>Sign out</button>

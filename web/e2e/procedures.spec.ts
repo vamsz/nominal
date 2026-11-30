@@ -30,13 +30,14 @@ test("procedures: define, conduct on a real run at the plot cursor, steps on the
   // conduct on the recorded run
   await expect.poll(async () => (await api<{ status: string }>(page, `/runs/${run.id}`)).status, { timeout: 60_000 }).toBe("ready");
   await page.goto(`/#/runs/${run.id}`);
+  await page.getByRole("tab", { name: "Checks & events" }).click();
   const panel = page.locator(".proc-panel");
   await panel.getByLabel("Procedure").selectOption({ label: "Yard braking trial" });
   await panel.getByRole("button", { name: "Start", exact: true }).click();
-  const plot = page.locator(".chart .u-over").first();
-  await expect(plot).toBeVisible();
-  const box = (await plot.boundingBox())!;
-  const markAt = async (frac: number) => plot.hover({ position: { x: box.width * frac, y: box.height / 2 } });
+  const scrub = page.locator(".wb-scrub");  // the workbook timeline drives the procedure marks
+  await expect(scrub).toBeVisible();
+  const box = (await scrub.boundingBox())!;
+  const markAt = async (frac: number) => scrub.click({ position: { x: box.width * frac, y: box.height / 2 } });
   const marks: [number, number, "pass" | "fail"][] = [[0.02, 0.1, "pass"], [0.1, 0.21, "fail"], [0.21, 0.24, "pass"]];
   for (const [a, b, res] of marks) {
     await markAt(a);

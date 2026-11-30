@@ -29,8 +29,9 @@ test("engineer journey: program → real upload → plot → limits → finding 
   // 3. open the run: chart renders, vehicle info + logged events from the real file
   await row.click();
   await expect(page.locator(".uplot canvas").first()).toBeVisible();
+  await expect(page.locator(".logs", { hasText: "no barometer found" })).toBeVisible();  // Logs panel (overview)
+  await page.getByRole("tab", { name: "Details" }).click();
   await expect(page.locator(".chip", { hasText: "AUAV_X21" }).first()).toBeVisible();
-  await expect(page.locator(".event", { hasText: "no barometer found" }).first()).toBeVisible();
   await expectNoHorizontalScroll(page);
   const runId = page.url().split("/runs/")[1].split("?")[0];
 
@@ -51,6 +52,7 @@ test("engineer journey: program → real upload → plot → limits → finding 
 
   // 5. raise a finding from the failed check on the run page
   await page.goto(`/#/runs/${runId}`);
+  await page.getByRole("tab", { name: "Checks & events" }).click();
   const failed = page.locator("tr", { hasText: "TP-STILL" });
   await expect(failed.locator(".verdict-pill.v-fail")).toBeVisible({ timeout: 30_000 });
   const created = page.waitForResponse((r) => r.url().includes("/findings") && r.request().method() === "POST");

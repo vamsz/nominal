@@ -66,3 +66,24 @@ def test_find_sources_prefers_fused_vehicle_and_keeps_aircraft():
     got = tracks.find_sources(names)
     assert [g[0] for g in got] == ["vehicle_global_position", "sensor_gps", "adsb.AKJ645Y"]
     assert got[2][3] == "adsb.AKJ645Y.geo_alt"
+
+
+def test_values_at_cursor_on_real_flight(client, as_user, org, stores):  # noqa: F811
+    """Value table readout: latest real sample at or before the cursor (checked against pyulog)."""
+    import numpy as np
+    from pyulog import ULog
+
+    lead, pid = _setup(client, as_user, org)
+    rid = _ingest(client, lead, pid, stores, "px4_v6x_hexa_flight.ulg")
+    run = client.get(f"/runs/{rid}", headers=lead).json()
+    alt = next(c for c in run["channels"] if c["name"] == "vehicle_global_position.alt")
+    t = 400.0  # s from run start: mid-flight
+    v = client.get(f"/runs/{rid}/values", params={"t": t, "channels": alt["id"]}, headers=lead).json()
+    d = next(x for x in ULog(str(REAL / "px4_v6x_hexa_flight.ulg"), ["vehicle_global_position"]).data_list).data
+    from app import parsers
+    t0 = min(c.t_ns[0] for c in parsers.parse(str(REAL / "px4_v6x_hexa_flight.ulg"), "ulog") if len(c.t_ns))
+    ts = d["timestamp"].astype(np.int64) * 1000
+    i = int(np.searchsorted(ts, t0 + int(t * 1e9), side="right")) - 1
+    assert v["values"][alt["id"]]["v"] == pytest.approx(float(d["alt"][i]))
+    assert 0 <= v["values"][alt["id"]]["age_s"] < 1
+    assert client.get(f"/runs/{rid}/values", params={"t": t, "channels": "nope"}, headers=lead).status_code == 422

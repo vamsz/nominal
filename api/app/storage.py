@@ -132,3 +132,15 @@ def window_stats(run_id: uuid.UUID, t_end_ns: int, base_s: float, recent_s: floa
         parameters={"r": run_id, "r0": r0, "b0": b0, "t1": t_end_ns}).result_rows
     return {str(cid): (nb, *(q if nb else (float("nan"),) * 3), nr, r50 if nr else float("nan"))
             for cid, nb, q, nr, r50 in rows}
+
+
+def values_at(run_id: uuid.UUID, channel_ids: list[uuid.UUID], t_ns: int, lookback_ns: int) -> dict:
+    """Latest sample of each channel at or before t (within lookback): the value table / playback readout."""
+    rows = ch().query(
+        """SELECT channel_id, argMax(v, t), toUnixTimestamp64Nano(max(t))
+           FROM samples
+           WHERE run_id = {r:UUID} AND channel_id IN {c:Array(UUID)}
+             AND t <= fromUnixTimestamp64Nano({t:Int64}) AND t >= fromUnixTimestamp64Nano({t0:Int64})
+           GROUP BY channel_id""",
+        parameters={"r": run_id, "c": channel_ids, "t": t_ns, "t0": t_ns - lookback_ns}).result_rows
+    return {str(cid): (v, int(ts)) for cid, v, ts in rows}

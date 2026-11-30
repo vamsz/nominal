@@ -20,24 +20,24 @@ test("flight report + live ops: replay a real flight live, push feed, stop & sav
 
   // Summary first: headline numbers + what to look at (the real log's "no barometer found" error)
   await row.click();
-  await expect(page.getByRole("button", { name: "Flight report" })).toHaveClass(/on/);
+  await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".tile", { hasText: "Duration" })).toBeVisible();
   await expect(page.locator(".tile", { hasText: "Vehicle messages" })).toContainText("error");
   await expect(page.locator(".look")).toContainText("no barometer found");
   await shot(page, "run-summary");
 
-  // plots are grouped; one section open at a time. Attitude: estimate vs setpoint, like PX4 Flight Review
-  await page.locator(".plot-group-head", { hasText: "Attitude & control" }).click();
+  // workbook tabs per group. Attitude: estimate vs setpoint, like PX4 Flight Review
+  await page.getByRole("tab", { name: "Attitude & control" }).click();
   const roll = page.locator(".chart", { hasText: "Roll angle" });
   await expect(roll.locator("canvas")).toBeVisible();
   await expect(roll.locator(".u-legend")).toContainText("Roll estimated");
   await expect(roll.locator(".u-legend")).toContainText("Roll setpoint");
   await expect(roll.locator(".chart-caption")).toContainText("Roll estimated");  // plain-language range line
-  await page.locator(".plot-group-head", { hasText: "Sensors" }).click();
+  await page.getByRole("tab", { name: "Sensors" }).click();
   await expect(page.locator(".chart", { hasText: "Raw acceleration" })).toBeVisible();
   await expectNoHorizontalScroll(page);
   await shot(page, "flight-report");
-  await page.getByRole("button", { name: "Channels", exact: true }).click();
+  await page.getByRole("tab", { name: "Channels" }).click();
   await expect(page.locator(".chan-list")).toBeVisible();
 
   // Replay it as a live feed from the Live page
