@@ -478,3 +478,64 @@ class ChunkedUpload(Base):
     run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+# ---------- maritime suite: vessel records, logs, sea-trial certification ----------
+
+class VesselProfile(Base):
+    """1-to-1 extension for maritime Assets (vessel, uuv, usv, auv): identifiers, limits, maintenance schedule."""
+
+    __tablename__ = "vessel_profiles"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    asset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), unique=True, index=True)
+    imo: Mapped[str] = mapped_column(String(32), default="")
+    mmsi: Mapped[str] = mapped_column(String(32), default="")
+    callsign: Mapped[str] = mapped_column(String(32), default="")
+    hull_class: Mapped[str] = mapped_column(String(100), default="")
+    max_depth_m: Mapped[float | None] = mapped_column(nullable=True)
+    baseline_hours: Mapped[float] = mapped_column(default=0.0)
+    service_interval_hours: Mapped[float] = mapped_column(default=250.0)
+    last_service_hours: Mapped[float] = mapped_column(default=0.0)
+    last_service_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    config_summary: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(24), default="active")  # active | maintenance | drydock | decommissioned
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class VesselLog(Base):
+    """Per-vessel living record: faults, maintenance, inspections, modifications, sea trials."""
+
+    __tablename__ = "vessel_logs"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    asset_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(24))  # fault | maintenance | inspection | modification | sea_trial
+    severity: Mapped[str] = mapped_column(String(16), default="medium")  # low | medium | high | critical
+    title: Mapped[str] = mapped_column(String(300))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    hours_at_event: Mapped[float | None] = mapped_column(nullable=True)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"),
+                                                     nullable=True, index=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class SeaTrialReport(Base):
+    """Persisted sea-trial validation & certification summary per run."""
+
+    __tablename__ = "sea_trial_reports"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), unique=True, index=True)
+    vessel_asset_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"),
+                                                               nullable=True, index=True)
+    verdict: Mapped[str] = mapped_column(String(24))  # pass | fail | conditional
+    metrics: Mapped[dict] = mapped_column(JSON, default=dict)
+    weather: Mapped[dict] = mapped_column(JSON, default=dict)
+    certified_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    certified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

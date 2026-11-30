@@ -9,6 +9,7 @@ import { Icon } from "./Icons";
 import { PanelFrame } from "./Workbook";
 import { Import } from "./Import";
 import { LiveOps, LiveView } from "./Live";
+import { MaritimeOps } from "./Maritime";
 import { ago, go, label, Me, setThemePref, ThemePref, toast, useRoute, useTheme, useToasts } from "./lib";
 import { Analyst } from "./Analyst";
 import { Palette } from "./Palette";
@@ -75,7 +76,7 @@ class Guard extends Component<{ children: ReactNode; label: string }, { error: E
 }
 
 const SECTION: Record<string, string> = { "": "Home", import: "Import", live: "Live", programs: "Programs", assets: "Assets",
-  people: "People", audit: "Audit log", system: "System" };
+  maritime: "Sea & Maritime", people: "People", audit: "Audit log", system: "System" };
 const initials = (n: string) => n.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("");
 
 /** Avatar → profile, appearance (light / dark / system), sign out. */
@@ -190,6 +191,7 @@ function Shell() {
           <RailLink to="import" icon="import" label="Import" />
           <RailLink to="live" icon="live" label="Live" />
           <RailLink to="programs" icon="programs" label="Programs" />
+          <RailLink to="maritime" icon="maritime" label="Sea & Maritime" />
           <RailLink to="assets" icon="assets" label="Assets & fleet" />
           <RailLink to="shared" icon="share" label="Shared with me" />
           {isAdmin && <>
@@ -210,13 +212,14 @@ function Shell() {
         {page === "runs" && id && <RunView id={id} canWriteFor={canWriteFor} me={me.data} />}
         {page === "shared" && <SharedWithMe id={id} />}
         {page === "assets" && <Assets me={me.data} />}
+        {page === "maritime" && <MaritimeOps me={me.data} />}
         {page === "import" && <Import />}
         {page === "live" && !id && <LiveOps />}
         {page === "live" && id && <LiveView id={id} />}
         {page === "people" && isAdmin && <People />}
         {page === "audit" && isAdmin && <AuditLog />}
         {page === "system" && isAdmin && <System />}
-        {page && !["import", "live", "programs", "runs", "plans", "assets", "people", "audit", "system", "shared"].includes(page) && (
+        {page && !["import", "live", "programs", "runs", "plans", "assets", "maritime", "people", "audit", "system", "shared"].includes(page) && (
           <div className="empty glass card"><h2>Not found</h2><p className="muted">No page at #/{route.join("/")}. <a href="#/">Go home</a></p></div>
         )}
         </Guard>

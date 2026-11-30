@@ -11,7 +11,7 @@ type Recent = Run & { program_name: string; asset_name: string | null; asset_det
 type Item = { key: string; file: File; dbc: File | null; pct: number; runId?: string; state: "waiting" | "uploading" | "sent" | "error" | "mapping";
   error?: string; duplicate?: boolean; mapping?: Mapping; preview?: Preview };
 
-const RUNNABLE = /\.(ulg|tlog|csv|log|blf|nmea|txt|dat|tsv|mp4|eng|ch10|c10|ts|mpg|m2ts)$/i;
+const RUNNABLE = /\.(ulg|tlog|csv|log|blf|nmea|txt|dat|tsv|mp4|eng|ch10|c10|ts|mpg|m2ts|cnv|xtf|n2k|raw|json)$/i;
 const CAN = /\.(log|blf)$/i;
 
 /** Walk dropped folders (DataTransfer entries) into a flat file list. */
@@ -132,7 +132,7 @@ export function Import() {
       {!writable.length ? <p className="glass card muted">You need program lead or test engineer rights in a program to import.</p> : (
         <section className={`glass card dropzone big ${drag ? "drag" : ""}`} onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
           <div className="drop-title">Drop files or a folder here</div>
-          <div className="muted small">PX4 ULog · MAVLink tlog · CSV · NMEA 0183 / AIS · CAN candump / BLF (+ .dbc) · format is read from the first bytes, so odd extensions are fine</div>
+          <div className="muted small">PX4 ULog · MAVLink tlog · CSV · NMEA 0183 / 2000 / AIS · Sea-Bird .cnv · Triton .xtf · CAN (.log/.blf + .dbc)</div>
           <div className="row" style={{ justifyContent: "center", marginTop: 12 }}>
             <label className="btn small">Choose files<input type="file" multiple hidden onChange={(e) => { take(Array.from(e.target.files ?? [])); e.target.value = ""; }} /></label>
             <label className="btn ghost small">Choose folder<input type="file" multiple hidden {...{ webkitdirectory: "" }} onChange={(e) => { take(Array.from(e.target.files ?? [])); e.target.value = ""; }} /></label>

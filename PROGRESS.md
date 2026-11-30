@@ -1,6 +1,14 @@
 # Progress
 
-## Current phase: P3–P9 + P11 done → next: external pen test, real 1 GB ingest run, P10 Autonomy Data, P12 hardening of Analyst AI
+## Current phase: Maritime Suite complete (vertical slices on real data) → next: external pen test, real 1 GB ingest run, P10 Autonomy Data, ROS2 bags
+
+## 2026-11-30 (3) — Maritime Suite (full vertical slices, real data only)
+- Parsers (`api/app/maritime_parsers.py`): Sea-Bird `.cnv` CTD (metadata headers, UNESCO depth, temp, conductivity, salinity, O2, sound velocity), Triton `.xtf` Sonar (pure stdlib `struct`, ping nav + backscatter channels + waterfall downsampler), and NMEA 2000 (`canboat` JSON + Actisense raw `.n2k` text for PGNs 127250/127251/127257/128259/128267/129025/129026/129029/130306/130310/130311)
+- Real datasets pinned in `testdata/real/` (`SHA256SUMS`, `testdata/fetch_real.py`): `seabird_sta0860.cnv` (R/V Dr. Fridtjof Nansen), `seabird_dpirx003.cnv`, `sonar_rtsys_001.xtf` (RTSYS 455 kHz Delaware Bay), `n2k_susteranna2020.n2k`, `n2k_canboat_json.json`
+- DB & Migration `0014_maritime.py`: `VesselProfile`, `VesselLog`, `SeaTrialReport`; `AssetKind` expanded with `uuv`, `usv`, `auv`
+- Maritime Analytics & API (`api/app/maritime.py`): Vessel Record & Maintenance Scheduler (auto running hours + hull vibration slope), Sea Trial Auto-Validation & Certification HTML (raw SHA-256), Nav Drift Analyzer (GPS vs DR ENU + CEP50/95), Dive Profile Analyzer, Acoustic Signature & Hull Vibration PSD, Endurance & Battery, Comms Link Quality, Sonar Waterfall Viewer, Weather Overlay correlation, Planned vs Actual Route XTE
+- Frontend (`web/src/Maritime.tsx`): `#/maritime` Sea & Maritime Operations Center + `Maritime` tab in `RunView` (sonar waterfall canvas, planned-route Cesium overlay, drift/dive/PSD plots, certification export)
+- Tests: `api/tests/test_maritime.py` (8 real-data test suites covering parsers, analytics, vessel records, certification HTML, cross-org 404, RBAC 403, audit log)
 
 ## 2026-11-30 (2) — six more slices
 - P5 Share Portal: grants to a person / external org, channels + time window, expiry, revoke, watermark (view + CSV),

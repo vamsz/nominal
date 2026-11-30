@@ -18,14 +18,16 @@ class Channel(NamedTuple):
 
 FORMATS = {".csv": "csv", ".ulg": "ulog", ".tlog": "tlog", ".log": "candump", ".blf": "blf", ".nmea": "nmea",
            ".txt": "nmea", ".mp4": "gopro", ".eng": "rasp",
-           ".ch10": "ch10", ".c10": "ch10", ".ts": "mpegts", ".mpg": "mpegts", ".m2ts": "mpegts"}
+           ".ch10": "ch10", ".c10": "ch10", ".ts": "mpegts", ".mpg": "mpegts", ".m2ts": "mpegts",
+           ".cnv": "cnv", ".xtf": "xtf", ".n2k": "n2k"}
 NEEDS_DBC = {"candump", "blf"}
 _UNIT = re.compile(r"^\s*(.*?)\s*[\[(]\s*([^\])]*)\s*[\])]\s*$")  # "alt [m]" or "alt (m)"
 
 
 def sniff(head: bytes) -> str | None:
     """Format from the first bytes: ULog magic, MAVLink tlog (8-byte µs timestamp then 0xFE/0xFD), IRIG 106 Ch10
-    sync 0xEB25, NMEA 0183 ($/!…*hh), CSV (text header with commas)."""
+    sync 0xEB25, Triton XTF (0x7B + 0xFACE), NMEA 0183 ($/!…*hh), NMEA 2000, Sea-Bird CNV, CSV."""
+    from .maritime_parsers import looks_like_cnv, looks_like_n2k, looks_like_xtf
     from .nmea import looks_like_nmea
 
     if head.startswith(b"ULog\x01\x12\x35"):
@@ -38,8 +40,14 @@ def sniff(head: bytes) -> str | None:
         return "gopro"
     if head[:2] == b"\x25\xeb":  # Ch10 packet sync 0xEB25, little-endian
         return "ch10"
+    if looks_like_xtf(head):
+        return "xtf"
     if looks_like_nmea(head):
         return "nmea"
+    if looks_like_cnv(head):
+        return "cnv"
+    if looks_like_n2k(head):
+        return "n2k"
     try:
         first = head.split(b"\n", 1)[0].decode("utf-8")  # real headers carry units like "m/s²"
     except UnicodeDecodeError:
@@ -55,8 +63,8 @@ def detect(filename: str, head: bytes = b"") -> str | None:
     fmt = FORMATS.get(ext)
     if ext in (".log", ".txt") and head:
         s = sniff(head)
-        if s == "nmea":
-            return "nmea"
+        if s in ("nmea", "n2k"):
+            return s
         return "candump" if ext == ".log" else s
     if fmt is None and head:
         return sniff(head)
@@ -79,8 +87,10 @@ def parse(path: str, fmt: str, dbc_path: str | None = None, csv_mapping: dict | 
         from .icd import decode
 
         return decode(path, icd_rows or [])
+    from .maritime_parsers import parse_cnv, parse_n2k, parse_xtf
+
     readers = {"csv": parse_csv, "ulog": parse_ulog, "tlog": parse_tlog, "nmea": parse_nmea, "gopro": parse_gopro,
-               "rasp": parse_rasp}
+               "rasp": parse_rasp, "cnv": parse_cnv, "xtf": parse_xtf, "n2k": parse_n2k}
     return readers[fmt](path)
 
 
@@ -304,6 +314,18 @@ def metadata(path: str, fmt: str, csv_mapping: dict | None = None) -> dict:
         return {"utc_offset_ns": 0} if csv_mapping.get("time_format") == "datetime" else {}
     if fmt == "nmea":
         return _nmea_meta(path)
+    if fmt == "cnv":
+        from .maritime_parsers import cnv_metadata
+
+        return cnv_metadata(path)
+    if fmt == "xtf":
+        from .maritime_parsers import xtf_metadata
+
+        return xtf_metadata(path)
+    if fmt == "n2k":
+        from .maritime_parsers import n2k_metadata
+
+        return n2k_metadata(path)
     if fmt == "rasp":
         return {"info": _rasp(path)[0], "events": []}
     if fmt == "mpegts":

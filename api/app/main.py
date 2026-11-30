@@ -420,7 +420,9 @@ def run_data(run_id: uuid.UUID, channels: str, t0: float | None = None, t1: floa
 
 # ---------- connected data: assets, run metadata, home, search, fleet ----------
 
-AssetKind = Literal["vehicle", "motor", "sensor", "ground_station", "spacecraft", "vessel", "other"]
+AssetKind = Literal[
+    "vehicle", "motor", "sensor", "ground_station", "spacecraft", "vessel", "uuv", "usv", "auv", "other"
+]
 Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 
 
@@ -593,6 +595,7 @@ from . import (  # noqa: E402
     edge,
     icd,
     live,
+    maritime,
     procedures,
     rangetest,
     share,
@@ -621,6 +624,7 @@ app.include_router(icd.router)
 app.include_router(share.router)
 app.include_router(tracker.router)
 app.include_router(edge.router)
+app.include_router(maritime.router)
 
 
 @app.get("/metrics", include_in_schema=False)

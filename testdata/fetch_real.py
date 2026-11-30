@@ -40,6 +40,16 @@ Sources (all public):
                             Range, never re-encoded. Includes its first checksum-valid local set (tag 22 is 4 bytes)
   ais_digitraffic_baltic.json a real live AIS snapshot of vessels in Finnish/Baltic waters (Fintraffic Digitraffic,
                             CC BY 4.0)
+  seabird_sta0860.cnv       real Sea-Bird SBE 911plus CTD cast from R/V "Dr. Fridtjof Nansen" (2008-08-28, SW Indian
+                            Ocean, 25°27.85'S 44°15.34'E), castelao/seabird sample data (BSD-3)
+  seabird_dpirx003.cnv      real Sea-Bird CTD cast with elapsed time, dual temperature/conductivity, salinity (2008-04-02),
+                            castelao/seabird sample data (BSD-3)
+  sonar_rtsys_001.xtf       first 500 pings (1,217,024 B) of a real RTSYS 455 kHz dual-channel side-scan sonar survey
+                            (Delaware Bay, 2024-08-07), OverlordFlowers/XTF_Reader test data; fetched with HTTP Range
+  n2k_susteranna2020.n2k    real NMEA 2000 Actisense capture aboard S/Y Suster Anna (2020-08-22: heading, ROT, attitude,
+                            speed, water depth, GNSS, wind, environment), canboat/canboat samples (GPL-3)
+  n2k_canboat_json.json     real canboat analyzer JSON output covering GNSS PGN 129029, ROT 127251, engine & AIS,
+                            canboat/canboat analyzer tests (GPL-3)
 Derived only from the real files above (format conversions, no values invented):
   sample_imu.csv            sensor_combined of sample.ulg as CSV (what pyulog's ulog2csv produces)
   kenworth_t660_60s.blf     first 60 s of the real Kenworth capture in Vector BLF
@@ -90,6 +100,13 @@ SOURCES = {
     "stanag4609_day_flight.ts": ("range", "https://samples.ffmpeg.org/MPEG2/mpegts-klv/Day%20Flight.mpg", 30_000 * 188),
     "ais_digitraffic_baltic.json": "https://meri.digitraffic.fi/api/ais/v1/locations",
     "opensky_bengaluru.json": "https://opensky-network.org/api/states/all?lamin=12.8&lomin=77.4&lamax=13.4&lomax=78.0",
+    "seabird_sta0860.cnv": "https://raw.githubusercontent.com/castelao/seabird/master/sampledata/CTD/sta0860.cnv",
+    "seabird_dpirx003.cnv": "https://raw.githubusercontent.com/castelao/seabird/master/sampledata/CTD/dPIRX003.cnv",
+    "sonar_rtsys_001.xtf": ("range",
+                            "https://raw.githubusercontent.com/OverlordFlowers/XTF_Reader/main/test_xtf/20240807_143421_RTSYS_001.xtf",
+                            1_217_024),
+    "n2k_susteranna2020.n2k": "https://raw.githubusercontent.com/canboat/canboat/master/samples/susteranna2020.raw",
+    "n2k_canboat_json.json": "https://raw.githubusercontent.com/canboat/canboat/master/analyzer/tests/pgn-test-json.out",
 }
 
 

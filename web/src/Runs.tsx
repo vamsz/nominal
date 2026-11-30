@@ -11,6 +11,7 @@ import { ProcedurePanel, stepBands, useExecutions } from "./Procedures";
 import { RunSummary } from "./Summary";
 import { ConfigPanel } from "./Config";
 import { Icon } from "./Icons";
+import { MaritimeRunTab } from "./Maritime";
 import { hasThrust, StaticFireTab } from "./StaticFire";
 import { ShareButton } from "./Share";
 import { useVideos, VideoAttach, VideoPanel } from "./Video";
@@ -25,7 +26,7 @@ type Check = { id: string; plan: string; plan_id: string; test_point: string; te
 type Workbook = { id: string; name: string; channels: string[] };
 type DataResp = { t0: number; t1: number; channels: Record<string, Series> };
 
-const ACCEPT = ".csv,.ulg,.tlog,.log,.blf,.nmea,.txt,.dat,.tsv,.mp4,.eng,.ch10,.c10,.ts,.mpg,.m2ts";
+const ACCEPT = ".csv,.ulg,.tlog,.log,.blf,.nmea,.txt,.dat,.tsv,.mp4,.eng,.ch10,.c10,.ts,.mpg,.m2ts,.cnv,.xtf,.n2k,.raw,.json";
 // What engineers open first, per domain (PX4/MAVLink flight, CAN motor). Falls back to the most active signals.
 const PREFERRED = [
   "vehicle_local_position.z", "vehicle_local_position.vz", "battery_status.voltage_v", "battery_status.current_a",
@@ -256,6 +257,7 @@ export function RunView({ id, canWriteFor, me }: { id: string; canWriteFor: (pro
 
   const TABS: [string, string][] = [["overview", "Overview"], ...(hasTracks ? [["replay", "Replay"] as [string, string]] : []),
     ...(r && hasThrust(r, chans) ? [["static", "Static fire"] as [string, string]] : []),
+    ...(r?.status === "ready" ? [["maritime", "Maritime"] as [string, string]] : []),
     ...report.groups.map((g) => [g.g, g.g] as [string, string]), ["channels", "Channels"], ["checks", "Checks & events"], ["config", "Config"], ["details", "Details"]];
   const pick = (cid: string) => { toggle(cid); setTab("channels"); };
 
@@ -345,6 +347,7 @@ export function RunView({ id, canWriteFor, me }: { id: string; canWriteFor: (pro
             )}
           </div>}
           {tab === "static" && r && <StaticFireTab run={r} />}
+          {tab === "maritime" && r && <MaritimeRunTab run={r} chans={chans} canWrite={canWriteFor(r.program_id)} />}
           {tab === "replay" && r && <>
             {/* Mission replay: map rides with the vehicle, video + key signals + events on the one timeline below */}
             <div className="replay-grid">

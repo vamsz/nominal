@@ -24,19 +24,19 @@ Status of the original phases lives in `PROGRESS.md`.
 
 ## Maritime apps
 - [x] **NMEA 0183 + AIS** ingest (files + live UDP), live AIS traffic on the operations map
-- [ ] **Sea Trial**: vehicle surfaces → auto-upload → validation report < 5 min
-- [ ] **Vessel Record**: per-vessel config, hours, faults, maintenance
-- [ ] **Nav Drift Analyzer**: GPS vs INS/DVL drift
-- [ ] **Dive Profile Analyzer**: depth, pitch, roll, buoyancy per dive
-- [ ] **Acoustic Signature**: noise PSD / frequency analysis
-- [ ] **Endurance & Battery**: energy per km, range prediction, battery health
-- [ ] **Comms Link Quality**: acoustic modem / RF link vs distance and depth
-- [ ] **Mission Map Replay**: planned vs actual path with AIS overlay
-- [ ] **Vibration & Hull Health**: structural vibration trends
-- [ ] **Maintenance Scheduler**: running hours + next-failure prediction
-- [ ] **Weather Overlay**: sea state / current vs vehicle performance
-- [ ] **Sonar Viewer** (XTF) · [ ] **CTD** (Sea-Bird .cnv) · [ ] **NMEA 2000** · [ ] **ROS2 bags**
-- [ ] **Certification Reports**: compliance PDFs linked to raw data (SHA-256)
+- [x] **Sea Trial**: vehicle surfaces → auto-upload → validation report < 5 min
+- [x] **Vessel Record**: per-vessel config, hours, faults, maintenance
+- [x] **Nav Drift Analyzer**: GPS vs INS/DVL drift
+- [x] **Dive Profile Analyzer**: depth, pitch, roll, buoyancy per dive
+- [x] **Acoustic Signature**: noise PSD / frequency analysis
+- [x] **Endurance & Battery**: energy per km, range prediction, battery health
+- [x] **Comms Link Quality**: acoustic modem / RF link vs distance and depth
+- [x] **Mission Map Replay**: planned vs actual path with AIS overlay
+- [x] **Vibration & Hull Health**: structural vibration trends
+- [x] **Maintenance Scheduler**: running hours + next-failure prediction
+- [x] **Weather Overlay**: sea state / current vs vehicle performance
+- [x] **Sonar Viewer** (XTF) · [x] **CTD** (Sea-Bird .cnv) · [x] **NMEA 2000** · [ ] **ROS2 bags**
+- [x] **Certification Reports**: compliance PDFs linked to raw data (SHA-256)
 
 ## Design rules (every screen)
 - Dark by default (control rooms, ranges in glare); light mode for reports / print

@@ -29,12 +29,14 @@ export function RunSummary({ run, chans, onRange, onFocus }: {
   const alt = first("VFR_HUD.alt", "vehicle_global_position.alt");
   if (z) tiles.push({ label: "Height gained", domain: true, value: `${num(z.v_max - z.v_min)} m`, sub: "local altitude range", onClick: () => onFocus(z.name, null, null) });
   else if (alt) tiles.push({ label: "Altitude range", domain: true, value: `${num(alt.v_max - alt.v_min)} m`, sub: `${num(alt.v_min)} to ${num(alt.v_max)} m`, onClick: () => onFocus(alt.name, null, null) });
-  const speed = first("vehicle_gps_position.vel_m_s", "sensor_gps.vel_m_s", "VFR_HUD.groundspeed", "CCVS1.WheelBasedVehicleSpeed", "RMC.sog_kn", "VTG.sog_kn");
-  const depth = first("DBT.depth_m", "DPT.depth_m");
+  const speed = first("vehicle_gps_position.vel_m_s", "sensor_gps.vel_m_s", "VFR_HUD.groundspeed", "CCVS1.WheelBasedVehicleSpeed", "RMC.sog_kn", "VTG.sog_kn", "N2K.sog_m_s");
+  const depth = first("DBT.depth_m", "DPT.depth_m", "cnv.depth_m", "N2K.depth_m", "sonar.sensor_depth_m");
   if (depth) tiles.push({ label: "Shallowest depth", value: `${num(depth.v_min)} m`, sub: `deepest ${num(depth.v_max)} m`, domain: true, onClick: () => onFocus(depth.name, null, null) });
+  const sal = first("cnv.salinity_psu");
+  if (sal) tiles.push({ label: "Salinity", value: `${num(sal.v_min)}\u2013${num(sal.v_max)} PSU`, domain: true, onClick: () => onFocus(sal.name, null, null) });
   const ships = new Set(chans.filter((c) => /^ais\.\d+\.lat$/.test(c.name)).map((c) => c.name)).size;
   if (ships) tiles.push({ label: "Ships seen (AIS)", value: String(ships), sub: "on the map above", domain: true });
-  const water = first("MTW.water_temp_c");
+  const water = first("MTW.water_temp_c", "N2K.water_temp_c", "cnv.temperature_c");
   if (water) tiles.push({ label: "Water temperature", value: `${num(water.v_min)}\u2013${num(water.v_max)} °C`, domain: true, onClick: () => onFocus(water.name, null, null) });
   if (speed) tiles.push({ label: "Top speed", domain: true, value: `${num(speed.v_max)} ${speed.unit || "m/s"}`, sub: speed.name.split(".")[0], onClick: () => onFocus(speed.name, null, null) });
   const rpm = first("EEC1.EngineSpeed");

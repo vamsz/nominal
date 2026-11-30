@@ -732,3 +732,24 @@ main > .wb-panel { margin-bottom: 12px; }
 .replay-side .wb-panel { margin: 0; }
 @media (max-width: 1250px) { .replay-grid { grid-template-columns: minmax(0, 1fr); } }
 .edge-howto { padding: 12px; } .edge-howto pre { margin: 8px 0 0; padding: 10px 12px; background: var(--glass-2); border-radius: 6px; overflow-x: auto; font-size: 11.5px; }
+
+/* maritime suite */
+.mar-tiles { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); margin-bottom: 12px; }
+.mar-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.mar-card { text-align: left; font: inherit; color: inherit; cursor: pointer; margin: 0; display: grid; gap: 10px; }
+.mar-card:hover { background: var(--glass-hover); }
+.mar-card.selected { border-color: var(--ink); }
+.mar-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.mar-card-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
+.mar-card-stats div { display: flex; justify-content: space-between; gap: 6px; }
+.mar-drawer { display: grid; gap: 10px; }
+.mar-form { display: grid; gap: 10px; }
+.mar-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 8px; }
+.mar-fields label, .mar-full { display: grid; gap: 4px; font-size: 12px; color: var(--ink-2); }
+.mar-fields input, .mar-fields select, .mar-full textarea { padding: 6px 8px; font-size: 13px; width: 100%; }
+.mar-run { display: grid; gap: 10px; }
+.mar-kv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px 14px; padding: 12px; }
+.mar-kv-grid div { display: grid; gap: 2px; }
+.sonar-wrap { padding: 10px 12px; display: grid; gap: 8px; }
+.sonar-canvas { width: 100%; height: 240px; border-radius: var(--r-sm); border: 1px solid var(--line); image-rendering: pixelated; cursor: crosshair; background: #0c1220; }
+.sonar-meta { min-height: 18px; }

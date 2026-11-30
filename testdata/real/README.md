@@ -15,5 +15,11 @@ Fetch / verify: `python testdata/fetch_real.py` (SHA-256 pinned in `SHA256SUMS`)
 | `sample_imu.csv` | `sensor_combined` of `sample.ulg` as CSV (ulog2csv layout) | derived from `sample.ulg` |
 | `kenworth_t660_60s.blf` | first 60 s of the Kenworth capture in Vector BLF | derived from `kenworth_t660_drive.log` |
 
+| `seabird_sta0860.cnv` | Sea-Bird CTD cast from R/V "Dr. Fridtjof Nansen" (25°27.85'S 44°15.34'E) | castelao/seabird, BSD-3 |
+| `seabird_dpirx003.cnv` | Sea-Bird CTD cast with elapsed seconds, temp, conductivity, salinity | castelao/seabird, BSD-3 |
+| `sonar_rtsys_001.xtf` | first 500 pings of RTSYS 455 kHz dual-channel side-scan sonar (Delaware Bay) | OverlordFlowers/XTF_Reader |
+| `n2k_susteranna2020.n2k` | real NMEA 2000 capture aboard S/Y Suster Anna (heading, attitude, speed, depth, GNSS, wind, env) | canboat/canboat, GPL-3 |
+| `n2k_canboat_json.json` | real canboat analyzer JSON lines output (GNSS 129029, ROT 127251, engine, AIS) | canboat/canboat, GPL-3 |
+
 Derived files are format conversions of the real recordings; no values are invented.
 Have recordings from your own vehicles, rigs or ranges? Add them here and to `SHA256SUMS`.
