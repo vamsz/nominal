@@ -78,7 +78,7 @@ def test_rag_and_new_analyst_tools_on_real_data(client, as_user, org, stores, mo
         "code": "GSQR-ALT", "title": "Max hover altitude", "category": "desirable",
         "text": "Hexacopter hover test below 120 m."})
     plan = client.post(f"/programs/{pid}/test-plans", headers=lead, json={"name": "Yard Plan"}).json()
-    client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={
+    client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={"scope": "program", 
         "code": "TP-SPD", "title": "Yard speed check", "requirement_id": r_spd["id"],
         "limits": [{"channel": "CCVS1.WheelBasedVehicleSpeed", "kind": "max", "hi": 50}]})
     proc = client.post(f"/programs/{pid}/procedures", headers=lead, json={

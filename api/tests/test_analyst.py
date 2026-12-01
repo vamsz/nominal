@@ -93,7 +93,7 @@ def test_text_tool_calls_and_string_numbers_are_accepted():
 def test_runs_with_failed_checks_tool_on_real_truck(client, as_user, org, stores, monkeypatch):  # noqa: F811
     lead, pid = _setup(client, as_user, org)
     plan = client.post(f"/programs/{pid}/test-plans", headers=lead, json={"name": "Yard"}).json()
-    client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={
+    client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={"scope": "program", 
         "code": "TP-SPD", "title": "Yard speed", "limits": [{"channel": "CCVS1.WheelBasedVehicleSpeed", "kind": "max",
                                                            "hi": 50}]})
     run = client.post(f"/programs/{pid}/runs", headers=lead, files={

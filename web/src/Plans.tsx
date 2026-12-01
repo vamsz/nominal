@@ -6,8 +6,10 @@ import { ago, Chan, Me, toast } from "./lib";
 import { Progress } from "./Program";
 
 type Limit = { id: string; channel: string; kind: string; lo: number | null; hi: number | null; window_s: number | null };
+type Window = { channel: string; op: string; value: number };
 type Point = {
   id: string; code: string; title: string; conditions: string; status: string; requirement: { code: string; title: string } | null;
+  scope: "linked" | "program"; window: Window | null; linked_runs: string[];
   limits: Limit[]; verdicts: Record<string, string>; closed_by: string | null; closed_at: string | null; closure_run_id: string | null; closure_note: string;
 };
 type Plan = {
@@ -18,8 +20,9 @@ type Req = { id: string; code: string; title: string };
 type LimitDraft = { channel: string; kind: string; lo: string; hi: string; window_s: string };
 
 export const limitText = (l: Pick<Limit, "kind" | "lo" | "hi" | "window_s">) =>
-  ({ min: `≥ ${l.lo}`, max: `≤ ${l.hi}`, range: `${l.lo} … ${l.hi}`, rate: `|d/dt| ≤ ${l.hi}/s`, duration: `> ${l.hi} for ≤ ${l.window_s}s` })[l.kind] ?? l.kind;
-const VERDICT = { pass: "PASS", fail: "FAIL", partial: "PARTIAL", no_data: "—" } as Record<string, string>;
+  ({ min: `≥ ${l.lo}`, max: `≤ ${l.hi}`, range: `${l.lo} … ${l.hi}`, rate: `|d/dt| ≤ ${l.hi}/s${l.window_s ? ` over ${l.window_s}s` : ""}`, duration: `> ${l.hi} for ≤ ${l.window_s}s` })[l.kind] ?? l.kind;
+export const windowText = (w: Window | null) => (w ? `only where ${w.channel} ${w.op} ${w.value}` : "whole run");
+const VERDICT = { pass: "PASS", fail: "FAIL", partial: "PARTIAL", no_data: "—", not_linked: "" } as Record<string, string>;
 
 async function openReport(planId: string) {
   const win = window.open("", "_blank");
@@ -42,6 +45,16 @@ export function PlanView({ id, me }: { id: string; me?: Me }) {
   const refresh = () => qc.invalidateQueries({ queryKey: ["plan", id] });
   const evaluate = useMutation({ mutationFn: () => api(`/test-plans/${id}/evaluate`, { method: "POST" }), onSuccess: () => toast("Re-checking every run in the program…") });
   const reopen = useMutation({ mutationFn: (pid: string) => api(`/test-points/${pid}/reopen`, { method: "POST" }), onSuccess: refresh, onError: (e) => toast(e.message, "err") });
+  const link = useMutation({
+    mutationFn: ({ tp, run, on }: { tp: string; run: string; on: boolean }) => api(`/test-points/${tp}/runs/${run}`, { method: on ? "PUT" : "DELETE" }),
+    onSuccess: (_, v) => { toast(v.on ? "Linked: checking this run…" : "Unlinked"); refresh(); },
+    onError: (e) => toast(e.message, "err"),
+  });
+  const setScope = useMutation({
+    mutationFn: ({ tp, scope }: { tp: string; scope: string }) => api(`/test-points/${tp}`, { method: "PATCH", body: JSON.stringify({ scope }) }),
+    onSuccess: () => { toast("Scope changed: re-checking runs…"); refresh(); },
+    onError: (e) => toast(e.message, "err"),
+  });
   const p = plan.data;
   const runs = p?.runs.slice(0, 8) ?? [];
 
@@ -83,6 +96,11 @@ export function PlanView({ id, me }: { id: string; me?: Me }) {
                     <span className="mono">{tp.code}</span> {tp.title}
                     {tp.requirement && <div className="muted small">↳ {tp.requirement.code} {tp.requirement.title}</div>}
                     {tp.conditions && <div className="muted small">{tp.conditions}</div>}
+                    <div className="muted small" title="Which runs this test point judges, and where inside them">
+                      {tp.scope === "program" ? "Every run (program-wide redline)" : "Linked runs"} · {windowText(tp.window)}
+                      {canPlan && <button className="btn ghost small" style={{ marginLeft: 8 }} onClick={() => setScope.mutate({ tp: tp.id, scope: tp.scope === "program" ? "linked" : "program" })}>
+                        {tp.scope === "program" ? "Make linked" : "Make program-wide"}</button>}
+                    </div>
                   </td>
                   <td>{tp.limits.map((l) => <div key={l.id} className="mono small"><span className="muted">{l.channel}</span> {limitText(l)}</div>)}</td>
                   <td>
@@ -93,7 +111,16 @@ export function PlanView({ id, me }: { id: string; me?: Me }) {
                   </td>
                   {runs.map((r) => {
                     const v = tp.verdicts[r.id] ?? "no_data";
-                    return <td key={r.id} className={`verdict v-${v} ${tp.closure_run_id === r.id ? "evidence" : ""}`} onClick={() => { window.location.hash = `/runs/${r.id}`; }}>{VERDICT[v]}</td>;
+                    if (v === "not_linked") return (
+                      <td key={r.id} className="verdict v-not_linked">
+                        {canSign ? <button className="btn ghost small" title="This run executes this test point: judge it" onClick={() => link.mutate({ tp: tp.id, run: r.id, on: true })}>Link</button> : null}
+                      </td>);
+                    const unlink = canSign && tp.scope === "linked" && tp.closure_run_id !== r.id;
+                    return (
+                      <td key={r.id} className={`verdict v-${v} ${tp.closure_run_id === r.id ? "evidence" : ""}`} onClick={() => { window.location.hash = `/runs/${r.id}`; }}>
+                        {VERDICT[v]}
+                        {unlink && <button className="unlink" title="Unlink this run" aria-label="Unlink this run" onClick={(e) => { e.stopPropagation(); link.mutate({ tp: tp.id, run: r.id, on: false }); }}>×</button>}
+                      </td>);
                   })}
                   <td className="right">
                     {tp.status === "open" && canSign && <button className="btn ghost small" onClick={() => setSigning(tp)}>Sign off</button>}
@@ -105,7 +132,8 @@ export function PlanView({ id, me }: { id: string; me?: Me }) {
             </tbody>
           </table>
         </div>
-        {runs.length === 0 && <p className="muted small">No processed runs in this program yet. Upload a log and every limit is checked automatically.</p>}
+        {runs.length === 0 && <p className="muted small">No processed runs in this program yet. Upload a log and pick the test points it executes; their limits are checked automatically.</p>}
+        {runs.length > 0 && <p className="muted small">A linked test point judges only the runs linked to it: use <b>Link</b> in its row, choose test points at Import, or sync a test card. Program-wide test points judge every run.</p>}
       </section>
       {signing && p && <SignOff point={signing} runs={p.runs} onDone={() => { setSigning(null); refresh(); }} />}
       {canPlan && p && <AddPoint plan={p} onDone={refresh} />}
@@ -149,10 +177,10 @@ function AddPoint({ plan, onDone }: { plan: Plan; onDone: () => void }) {
   const num = (s: string) => (s.trim() === "" ? null : Number(s));
   const create = useMutation({
     mutationFn: (b: object) => api(`/test-plans/${plan.id}/test-points`, { method: "POST", body: JSON.stringify(b) }),
-    onSuccess: () => { toast("Test point added: checking all runs"); setLimits([blank]); onDone(); },
+    onSuccess: () => { toast("Test point added"); setLimits([blank]); onDone(); },
     onError: (e) => toast(e.message, "err"),
   });
-  const needs = (k: string) => ({ lo: ["min", "range"].includes(k), hi: k !== "min", w: k === "duration" });
+  const needs = (k: string) => ({ lo: ["min", "range"].includes(k), hi: k !== "min", w: k === "duration" || k === "rate" });
 
   return (
     <section className="glass card">
@@ -160,8 +188,10 @@ function AddPoint({ plan, onDone }: { plan: Plan; onDone: () => void }) {
       <form onSubmit={(e) => {
         e.preventDefault();
         const f = new FormData(e.currentTarget);
+        const wch = String(f.get("w_channel") ?? "").trim();
         create.mutate({
           code: f.get("code"), title: f.get("title"), conditions: f.get("conditions") ?? "", requirement_id: f.get("requirement_id") || null,
+          scope: f.get("scope"), window: wch ? { channel: wch, op: f.get("w_op"), value: Number(f.get("w_value")) } : null,
           limits: limits.filter((l) => l.channel).map((l) => ({ channel: l.channel, kind: l.kind, lo: num(l.lo), hi: num(l.hi), window_s: num(l.window_s) })),
         });
         e.currentTarget.reset();
@@ -172,6 +202,16 @@ function AddPoint({ plan, onDone }: { plan: Plan; onDone: () => void }) {
           <select name="requirement_id" defaultValue=""><option value="">No requirement</option>{reqs.data?.map((r) => <option key={r.id} value={r.id}>{r.code} {r.title}</option>)}</select>
         </div>
         <input name="conditions" placeholder="Conditions: wind < 5 m/s, payload 2 kg, OAT 30 °C…" maxLength={10000} style={{ width: "100%", marginTop: 8 }} />
+        <div className="row" style={{ marginTop: 8 }}>
+          <select name="scope" defaultValue="linked" aria-label="Which runs this test point judges">
+            <option value="linked">Judges linked runs only</option>
+            <option value="program">Judges every run (program-wide redline)</option>
+          </select>
+          <span className="muted small">Evaluate only where</span>
+          <input name="w_channel" list="chan-names" placeholder="channel (optional), e.g. vehicle_status.nav_state" className="mono" />
+          <select name="w_op" defaultValue="==" aria-label="Window operator">{["==", "!=", ">", ">=", "<", "<="].map((o) => <option key={o}>{o}</option>)}</select>
+          <input name="w_value" type="number" step="any" placeholder="value" style={{ maxWidth: 100 }} />
+        </div>
         <datalist id="chan-names">{chans.data?.channels.map((c) => <option key={c.id} value={c.name}>{c.unit}</option>)}</datalist>
         <div className="limits-edit">
           {limits.map((l, i) => {
@@ -185,7 +225,7 @@ function AddPoint({ plan, onDone }: { plan: Plan; onDone: () => void }) {
                 </select>
                 {n.lo && <input value={l.lo} onChange={(e) => set(i, "lo", e.target.value)} placeholder="low" type="number" step="any" style={{ maxWidth: 110 }} required />}
                 {n.hi && <input value={l.hi} onChange={(e) => set(i, "hi", e.target.value)} placeholder={l.kind === "rate" ? "max /s" : l.kind === "duration" ? "threshold" : "high"} type="number" step="any" style={{ maxWidth: 110 }} required />}
-                {n.w && <input value={l.window_s} onChange={(e) => set(i, "window_s", e.target.value)} placeholder="max seconds" type="number" step="any" style={{ maxWidth: 120 }} required />}
+                {n.w && <input value={l.window_s} onChange={(e) => set(i, "window_s", e.target.value)} placeholder={l.kind === "rate" ? "window s (auto)" : "max seconds"} title={l.kind === "rate" ? "Slope between the means of two adjacent windows. Blank = 10 sample intervals." : undefined} type="number" step="any" style={{ maxWidth: 130 }} required={l.kind === "duration"} />}
                 {limits.length > 1 && <button type="button" className="btn ghost small" onClick={() => setLimits((ls) => ls.filter((_, j) => j !== i))}>×</button>}
               </div>
             );

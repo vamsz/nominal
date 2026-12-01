@@ -96,7 +96,8 @@ def test_webhooks_signed_events_and_retries(client, as_user, org, stores, receiv
     assert hook.status_code == 201, hook.text
     secret = hook.json()["secret"]
     plan = client.post(f"/programs/{pid}/test-plans", json={"name": "Bench"}, headers=lead).json()
-    client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={"code": "TP-STILL", "title": "still",
+    client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={
+                "scope": "program", "code": "TP-STILL", "title": "still",
                 "limits": [{"channel": "sensor_combined.accelerometer_m_s2[2]", "kind": "range", "lo": -10.3,
                             "hi": -9.3}]})
     queued = []

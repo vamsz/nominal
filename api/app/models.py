@@ -162,8 +162,26 @@ class TestPoint(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closure_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id"))
     closure_note: Mapped[str] = mapped_column(Text, default="")
+    # linked: judges only runs linked in test_point_runs | program: judges every run (always-on safety redlines)
+    scope: Mapped[str] = mapped_column(String(16), default="linked")
+    # evaluation window: limits apply only where `window_channel <window_op> window_value` (e.g. nav_state == 3)
+    window_channel: Mapped[str | None] = mapped_column(String(255))
+    window_op: Mapped[str | None] = mapped_column(String(2))
+    window_value: Mapped[float | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (UniqueConstraint("plan_id", "code"),)
+
+
+class TestPointRun(Base):
+    """A run executes a test point: its limits judge this run."""
+
+    __tablename__ = "test_point_runs"
+    test_point_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("test_points.id", ondelete="CASCADE"),
+                                                     primary_key=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True,
+                                              index=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class Limit(Base):
@@ -469,10 +487,12 @@ class ChunkedUpload(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id"), index=True)
     program_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("programs.id"), index=True)
-    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id"), index=True)
+    device_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("devices.id"), index=True)  # edge agent, or
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), index=True)  # a person's browser
+    opts: Mapped[dict | None] = mapped_column(JSON)  # browser: name, mapping, test_points, last_modified
     filename: Mapped[str] = mapped_column(String(255))
     size: Mapped[int] = mapped_column(BigInteger)
-    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)  # browser: set from the assembled file
     chunk_size: Mapped[int] = mapped_column(Integer)
     received: Mapped[list] = mapped_column(JSON)  # chunk indexes stored so far
     status: Mapped[str] = mapped_column(String(16), default="open")  # open | complete

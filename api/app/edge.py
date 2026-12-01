@@ -15,13 +15,13 @@ from datetime import UTC, datetime
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import ingest, storage, worker
+from . import ingest, pipeline, storage, worker
 from .access import _can_write, _program
 from .auth import Ctx, ctx
 from .db import get_db
@@ -239,21 +239,16 @@ def _own(db: Session, d: Device, upload_id: uuid.UUID) -> ChunkedUpload:
     return u
 
 
-@router.put("/edge/uploads/{upload_id}/chunks/{n}")
-async def put_chunk(
-    upload_id: uuid.UUID, n: int, request: Request, d: Device = Depends(device), db: Session = Depends(get_db)
-):
-    u = _own(db, d, upload_id)
+def _store_chunk(db: Session, u: ChunkedUpload, n: int, data: bytes, sha: str) -> dict:
     if u.status != "open":
         raise HTTPException(409, "upload already complete")
     chunks = -(-u.size // u.chunk_size)
     if not 0 <= n < chunks:
         raise HTTPException(422, f"chunk {n} out of range (0..{chunks - 1})")
-    data = await request.body()
     want = u.chunk_size if n < chunks - 1 else u.size - u.chunk_size * (chunks - 1)
     if len(data) != want:
         raise HTTPException(422, f"chunk {n} is {len(data)} bytes, expected {want}")
-    if hashlib.sha256(data).hexdigest() != request.headers.get("x-chunk-sha256", ""):
+    if hashlib.sha256(data).hexdigest() != sha:
         raise HTTPException(422, f"chunk {n} SHA-256 mismatch: corrupted on the link, send it again")
     storage.put_chunk(f"{u.id}/{n:06d}", data)
     u.received = sorted({*u.received, n})
@@ -262,23 +257,36 @@ async def put_chunk(
     return {"received": len(u.received), "chunks": chunks}
 
 
+def _assemble(u: ChunkedUpload, tmp) -> str:
+    """Write the stored chunks to tmp in order; returns the assembled file's SHA-256."""
+    chunks = -(-u.size // u.chunk_size)
+    if missing := sorted(set(range(chunks)) - set(u.received)):
+        raise HTTPException(409, f"{len(missing)} chunks missing, first {missing[0]}")
+    h = hashlib.sha256()
+    for n in range(chunks):
+        part = storage.get_chunk(f"{u.id}/{n:06d}")
+        h.update(part)
+        tmp.write(part)
+    tmp.seek(0)
+    return h.hexdigest()
+
+
+@router.put("/edge/uploads/{upload_id}/chunks/{n}")
+async def put_chunk(
+    upload_id: uuid.UUID, n: int, request: Request, d: Device = Depends(device), db: Session = Depends(get_db)
+):
+    u = _own(db, d, upload_id)
+    return _store_chunk(db, u, n, await request.body(), request.headers.get("x-chunk-sha256", ""))
+
+
 @router.post("/edge/uploads/{upload_id}/complete")
 def complete(upload_id: uuid.UUID, request: Request, d: Device = Depends(device), db: Session = Depends(get_db)):
     u = _own(db, d, upload_id)
     if u.status == "complete":
         return _up_out(u)
-    chunks = -(-u.size // u.chunk_size)
-    if missing := sorted(set(range(chunks)) - set(u.received)):
-        raise HTTPException(409, f"{len(missing)} chunks missing, first {missing[0]}")
-    h = hashlib.sha256()
     with tempfile.TemporaryFile() as tmp:
-        for n in range(chunks):
-            part = storage.get_chunk(f"{u.id}/{n:06d}")
-            h.update(part)
-            tmp.write(part)
-        if h.hexdigest() != u.sha256:
+        if _assemble(u, tmp) != u.sha256:
             raise HTTPException(422, "assembled file SHA-256 does not match: upload restarted")
-        tmp.seek(0)
         try:
             run, dup = ingest.store_run(
                 db,
@@ -298,3 +306,97 @@ def complete(upload_id: uuid.UUID, request: Request, d: Device = Depends(device)
     if not dup:
         worker.enqueue(run.id)
     return _up_out(u)
+
+
+# ---------- people: resumable browser uploads (same chunk store, authenticated as the user) ----------
+
+class UserUploadIn(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    size: int = Field(gt=0)
+    chunk_size: int = Field(ge=64 * 1024, le=MAX_CHUNK)
+    last_modified: int = 0  # with filename + size, identifies "the same file" when the browser resumes
+    name: str = Field("", max_length=200)
+    test_points: list[uuid.UUID] = Field(default_factory=list, max_length=200)
+    mapping: dict | None = None  # Mapping Wizard result for a lab CSV
+
+
+@router.post("/programs/{program_id}/uploads")
+def start_user_upload(program_id: uuid.UUID, body: UserUploadIn, c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    """Start, or resume: the same file (name, size, modified time) from the same user continues where it stopped."""
+    p, role = _program(db, c, program_id)
+    _can_write(c, role)
+    try:
+        pipeline.check_points(db, p.id, body.test_points)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+    opts = {"name": body.name, "mapping": body.mapping, "test_points": [str(t) for t in body.test_points],
+            "last_modified": body.last_modified}
+    for u in db.scalars(select(ChunkedUpload).where(
+            ChunkedUpload.user_id == c.user.id, ChunkedUpload.program_id == p.id, ChunkedUpload.status == "open",
+            ChunkedUpload.filename == body.filename, ChunkedUpload.size == body.size,
+            ChunkedUpload.chunk_size == body.chunk_size)):
+        if (u.opts or {}).get("last_modified") == body.last_modified:
+            u.opts = opts  # latest choices (test points, mapping) win
+            db.commit()
+            return _up_out(u)
+    u = ChunkedUpload(org_id=c.org.id, program_id=p.id, user_id=c.user.id, filename=body.filename, size=body.size,
+                      sha256="", chunk_size=body.chunk_size, received=[], opts=opts)
+    db.add(u)
+    db.flush()
+    c.audit(db, "upload.start", "upload", u.id, program=str(p.id), filename=body.filename, size=body.size)
+    db.commit()
+    return _up_out(u)
+
+
+def _mine(db: Session, c: Ctx, upload_id: uuid.UUID) -> ChunkedUpload:
+    u = db.scalar(select(ChunkedUpload).where(ChunkedUpload.id == upload_id, ChunkedUpload.user_id == c.user.id,
+                                              ChunkedUpload.org_id == c.org.id))
+    if u is None:
+        raise HTTPException(404, "upload not found")
+    return u
+
+
+@router.put("/uploads/{upload_id}/chunks/{n}")
+async def put_user_chunk(upload_id: uuid.UUID, n: int, request: Request, c: Ctx = Depends(ctx),
+                         db: Session = Depends(get_db)):
+    u = _mine(db, c, upload_id)
+    return _store_chunk(db, u, n, await request.body(), request.headers.get("x-chunk-sha256", ""))
+
+
+@router.post("/uploads/{upload_id}/complete", status_code=201)
+def complete_user_upload(upload_id: uuid.UUID, response: Response, dbc: UploadFile | None = File(None),
+                         c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    """Assemble the chunks into one immutable raw upload; from here it is the normal ingest path."""
+    from .main import _run_out
+
+    u = _mine(db, c, upload_id)
+    _can_write(c, _program(db, c, u.program_id)[1])  # membership may have changed since the upload started
+    if u.status == "complete":
+        return _run_out(db.get(Run, u.run_id), duplicate=True)
+    o = u.opts or {}
+    with tempfile.TemporaryFile() as tmp:
+        u.sha256 = _assemble(u, tmp)
+        try:
+            run, dup = ingest.store_run(db, org_id=c.org.id, program_id=u.program_id, user_id=c.user.id,
+                                        filename=u.filename, fileobj=tmp, name=o.get("name", ""),
+                                        csv_mapping=o.get("mapping"),
+                                        dbc_bytes=dbc.file.read() if dbc and dbc.filename else None)
+        except ingest.IngestError as e:
+            raise HTTPException(e.status, e.detail) from None
+        except ValueError as e:
+            raise HTTPException(422, f"invalid mapping: {e}") from None
+    tps = [uuid.UUID(t) for t in o.get("test_points", [])]
+    pipeline.link(db, u.program_id, run.id, tps, c.user.id)
+    u.status, u.run_id, u.updated_at = "complete", run.id, datetime.now(UTC)
+    if not dup:
+        c.audit(db, "run.upload", "run", run.id, program=str(u.program_id), filename=u.filename, sha256=run.sha256,
+                size=run.size_bytes, test_points=o.get("test_points", []), resumable=True, chunks=len(u.received))
+    db.commit()
+    storage.delete_chunks(f"{u.id}/")
+    if not dup:
+        worker.enqueue(run.id)
+    elif tps:
+        worker.enqueue(run.id, "refresh_run")
+    if dup:
+        response.status_code = 200
+    return _run_out(run, duplicate=dup)

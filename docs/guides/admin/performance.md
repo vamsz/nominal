@@ -41,6 +41,7 @@ python deploy/loadtest.py     # plot query latency under concurrency
 | Org-wide (Kubernetes) | per node 16+ cores | 64–128 GB | ClickHouse and MinIO on dedicated volumes | dedicated inference node |
 
 **Disk.** Raw files are kept forever, and parsed samples are stored in ClickHouse next to them. Measured on a real
-lab server: 4.4 GB of raw files produced 7.3 GiB of compressed samples (857 M samples, about 9 bytes each). Plan for
-**raw size × 3** today. Enabling time-series codecs on the samples table (architecture review, finding 16) measured
-41 % smaller sample storage on a real 104 M-sample run.
+lab server: 4.4 GB of raw files produced 7.3 GiB of compressed samples (857 M samples, about 9 bytes each). The samples
+table now uses time-series codecs (DoubleDelta for timestamps, Gorilla for values, then ZSTD), measured 41 % smaller
+on a real 104 M-sample run (902 to 535 MiB). Plan for **raw size × 2.5**; data written before the upgrade shrinks after
+`OPTIMIZE TABLE samples FINAL` (see [Install and operate](install-operate.md#common-operations)).

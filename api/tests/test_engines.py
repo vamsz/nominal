@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from app import parsers
-from app.checks import evaluate, validate
+from app.checks import evaluate, validate, window_mask
 from app.formulas import FormulaError, compile_formula
 
 REAL = Path(__file__).resolve().parents[2] / "testdata" / "real"
@@ -43,12 +43,45 @@ def test_min_max_range_on_real_overspeed(truck):
     assert evaluate("range", 0, 60, None, kmh.t_ns, kmh.v).passed
 
 
-def test_rate_on_real_engine_speed(truck):
+def _window_rate_ref(t_ns, v, w):
+    """Reference: slope between the means of [t, t+w) and [t+w, t+2w) for every start sample — plain loop."""
+    ts = (t_ns - t_ns[0]) / 1e9
+    best = 0.0
+    for i in range(len(ts)):
+        if ts[i] + 2 * w > ts[-1]:
+            break
+        a = (ts >= ts[i]) & (ts < ts[i] + w)
+        b = (ts >= ts[i] + w) & (ts < ts[i] + 2 * w)
+        if a.any() and b.any():
+            best = max(best, abs(v[b].mean() - v[a].mean()) / (ts[b].mean() - ts[a].mean()))
+    return best
+
+
+def test_rate_is_windowed_not_raw_slope(truck):
     rpm, _ = truck
-    ref = np.abs(np.diff(rpm.v) / (np.diff(rpm.t_ns) / 1e9))  # rpm/s between consecutive EEC1 frames
-    r = evaluate("rate", None, ref.max() * 0.5, None, rpm.t_ns, rpm.v)
-    assert not r.passed and r.observed == pytest.approx(ref.max())
-    assert evaluate("rate", None, ref.max() * 1.01, None, rpm.t_ns, rpm.v).passed
+    raw = np.abs(np.diff(rpm.v) / (np.diff(rpm.t_ns) / 1e9)).max()  # 26,487 rpm/s: frame-to-frame noise
+    n = 3000  # first 30 s keeps the O(n^2) reference fast
+    t, v = rpm.t_ns[:n], rpm.v[:n]
+    ref = _window_rate_ref(t, v, 0.5)
+    r = evaluate("rate", None, ref * 0.9, 0.5, t, v)
+    assert not r.passed and r.observed == pytest.approx(ref, rel=1e-9) and r.t0_ns is not None
+    assert evaluate("rate", None, ref * 1.01, 0.5, t, v).passed
+    auto = evaluate("rate", None, 1e9, None, rpm.t_ns, rpm.v)  # default window: 10 sample intervals = 100 ms
+    assert "100 ms" in auto.detail and auto.observed < raw / 10
+
+
+def test_evaluation_window_on_real_drive(truck):
+    rpm, kmh = truck
+    whole = evaluate("range", 600, 2100, None, rpm.t_ns, rpm.v)
+    assert not whole.passed and whole.observed == 568.5  # idles below 600 rpm while parked
+    moving = window_mask(rpm.t_ns, kmh.t_ns, kmh.v, ">", 5)
+    held = kmh.v[np.searchsorted(kmh.t_ns, rpm.t_ns, side="right") - 1]
+    ok = np.searchsorted(kmh.t_ns, rpm.t_ns, side="right") > 0
+    assert np.array_equal(moving, ok & (held > 5))  # zero-order hold of the condition channel
+    r = evaluate("range", 600, 2100, None, rpm.t_ns, rpm.v, win=moving)
+    assert r.passed and r.observed == rpm.v[moving].min() == 625.25
+    none = evaluate("max", None, 1, None, rpm.t_ns, rpm.v, win=np.zeros(len(rpm.v), bool))
+    assert none.passed is None and "no samples" in none.detail
 
 
 def test_duration_on_real_overspeed(truck):
@@ -67,6 +100,7 @@ def test_validate():
     assert validate("duration", None, 1, None)
     assert validate("nope", 1, 1, 1)
     assert validate("max", None, 3, None) is None
+    assert validate("rate", None, 3, 0) and validate("rate", None, 3, 0.01) is None
 
 
 def test_formula_alignment_on_real_mixed_rates(truck):

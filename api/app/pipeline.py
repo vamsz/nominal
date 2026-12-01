@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from . import checks, storage
 from .formulas import FormulaError, compile_formula
-from .models import Channel, CheckResult, Formula, Limit, Run, TestPlan, TestPoint
+from .models import Channel, CheckResult, Formula, Limit, Run, TestPlan, TestPoint, TestPointRun
 
 
 def refresh(db: Session, run: Run) -> dict:
@@ -67,26 +67,38 @@ def refresh(db: Session, run: Run) -> dict:
             chans[f.name], cache[f.name] = ch, (t, v)
             derived += 1
 
-    # 2. limit checks for every test point in the program
+    # 2. limit checks: test points linked to this run, plus program-wide ones, each inside its evaluation window
     db.execute(delete(CheckResult).where(CheckResult.run_id == run.id))
-    limits = db.scalars(select(Limit).join(TestPoint, TestPoint.id == Limit.test_point_id)
-                        .join(TestPlan, TestPlan.id == TestPoint.plan_id)
-                        .where(TestPlan.program_id == run.program_id)).all()
-    failed = 0
-    for lim in limits:
-        d = get(lim.channel)
-        if d is None or not len(d[0]):
-            db.add(CheckResult(limit_id=lim.id, test_point_id=lim.test_point_id, run_id=run.id, passed=None,
-                               detail=f"channel {lim.channel!r} not in this run"))
+    linked = set(db.scalars(select(TestPointRun.test_point_id).where(TestPointRun.run_id == run.id)))
+    rows = db.execute(select(Limit, TestPoint).join(TestPoint, TestPoint.id == Limit.test_point_id)
+                      .join(TestPlan, TestPlan.id == TestPoint.plan_id)
+                      .where(TestPlan.program_id == run.program_id)).all()
+    failed = checked = 0
+    for lim, tp in rows:
+        if tp.scope != "program" and tp.id not in linked:
             continue
-        r = checks.evaluate(lim.kind, lim.lo, lim.hi, lim.window_s, *d)
+        checked += 1
+        r = _check(lim, tp, get)
         t0 = None if r.t0_ns is None else (r.t0_ns - run.t_start_ns) / 1e9
         t1 = None if r.t1_ns is None else (r.t1_ns - run.t_start_ns) / 1e9
         db.add(CheckResult(limit_id=lim.id, test_point_id=lim.test_point_id, run_id=run.id, passed=r.passed,
                            observed=r.observed, detail=r.detail, t0=t0, t1=t1))
-        failed += not r.passed
+        failed += r.passed is False
     db.flush()
-    return {"derived": derived, "formula_errors": errors, "checks": len(limits), "failed": failed}
+    return {"derived": derived, "formula_errors": errors, "checks": checked, "failed": failed}
+
+
+def _check(lim: Limit, tp: TestPoint, get) -> checks.Verdict:
+    d = get(lim.channel)
+    if d is None or not len(d[0]):
+        return checks.Verdict(None, None, f"channel {lim.channel!r} not in this run", None, None)
+    win = None
+    if tp.window_channel:
+        w = get(tp.window_channel)
+        if w is None or not len(w[0]):
+            return checks.Verdict(None, None, f"window channel {tp.window_channel!r} not in this run", None, None)
+        win = checks.window_mask(d[0], *w, tp.window_op, tp.window_value)
+    return checks.evaluate(lim.kind, lim.lo, lim.hi, lim.window_s, *d, win=win)
 
 
 def verdict(results: list[bool | None]) -> str:
@@ -96,3 +108,30 @@ def verdict(results: list[bool | None]) -> str:
     if any(r is False for r in results):
         return "fail"
     return "pass" if all(r is True for r in results) else "partial"
+
+
+def link(db: Session, program_id, run_id, test_point_ids, user_id) -> list[TestPoint]:
+    """Link a run to test points of the same program (idempotent). Raises LookupError for a foreign id."""
+    ids = set(test_point_ids)
+    if not ids:
+        return []
+    tps = check_points(db, program_id, ids)
+    have = set(db.scalars(select(TestPointRun.test_point_id).where(TestPointRun.run_id == run_id,
+                                                                    TestPointRun.test_point_id.in_(ids))))
+    for tp in tps:
+        if tp.id not in have:
+            db.add(TestPointRun(test_point_id=tp.id, run_id=run_id, created_by=user_id))
+    db.flush()
+    return list(tps)
+
+
+def check_points(db: Session, program_id, test_point_ids) -> list[TestPoint]:
+    """The test points, if every id belongs to this program; LookupError otherwise."""
+    ids = set(test_point_ids)
+    if not ids:
+        return []
+    tps = db.scalars(select(TestPoint).join(TestPlan, TestPlan.id == TestPoint.plan_id)
+                     .where(TestPoint.id.in_(ids), TestPlan.program_id == program_id)).all()
+    if len(tps) != len(ids):
+        raise LookupError("test point not found in this program")
+    return list(tps)

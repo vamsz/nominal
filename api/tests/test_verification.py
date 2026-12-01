@@ -21,7 +21,7 @@ def test_gsqr_matrix_on_real_truck_evidence(client, as_user, org, stores):  # no
     tp = {}
     for code, rq, ch, hi in (("TP-RPM", "QR-01", "EEC1.EngineSpeed", 2100),
                              ("TP-SPD", "QR-02", "CCVS1.WheelBasedVehicleSpeed", 50)):
-        tp[code] = client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={
+        tp[code] = client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={"scope": "program", 
             "code": code, "title": code, "requirement_id": req[rq],
             "limits": [{"channel": ch, "kind": "max", "hi": hi}]}).json()
     run = client.post(f"/programs/{pid}/runs", headers=lead, files={

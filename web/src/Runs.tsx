@@ -44,12 +44,23 @@ function defaultChannels(chans: Chan[]): string[] {
 const isCan = (name: string) => /\.(log|blf)$/i.test(name);
 
 /** XHR (not fetch) so we get upload progress for multi-GB files. */
-export async function uploadRun(programId: string, file: File, dbc: File | null, onProgress: (pct: number) => void, mapping?: Mapping): Promise<Run> {
+const CHUNKED_ABOVE = 16 * 1024 * 1024; // larger files go up in chunks that survive a dropped link
+const CHUNK = 8 * 1024 * 1024;
+
+const hex = (buf: ArrayBuffer) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Upload one file. Small files: one request. Large files: 8 MB chunks, each SHA-256 checked by the server,
+ * retried with backoff when the link drops, and resumed from the server's list after a reload. */
+export async function uploadRun(programId: string, file: File, dbc: File | null, onProgress: (pct: number) => void,
+  mapping?: Mapping, testPoints: string[] = []): Promise<Run> {
+  if (file.size > CHUNKED_ABOVE) return uploadChunked(programId, file, dbc, onProgress, mapping, testPoints);
   const user = await oidc.getUser();
   const body = new FormData();
   body.append("file", file);
   if (dbc) body.append("dbc", dbc);
   if (mapping) body.append("mapping", JSON.stringify(mapping));
+  if (testPoints.length) body.append("test_points", testPoints.join(","));
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `/api/programs/${programId}/runs`);
@@ -62,6 +73,39 @@ export async function uploadRun(programId: string, file: File, dbc: File | null,
     xhr.onerror = () => reject(new Error("network error during upload"));
     xhr.send(body);
   });
+}
+
+async function uploadChunked(programId: string, file: File, dbc: File | null, onProgress: (pct: number) => void,
+  mapping: Mapping | undefined, testPoints: string[]): Promise<Run> {
+  const up = await api<{ upload_id: string; received: number[]; chunks: number }>(`/programs/${programId}/uploads`, {
+    method: "POST",
+    body: JSON.stringify({ filename: file.name, size: file.size, chunk_size: CHUNK, last_modified: file.lastModified, test_points: testPoints, mapping: mapping ?? null }),
+  });
+  const have = new Set(up.received);
+  onProgress(Math.round((have.size / up.chunks) * 100));
+  for (let n = 0; n < up.chunks; n++) {
+    if (have.has(n)) continue;
+    const buf = await file.slice(n * CHUNK, Math.min(file.size, (n + 1) * CHUNK)).arrayBuffer();
+    const sha = hex(await crypto.subtle.digest("SHA-256", buf));
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const user = await oidc.getUser(); // token may refresh during a long upload
+        const res = await fetch(`/api/uploads/${up.upload_id}/chunks/${n}`, {
+          method: "PUT", body: buf, headers: { authorization: `Bearer ${user?.access_token}`, "x-chunk-sha256": sha } });
+        if (res.ok) break;
+        if (res.status < 500 && (res.status !== 422 || attempt >= 3)) throw new Error((await res.json().catch(() => null))?.detail ?? res.statusText);
+      } catch (e) {
+        if (!(e instanceof TypeError) || attempt >= 30) throw e instanceof TypeError ? new Error("link down: upload paused; drop the file again to resume") : e;
+      }
+      await sleep(Math.min(30_000, 1000 * 2 ** Math.min(attempt, 5))); // link down or chunk corrupted: back off, resend
+    }
+    have.add(n);
+    onProgress(Math.round((have.size / up.chunks) * 100));
+  }
+  const body = new FormData();
+  if (dbc) body.append("dbc", dbc);
+  const run = await api<Run>(`/uploads/${up.upload_id}/complete`, { method: "POST", body });
+  return run;
 }
 
 export function RunsSection({ programId, canWrite }: { programId: string; canWrite: boolean }) {
@@ -163,7 +207,8 @@ function useRunData(runId: string | undefined, ids: string[], range: [number, nu
 }
 
 export function RunView({ id, canWriteFor, me }: { id: string; canWriteFor: (programId: string) => boolean; me?: Me }) {
-  const run = useQuery({ queryKey: ["run", id], queryFn: () => api<RunDetail>(`/runs/${id}`) });
+  const run = useQuery({ queryKey: ["run", id], queryFn: () => api<RunDetail>(`/runs/${id}`),
+    refetchInterval: (q) => (["queued", "parsing"].includes(q.state.data?.status ?? "") ? 1500 : false) }); // after a re-parse
   const program = useQuery({ queryKey: ["program", run.data?.program_id], enabled: !!run.data, queryFn: () => api<{ name: string }>(`/programs/${run.data!.program_id}`) });
   const siblings = useQuery({ queryKey: ["runs", run.data?.program_id], enabled: !!run.data, queryFn: () => api<Run[]>(`/programs/${run.data!.program_id}/runs`) });
   const [selected, setSelected] = useState<string[]>([]);
@@ -384,6 +429,7 @@ export function RunView({ id, canWriteFor, me }: { id: string; canWriteFor: (pro
               </div>
             )}
             <RunMeta run={r} canWrite={canWriteFor(r.program_id)} />
+            {canWriteFor(r.program_id) && r.format !== "live" && <Reparse run={r} />}
             {r.tmats && <TmatsPanel text={r.tmats} />}
             <VideoAttach runId={r.id} canWrite={canWriteFor(r.program_id)} cursor={cursor} />
           </>}
@@ -410,6 +456,25 @@ function AddChannel({ chans, onAdd }: { chans: Chan[]; onAdd: (id: string) => vo
 /** Chapter 10 setup record (TMATS) as recorded: channel map, recorder, data sources. */
 function TmatsPanel({ text }: { text: string }) {
   return <PanelFrame title="TMATS (recorder setup)"><pre className="tmats">{text.replace(/;\s*/g, ";\n")}</pre></PanelFrame>;
+}
+
+/** Ingest again from the immutable raw file: picks up a new ICD, parser improvements, or parameters not captured. */
+function Reparse({ run }: { run: RunDetail }) {
+  const qc = useQueryClient();
+  const go = useMutation({
+    mutationFn: () => api(`/runs/${run.id}/reparse`, { method: "POST" }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["run", run.id] }); toast("Re-parsing from the raw file…"); },
+    onError: (e) => toast(e.message, "err"),
+  });
+  const busy = go.isPending || run.status === "queued" || run.status === "parsing";
+  return (
+    <div className="row reparse">
+      <button className="btn small" disabled={busy} onClick={() => { if (confirm(`Re-parse ${run.name} from its raw file? Channels, derived channels and checks are rebuilt; the raw file is not changed.`)) go.mutate(); }}>
+        {busy ? "Re-parsing…" : "Re-parse"}
+      </button>
+      <span className="muted small">Rebuilds channels and checks from the stored raw file (sha256 {run.sha256.slice(0, 12)}…). Use after importing an ICD or a DBC change.</span>
+    </div>
+  );
 }
 
 function RunMeta({ run, canWrite }: { run: RunDetail; canWrite: boolean }) {

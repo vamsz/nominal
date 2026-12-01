@@ -1,6 +1,31 @@
 # Progress
 
-## Current phase: P3–P12 done on `main` (three feature branches merged 2026-11-30) → next: scoped limits + windowed rate (review findings 1, 3), TLS + encryption at rest (4, 5)
+## Current phase: P3–P12 done; review findings 1, 3, 4, 5, 6, 9, 15, 16 fixed → next: 8 (parallel ULog parse), 11 (duration variants), 14
+
+## 2026-12-01 (2) — Review fixes: scoped limits, windowed rate, TLS, encryption at rest, resumable upload, codecs, UX
+- **Scoped limits (finding 1)**: test point `scope` linked (default) | program, evaluation `window`
+  (channel op value, zero-order hold), `test_point_runs` link table (migration 0018; existing points migrated as
+  program → no verdict changed). Link at import (`test_points`), verdict matrix **Link** / ×, test card sync, live
+  start. `PATCH /test-points/{id}`, `PUT|DELETE /test-points/{id}/runs/{run}`, `GET /programs/{id}/test-points`.
+  Live redlines honour scope. Report shows scope + window and picks a linked evidence run.
+- **Windowed rate (finding 3)**: slope between means of adjacent windows, O(n) cumsums, default 10 sample
+  intervals. Real J1939 rpm: raw 26,487 rpm/s vs 2,127 rpm/s (100 ms). Checked against a plain-loop reference.
+- **TLS (finding 4)**: web serves TLS 1.2/1.3 on :3443, self-signed ECDSA cert generated on first start (`tls`
+  volume); Keycloak proxied on the same origin (`/realms`, `/resources`), so one cert, CSP `'self'` only, OIDC
+  authority = page origin. `PUBLIC_URL`, `TLS_REDIRECT` (301 + HSTS), `TLS_HOSTNAME`. Admin console stays on :8080.
+- **Encryption at rest (finding 5)**: MinIO `MINIO_KMS_SECRET_KEY` (new required .env key; installer generates it);
+  API sets default SSE on raw + staging buckets. New 309 MB raw upload verified `AES256`. Installer refuses a
+  non-LUKS Docker root unless `REDLINE_ALLOW_UNENCRYPTED=1`.
+- **Resumable browser upload (finding 6)**: `POST /programs/{id}/uploads`, `PUT /uploads/{id}/chunks/{n}`,
+  `POST /uploads/{id}/complete` on the edge chunk store (migration 0019: device or user owner). Browser: > 16 MB in
+  8 MB SHA-256 chunks, back-off retry, resume after reload. E2E: real 309 MB log + 4 s offline → SHA-256 identical.
+- **Codecs (finding 16)**: samples `t` DoubleDelta+ZSTD, `v` Gorilla+ZSTD; existing table altered at API start.
+- **UX (findings 9, 15)**: program nav grouped Data / Test / Assets & lab / Program (same URLs; Autonomy only
+  with segments); run Details → **Re-parse**.
+- Docs updated (limits, campaign, import, install/TLS/encryption, API, glossary, audit, performance, review).
+- Tests: API 198 passed / 1 skipped; browser 21/21 + new resumable spec (skips without testdata/bench).
+- Ops: `deploy/.env` needs `MINIO_KMS_SECRET_KEY` (added locally). Dev sign-in now goes through
+  http://localhost:3000/realms (Keycloak hostname = PUBLIC_URL).
 
 
 ## 2026-12-01 — Architecture review, product manual, AI Analyst model

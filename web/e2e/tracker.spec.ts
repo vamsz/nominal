@@ -16,11 +16,11 @@ test("program tracker: real progress, milestones, risks", async ({ page }) => {
   await login(page);
   const prog = await api<{ id: string }>(page, "/programs", { method: "POST", data: { name: `E2E tracker ${Date.now().toString(36)}` } });
   const plan = await api<{ id: string }>(page, `/programs/${prog.id}/test-plans`, { method: "POST", data: { name: "Yard trials" } });
-  const tp = await api<{ id: string }>(page, `/test-plans/${plan.id}/test-points`, { method: "POST", data: {
+  const tp = await api<{ id: string }>(page, `/test-plans/${plan.id}/test-points`, { method: "POST", data: { scope: "program",
     code: "TP-RPM", title: "Engine speed", limits: [{ channel: "EEC1.EngineSpeed", kind: "max", hi: 2100 }] } });
-  await api(page, `/test-plans/${plan.id}/test-points`, { method: "POST", data: {
+  await api(page, `/test-plans/${plan.id}/test-points`, { method: "POST", data: { scope: "program",
     code: "TP-SPD", title: "Yard speed", limits: [{ channel: "CCVS1.WheelBasedVehicleSpeed", kind: "max", hi: 50 }] } });
-  await api(page, `/test-plans/${plan.id}/test-points`, { method: "POST", data: { code: "TP-COLD", title: "Cold start" } });
+  await api(page, `/test-plans/${plan.id}/test-points`, { method: "POST", data: { scope: "program", code: "TP-COLD", title: "Cold start" } });
   const token = await page.evaluate(() => JSON.parse(sessionStorage.getItem(Object.keys(sessionStorage).find((k) => k.startsWith("oidc.user:"))!)!).access_token);
   const up = await page.request.post(`/api/programs/${prog.id}/runs`, { headers: { authorization: `Bearer ${token}` }, multipart: {
     file: { name: "kenworth_t660_drive.log", mimeType: "text/plain", buffer: fs.readFileSync(path.join(REAL, "kenworth_t660_drive.log")) },

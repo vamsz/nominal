@@ -113,8 +113,10 @@ class Client:
     def run(self, run_id: str):
         return self.get(f"/runs/{run_id}")
 
-    def upload(self, program_id: str, path, *, dbc=None, name: str = "", wait: bool = True, timeout_s: int = 900):
-        """Upload a log (CSV, .ulg, .tlog, CAN .log/.blf + dbc). Same bytes twice → same run (idempotent)."""
+    def upload(self, program_id: str, path, *, dbc=None, name: str = "", test_points: list[str] = (),
+               wait: bool = True, timeout_s: int = 900):
+        """Upload a log (CSV, .ulg, .tlog, CAN .log/.blf + dbc). Same bytes twice → same run (idempotent).
+        test_points: ids of the test points this run executes; their limits judge it."""
         parts = [("file", pathlib.Path(path))] + ([("dbc", pathlib.Path(dbc))] if dbc else [])
         b = secrets.token_hex(16)
         body = b"".join(
@@ -188,11 +190,18 @@ class Client:
         return self.get(f"/test-plans/{plan_id}")
 
     def add_test_point(self, plan_id: str, code: str, title: str, limits: list[dict], *, conditions: str = "",
-                       requirement_id: str | None = None):
-        """limits: [{"channel": "MotorStatus.ChamberPressure", "kind": "max", "hi": 50}, ...]"""
+                       requirement_id: str | None = None, scope: str = "linked", window: dict | None = None):
+        """limits: [{"channel": "MotorStatus.ChamberPressure", "kind": "max", "hi": 50}, ...]
+        scope: "linked" judges only runs linked to this test point; "program" judges every run (safety redlines).
+        window: evaluate only where a condition holds, e.g. {"channel": "vehicle_status.nav_state", "op": "==",
+        "value": 3}."""
         return self.post(f"/test-plans/{plan_id}/test-points", {
             "code": code, "title": title, "limits": limits, "conditions": conditions,
-            "requirement_id": requirement_id})
+            "requirement_id": requirement_id, "scope": scope, "window": window})
+
+    def link_run(self, point_id: str, run_id: str):
+        """This run executes this test point: its limits now judge the run."""
+        return self._call("PUT", f"/test-points/{point_id}/runs/{run_id}")
 
     def checks(self, run_id: str):
         return self.get(f"/runs/{run_id}/checks")

@@ -118,3 +118,50 @@ def test_forged_stale_and_revoked_requests_are_refused(client, as_user, org, sta
         ).status_code
         == 403
     )
+
+
+def test_resumable_browser_upload_on_real_log(client, as_user, org, staging):
+    """A person's browser uses the same chunk store: drop the link half-way, resume, assemble, ingest."""
+    lead, pid = _setup(client, as_user, org)
+    data = (REAL / "sample.ulg").read_bytes()
+    parts = [data[i:i + CHUNK] for i in range(0, len(data), CHUNK)]
+    body = {"filename": "sample.ulg", "size": len(data), "chunk_size": CHUNK, "last_modified": 1732900000,
+            "name": "Bench flight"}
+    up = client.post(f"/programs/{pid}/uploads", json=body, headers=lead).json()
+    assert up["received"] == [] and up["chunks"] == len(parts)
+
+    def put(u, n, blob, who=lead):
+        return client.put(f"/uploads/{u}/chunks/{n}", content=blob, headers={
+            **who, "x-chunk-sha256": hashlib.sha256(blob).hexdigest()})
+
+    half = len(parts) // 2
+    for n in range(half):
+        assert put(up["upload_id"], n, parts[n]).status_code == 200
+    bad = client.put(f"/uploads/{up['upload_id']}/chunks/{half}", content=parts[half][::-1],
+                     headers={**lead, "x-chunk-sha256": hashlib.sha256(parts[half]).hexdigest()})
+    assert bad.status_code == 422 and "SHA-256" in bad.text  # corrupted on the link → rejected
+    other = as_user(org, "eve", "program_lead")
+    assert put(up["upload_id"], half, parts[half], who=other).status_code == 404  # not their upload
+    assert client.post(f"/uploads/{up['upload_id']}/complete", headers=lead).status_code == 409  # chunks missing
+
+    again = client.post(f"/programs/{pid}/uploads", json=body, headers=lead).json()  # tab reloaded: resume
+    assert again["upload_id"] == up["upload_id"] and again["received"] == list(range(half))
+    for n in range(half, len(parts)):
+        assert put(up["upload_id"], n, parts[n]).status_code == 200
+    done = client.post(f"/uploads/{up['upload_id']}/complete", headers=lead)
+    assert done.status_code == 201, done.text
+    run = done.json()
+    assert run["sha256"] == hashlib.sha256(data).hexdigest() and run["name"] == "Bench flight"
+    assert not staging  # staged chunks removed after assembly
+    worker.ingest(uuid.UUID(run["id"]))
+    detail = client.get(f"/runs/{run['id']}", headers=lead).json()
+    assert detail["status"] == "ready" and detail["channels"]
+    acts = [a for a in client.get("/audit", headers=as_user(org, "adm", "org_admin")).json()
+            if a["action"] == "run.upload"]
+    assert acts and acts[0]["detail"]["resumable"] is True
+
+    dup = client.post(f"/programs/{pid}/uploads", json={**body, "last_modified": 1}, headers=lead).json()
+    for n, blob in enumerate(parts):
+        put(dup["upload_id"], n, blob)
+    second = client.post(f"/uploads/{dup['upload_id']}/complete", headers=lead)
+    assert second.status_code == 200 and second.json()["id"] == run["id"]  # same bytes → same run

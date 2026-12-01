@@ -1,7 +1,10 @@
 # Single-node / air-gapped dev stack. Run from repo root:
 #   cp deploy/.env.example deploy/.env  (edit secrets)
 #   docker compose -f deploy/docker-compose.yml up --build
-# ponytail: plain HTTP for local dev; TLS termination + Keycloak prod mode land in P11 hardening.
+# TLS: web serves HTTPS on ${HTTPS_PORT:-3443} with a self-signed certificate generated on first start (replace it
+# with the site certificate in the `tls` volume). For a site install set in deploy/.env:
+#   PUBLIC_URL=https://redline.range.local:3443  TLS_REDIRECT=1  TLS_HOSTNAME=redline.range.local
+# Keycloak sign-in is served through the same origin (/realms/...), so one certificate covers everything.
 name: redline
 
 services:
@@ -29,8 +32,11 @@ services:
       KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set in deploy/.env}
-      KC_HOSTNAME: http://localhost:8080
+      KC_HOSTNAME: ${PUBLIC_URL:-http://localhost:3000}  # browsers reach Keycloak through web (same origin)
+      KC_HOSTNAME_ADMIN: http://localhost:8080  # admin console stays off the public origin
+      KC_PROXY_HEADERS: xforwarded
       KC_HEALTH_ENABLED: "true"
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}  # substituted into the realm import (redirect URIs)
       KEYCLOAK_API_CLIENT_SECRET: ${KEYCLOAK_API_CLIENT_SECRET:?set in deploy/.env}  # substituted into realm import
     volumes:
       - ./keycloak:/opt/keycloak/data/import:ro
@@ -60,6 +66,9 @@ services:
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set in deploy/.env}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set in deploy/.env}
+      # Encryption at rest for raw files: SSE with this site key (name:base64 of 32 random bytes). Losing it loses
+      # the files: back it up apart from the data. Large or multi-site installs: MinIO KES with the site HSM instead.
+      MINIO_KMS_SECRET_KEY: ${MINIO_KMS_SECRET_KEY:?set in deploy/.env (see .env.example)}
     volumes: [minio:/data]
     ports: ["9001:9001", "127.0.0.1:9000:9000"]
 
@@ -75,7 +84,7 @@ services:
     build: ../api
     environment:
       DATABASE_URL: postgresql+psycopg://redline:${POSTGRES_PASSWORD}@postgres:5432/redline
-      OIDC_ISSUER: http://localhost:8080/realms/redline
+      OIDC_ISSUER: ${PUBLIC_URL:-http://localhost:3000}/realms/redline
       OIDC_JWKS_URL: http://keycloak:8080/realms/redline/protocol/openid-connect/certs
       OIDC_AUDIENCE: redline-api
       KEYCLOAK_URL: http://keycloak:8080
@@ -135,10 +144,16 @@ services:
 
   web:
     build: ../web
-    ports: ["3000:80"]
-    depends_on: [api]
+    environment:
+      TLS_REDIRECT: ${TLS_REDIRECT:-0}  # 1 = plain HTTP answers only with a redirect to HTTPS
+      HTTPS_PORT: ${HTTPS_PORT:-3443}
+      TLS_HOSTNAME: ${TLS_HOSTNAME:-localhost}  # name in the self-signed certificate
+    volumes: [tls:/etc/nginx/tls]
+    ports: ["${HTTP_PORT:-3000}:80", "${HTTPS_PORT:-3443}:443"]
+    depends_on: [api, keycloak]
 
 volumes:
+  tls:
   pg:
   ch:
   minio:

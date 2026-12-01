@@ -36,6 +36,7 @@ When `docker compose ps` shows the `api` service as `healthy`, open **http://loc
 | Address | What |
 |---|---|
 | http://localhost:3000 | REDline |
+| https://localhost:3443 | The same over TLS, with a self-signed certificate (for a site install, see [TLS](admin/install-operate.md#tls)) |
 | http://localhost:3000/api/docs | API reference (OpenAPI) |
 | http://localhost:8080/admin | Keycloak administration (users, SSO, MFA) |
 

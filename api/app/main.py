@@ -19,7 +19,7 @@ from sqlalchemy import String, cast, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import ingest, keycloak, security, storage, worker
+from . import ingest, keycloak, pipeline, security, storage, worker
 from .access import _can_write, _deny_external, _deny_external_org, _program, _readable_programs, _run, _run_out
 from .auth import Ctx, ctx
 from .db import get_db
@@ -317,9 +317,19 @@ def audit_export(c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
 def upload_run(program_id: uuid.UUID, response: Response, file: UploadFile = File(...),
                dbc: UploadFile | None = File(None),
                name: str = Form("", max_length=200), mapping: str = Form("", max_length=200_000),
+               test_points: str = Form("", max_length=8000, description="Comma-separated test point ids this run "
+                                       "executes; their limits judge it"),
                c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
     p, role = _program(db, c, program_id)
     _can_write(c, role)
+    try:
+        tp_ids = list({uuid.UUID(x) for x in test_points.split(",") if x.strip()})
+    except ValueError:
+        raise HTTPException(422, "test_points must be comma-separated ids") from None
+    try:
+        pipeline.check_points(db, p.id, tp_ids)  # before the raw file is stored
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
     filename = security.safe_filename(file.filename or "upload", "upload", allow_spaces=True)
     try:
         csv_mapping = json.loads(mapping) if mapping else None  # from the Mapping Wizard
@@ -330,11 +340,15 @@ def upload_run(program_id: uuid.UUID, response: Response, file: UploadFile = Fil
         raise HTTPException(e.status, e.detail) from None
     except ValueError as e:  # bad JSON or a mapping that fails validation
         raise HTTPException(422, f"invalid mapping: {e}") from None
+    pipeline.link(db, p.id, run.id, tp_ids, c.user.id)
     if dup:
+        db.commit()
+        if tp_ids:
+            worker.enqueue(run.id, "refresh_run")
         response.status_code = 200
         return _run_out(run, duplicate=True)
     c.audit(db, "run.upload", "run", run.id, program=str(p.id), filename=filename, sha256=run.sha256,
-            size=run.size_bytes)
+            size=run.size_bytes, test_points=[str(t) for t in tp_ids])
     db.commit()
     worker.enqueue(run.id)
     return _run_out(run)

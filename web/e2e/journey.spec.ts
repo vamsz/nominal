@@ -47,6 +47,10 @@ test("engineer journey: program → real upload → plot → limits → finding 
   await page.getByPlaceholder("low").fill("-10.31");
   await page.getByPlaceholder("high").fill("-9.31");
   await page.getByRole("button", { name: "Add test point" }).click();
+  // a linked test point judges only runs that execute it: not linked yet → no verdict, then Link → judged
+  const link = page.locator("td.verdict.v-not_linked").getByRole("button", { name: "Link" }).first();
+  await expect(link).toBeVisible({ timeout: 30_000 });
+  await link.click();
   await expect(page.locator("td.verdict.v-fail").first()).toBeVisible({ timeout: 60_000 }); // handled vehicle → FAIL
   await expectNoHorizontalScroll(page);
 

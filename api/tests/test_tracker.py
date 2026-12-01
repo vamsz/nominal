@@ -17,7 +17,7 @@ def test_tracker_progress_from_real_runs(client, as_user, org, stores):  # noqa:
     ).json()
     plan = client.post(f"/programs/{pid}/test-plans", headers=lead, json={"name": "Yard trials"}).json()
     tps = [
-        client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json=b).json()
+        client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={"scope": "program", **b}).json()
         for b in (
             {
                 "code": "TP-RPM",

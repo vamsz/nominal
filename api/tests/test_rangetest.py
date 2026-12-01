@@ -2,6 +2,7 @@
 channel) → closure sign-off → finding → report, on a real J1939 capture (2015 Kenworth T660 yard drive with
 hard-braking manoeuvres, Colorado State University). Stores are the in-memory fakes from test_runs."""
 
+import uuid
 from pathlib import Path
 
 import pytest
@@ -24,13 +25,13 @@ def fire(client, as_user, org, stores):  # noqa: F811
     assert f.json()["inputs"] == [SPEED]
     plan = client.post(f"/programs/{pid}/test-plans", headers=lead, json={"name": "T660 yard trials"}).json()
     tp1 = client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={
-        "code": "TP-01", "title": "Engine within governed band", "requirement_id": req["id"],
+        "code": "TP-01", "title": "Engine within governed band", "requirement_id": req["id"], "scope": "program",
         "conditions": "Industrial block, dry", "limits": [{"channel": RPM, "kind": "range", "lo": 500, "hi": 2100},
                                                           {"channel": "distance", "kind": "max", "hi": 3000}]})
     assert tp1.status_code == 201, tp1.text
     tp2 = client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={
         "code": "TP-02", "title": "Yard speed limit", "limits": [{"channel": SPEED, "kind": "max", "hi": 50}]}).json()
-    run = client.post(f"/programs/{pid}/runs", headers=lead, files={
+    run = client.post(f"/programs/{pid}/runs", headers=lead, data={"test_points": tp2["id"]}, files={
         "file": ("kenworth_t660_drive.log", (REAL / "kenworth_t660_drive.log").read_bytes()),
         "dbc": ("j1939_demo.dbc", (REAL / "j1939_demo.dbc").read_bytes())}).json()
     worker.ingest(stores.queued[-1])  # ingest → derived channels → checks, automatically
@@ -125,3 +126,40 @@ def test_limits_formulas_workbooks_validation_and_refresh(client, as_user, org, 
     assert client.get(f"/test-plans/{fire['plan']['id']}", headers=other).status_code == 404
     assert client.get(f"/programs/{pid}/formulas", headers=other).status_code == 404
     assert client.get(f"/test-plans/{fire['plan']['id']}/report", headers=other).status_code == 404
+
+
+def test_scoped_limits_link_and_window(client, as_user, org, fire):
+    """A linked test point judges only runs linked to it, and only inside its evaluation window."""
+    lead, run, pid, plan = fire["lead"], fire["run"], fire["pid"], fire["plan"]
+    tp3 = client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={
+        "code": "TP-03", "title": "Engine band while driving",
+        "limits": [{"channel": RPM, "kind": "range", "lo": 600, "hi": 2100}]}).json()
+    assert tp3["scope"] == "linked"
+    url = f"/test-plans/{plan['id']}"
+    assert next(p for p in client.get(url, headers=lead).json()["points"]
+                if p["code"] == "TP-03")["verdicts"][run["id"]] == "not_linked"
+
+    def verdict_after(fn):
+        fn()
+        worker.refresh(uuid.UUID(run["id"]))  # what the queued refresh_run job does
+        return next(p for p in client.get(url, headers=lead).json()["points"] if p["code"] == "TP-03")
+
+    analyst = as_user(org, "ana2", "analyst")
+    client.post(f"/programs/{pid}/members", json={"email": f"ana2@{org}.in", "role": "analyst"}, headers=lead)
+    assert client.put(f"/test-points/{tp3['id']}/runs/{run['id']}", headers=analyst).status_code == 403
+    p = verdict_after(lambda: client.put(f"/test-points/{tp3['id']}/runs/{run['id']}", headers=lead))
+    assert p["verdicts"][run["id"]] == "fail" and p["linked_runs"] == [run["id"]]  # idles at 568.5 rpm parked
+
+    win = {"channel": SPEED, "op": ">", "value": 5}
+    p = verdict_after(lambda: client.patch(f"/test-points/{tp3['id']}", headers=lead, json={"window": win}))
+    assert p["verdicts"][run["id"]] == "pass" and p["window"] == win  # 625–1571 rpm while moving
+    chk = next(c for c in client.get(f"/runs/{run['id']}/checks", headers=lead).json() if c["test_point"] == "TP-03")
+    assert chk["observed"] == 625.25
+
+    p = verdict_after(lambda: client.delete(f"/test-points/{tp3['id']}/runs/{run['id']}", headers=lead))
+    assert p["verdicts"][run["id"]] == "not_linked"
+    bad = client.post(f"/programs/{pid}/runs", headers=lead, data={"test_points": str(uuid.uuid4())},
+                      files={"file": ("seabird_sta0860.cnv", (REAL / "seabird_sta0860.cnv").read_bytes())})
+    assert bad.status_code == 404
+    acts = [a["action"] for a in client.get("/audit", headers=as_user(org, "adm", "org_admin")).json()]
+    assert {"testpoint.link_run", "testpoint.unlink_run", "testpoint.update"} <= set(acts)

@@ -28,9 +28,69 @@ SHA-256 manifest. Carry it to the site on approved media, then:
 sh install.sh
 ```
 
-The installer verifies every file against the manifest, loads the images, generates secrets on first install, starts
-the stack and waits until it is healthy. Nothing is downloaded at install time or at runtime: no CDN, no telemetry,
-no update checks.
+The installer:
+
+1. verifies every file against the manifest;
+2. refuses to continue unless the Docker data root is on an encrypted (LUKS / dm-crypt) volume (see
+   [Encryption at rest](#encryption-at-rest); `REDLINE_ALLOW_UNENCRYPTED=1` for a lab box with no controlled data);
+3. loads the images;
+4. on first install, generates every secret, the MinIO encryption key, and TLS settings for this host into `.env`;
+5. starts the stack and waits until it is healthy, then prints the HTTPS address.
+
+Nothing is downloaded at install time or at runtime: no CDN, no telemetry, no update checks.
+
+## TLS
+
+The web container terminates TLS for everything a browser or client touches: the app, the API, live WebSockets and
+Keycloak sign-in, all on one origin. Keycloak is served under `/realms/...` through the same server, so one
+certificate covers the whole site. The Keycloak admin console stays on its own port (8080) and is not on the public
+origin.
+
+| Setting (`deploy/.env`) | Default | Site install |
+|---|---|---|
+| `PUBLIC_URL` | `http://localhost:3000` | `https://redline.range.local:3443`: the address people use; sign-in redirects and token issuer follow it |
+| `TLS_REDIRECT` | `0` | `1`: plain HTTP answers only with a redirect to HTTPS, and HSTS is sent |
+| `TLS_HOSTNAME` | `localhost` | the host name in the self-signed certificate |
+| `HTTPS_PORT`, `HTTP_PORT` | `3443`, `3000` | the published ports |
+
+On first start, the web container generates a self-signed certificate (ECDSA P-256, valid 825 days) so the site is
+never served without TLS. **Replace it with the site PKI certificate:**
+
+```sh
+docker cp site.crt redline-web-1:/etc/nginx/tls/tls.crt   # full chain, PEM
+docker cp site.key redline-web-1:/etc/nginx/tls/tls.key   # PEM, unencrypted
+docker restart redline-web-1
+```
+
+The files live in the `tls` volume and survive upgrades. Protocols are TLS 1.2 and 1.3 only.
+
+If you change `PUBLIC_URL` on an existing install, add the new address to the `redline-web` client's redirect URIs
+and web origins in the Keycloak admin console (new installs pick it up from the realm import).
+
+## Encryption at rest
+
+| Data | Protection |
+|---|---|
+| Raw files and video (MinIO) | Server-side encryption, AES-256, with the site key `MINIO_KMS_SECRET_KEY`. The API sets default encryption on its buckets at startup; every new object is encrypted. |
+| PostgreSQL, ClickHouse, MinIO volumes | The Docker data root on a LUKS volume, checked by the installer. |
+| Backups | Written by `deploy/backup.py`; store them on encrypted media. |
+
+**Keep `MINIO_KMS_SECRET_KEY` safe and separate from the data.** Without it the raw files cannot be read. Back up
+`deploy/.env` (or the key alone) to a different medium from the data backups.
+
+To put the Docker root on LUKS on a new server (example; adapt device names):
+
+```sh
+cryptsetup luksFormat /dev/nvme1n1
+cryptsetup open /dev/nvme1n1 redline-data
+mkfs.ext4 /dev/mapper/redline-data && mount /dev/mapper/redline-data /var/lib/docker
+# add to /etc/crypttab and /etc/fstab, then install Docker and run install.sh
+```
+
+Objects stored before encryption was enabled stay readable and are not re-encrypted (raw objects are immutable). A
+site that needs everything encrypted installs fresh with the key set.
+
+Large or multi-site installs should use MinIO KES backed by the site HSM or KMS instead of a static key.
 
 ## Kubernetes
 
@@ -44,16 +104,10 @@ Altinity (ClickHouse), MinIO distributed mode, Redis Sentinel and Keycloak repli
 
 ## Before production
 
-These are not yet applied by the single-server install and must be done by the installer:
-
-1. **TLS.** Put the stack behind a TLS-terminating reverse proxy with the site certificate, or use the Kubernetes
-   ingress. The single-server web container serves plain HTTP on its own.
-2. **Encryption at rest.** Encrypt the volumes that hold PostgreSQL, ClickHouse and MinIO data (LUKS or the
-   platform's disk encryption), and enable MinIO server-side encryption with a KMS.
-3. **Identity.** Replace the demo users, connect LDAP / Active Directory, enforce MFA.
-4. **Secrets.** Keep `deploy/.env` readable by root only, or move secrets to Vault.
-
-See the [architecture review](../../architecture/review-2026-12.md), findings 4 and 5.
+1. **Certificate.** Replace the self-signed certificate with the site certificate (see [TLS](#tls)).
+2. **Identity.** Replace the demo users, connect LDAP / Active Directory, enforce MFA.
+3. **Secrets.** Keep `deploy/.env` readable by root only, or move secrets to Vault. Back up the MinIO key separately.
+4. **Kubernetes:** use an encrypted StorageClass for the data stores and MinIO KES for object encryption.
 
 ## Backup and restore
 
@@ -90,3 +144,7 @@ All services log structured JSON. Point your log collector at the container logs
   migrations on start.
 - **Recreate one service:** always with `--no-deps`, so dependent services such as Keycloak keep their database
   connection: `docker compose up -d --no-deps --force-recreate api`.
+- **Recompress samples after upgrading:** the samples table uses time-series codecs (DoubleDelta for time, Gorilla
+  for values; about 40 % smaller). Data written before the upgrade keeps the old encoding until ClickHouse merges it.
+  To recompress everything now, in a maintenance window:
+  `docker exec redline-clickhouse-1 clickhouse-client -u redline --password "$CLICKHOUSE_PASSWORD" -q "OPTIMIZE TABLE samples FINAL"`.

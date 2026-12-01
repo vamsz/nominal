@@ -10,7 +10,8 @@ produced it.
 ```
 Requirement ──verified by──► Test point ──has──► Limits
                                   │                  │
-                                  │      evaluated on every sample of each run
+                                  │      evaluated on every sample of each linked run,
+                                  │      inside the test point's evaluation window
                                   ▼                  ▼
                            Closure (sign-off) ◄── Verdict per run: pass / fail / partial / no data
                                   │
@@ -21,7 +22,7 @@ Requirement ──verified by──► Test point ──has──► Limits
 |---|---|
 | Requirement | A checkable statement the system shall meet. Essential or desirable, with a reference (for example a GSQR paragraph) and a target. |
 | Test plan | A named group of test points for one campaign or test event. |
-| Test point | One condition to demonstrate, with its limits. Optionally verifies one requirement. |
+| Test point | One condition to demonstrate, with its limits, the runs it judges (linked runs or every run) and an optional evaluation window. Optionally verifies one requirement. |
 | Limit | A rule on one channel: min, max, range, rate of change, or duration. See [Limits and checks](limits-checks.md). |
 | Verdict | The result of a test point's limits on one run. |
 | Closure | The sign-off that a test point is demonstrated, against a specific passing run. |
@@ -39,15 +40,20 @@ its category (essential / desirable), the source reference and the target value.
 - **Code and title**: `TP-07 Hover in 15 kt crosswind`.
 - **Conditions**: the setup in words (configuration, weather, mass). This text goes into the report.
 - **Requirement**: the requirement this point verifies, if any.
+- **Judges**: *linked runs only* (default) or *every run* for a program-wide safety redline.
+- **Evaluate only where**: optional window, for example `vehicle_status.nav_state == 3` for the hover phase.
 - **Limits**: one or more rules on channels.
 
-As soon as limits exist, REDline evaluates them on every run already in the program, and on every future import.
+A linked test point judges a run once the run is linked to it; a program-wide test point judges every run already
+in the program and every future import. See [Limits and checks](limits-checks.md#which-runs-a-test-point-judges).
 
 ## 3. Fly or fire, then import
 
-Import the data (see [Import data](../data/import-data.md)), or record it live. Checks run automatically. The plan page
-shows **Verdicts: test points × runs**: one row per test point, one column per run, each cell pass / fail / partial /
-no data. *No data* means the run does not contain the channel the limit needs.
+Import the data (see [Import data](../data/import-data.md)) and pick the test points the run executes, or record it
+live. Checks run automatically. The plan page shows **Verdicts: test points × runs**: one row per test point, one
+column per run, each cell pass / fail / partial / no data, or empty with a **Link** button when the run is not linked
+to that test point. *No data* means the run does not contain the channel the limit needs, or the evaluation window
+never opened.
 
 When limits or formulas change, **Re-run checks** recomputes every run.
 
@@ -70,8 +76,8 @@ audited too.
 sign-offs and the checksums of the source files. Print it to PDF from the browser. The
 [verification matrix](verification.md) rolls the same evidence up by requirement.
 
-## Current limitation
+## Upgrading from earlier versions
 
-Limits are evaluated on **every run in the program, over the whole run**. A test point's conditions are not used to
-select runs or time windows yet. Write limits that hold for the whole run (true safety redlines), or keep campaigns
-with different flight phases in separate programs, until scoped evaluation ships (architecture review, finding 1).
+Test points created before scoped evaluation keep judging **every run** (scope *program-wide*), so no verdict changed
+on upgrade. Open each plan and use **Make linked** on test points that describe one test condition, then link their
+runs.

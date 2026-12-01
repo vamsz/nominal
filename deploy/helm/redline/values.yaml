@@ -19,7 +19,9 @@ existingSecret: redline-secrets  # keys: DATABASE_URL, CLICKHOUSE_PASSWORD, MINI
 dataStores:
   # PostgreSQL 16 HA: CloudNativePG Cluster, 3 instances, 1 synchronous replica (RPO 0), backups to MinIO.
   # ClickHouse HA: Altinity clickhouse-operator, 2 replicas + 3 ClickHouse Keeper (samples table → ReplicatedMergeTree).
-  # MinIO: distributed mode, 4+ nodes erasure-coded, object lock on the `raw` bucket (immutable raw data).
+  # MinIO: distributed mode, 4+ nodes erasure-coded, object lock on the `raw` bucket (immutable raw data), KES with
+  #        the site HSM/KMS for encryption at rest (the API sets default SSE on its buckets at startup).
+  # Postgres / ClickHouse volumes: an encrypted StorageClass (LUKS or the CSI driver's encryption).
   # Redis: Sentinel (3) — only job queue + live pub/sub; losing it loses no data.
   # Keycloak: 2+ replicas (Infinispan cache) against the same HA Postgres.
   clickhouseUrl: http://clickhouse-redline:8123

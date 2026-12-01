@@ -188,6 +188,9 @@ a.stat:hover { background: var(--glass-hover); }
 .v-partial { color: var(--ink-2); }
 .v-no_data { color: var(--ink-3); }
 .verdict.evidence { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.5); }
+.v-not_linked { cursor: default; background: repeating-linear-gradient(135deg, transparent 0 6px, var(--line) 6px 7px); }
+.verdict .unlink { visibility: hidden; margin-left: 4px; border: 0; background: none; color: var(--ink-3); cursor: pointer; font: inherit; padding: 0 2px; }
+.verdict:hover .unlink, .verdict .unlink:focus-visible { visibility: visible; }
 .verdict-pill { display: inline-block; font: 600 10.5px var(--mono); padding: 2px 7px; border-radius: 5px; border: 1px solid var(--line-2); letter-spacing: 0.05em; }
 .verdict-pill.v-fail { border-color: rgba(255, 69, 58, 0.5); }
 
@@ -503,6 +506,11 @@ main > * { max-width: 1480px; }
 .tabs { gap: 0; margin: 0 0 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 0 6px; }
 .tabs a { font: 500 11.5px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; padding: 12px 14px; color: var(--ink-3); border-bottom: 2px solid transparent; }
 .tabs a.on { color: var(--ink); border-bottom-color: var(--ink); }
+.tabs.tab-groups { margin-bottom: 8px; }
+.subtabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 16px; }
+.subtabs a { padding: 5px 10px; border-radius: var(--r); color: var(--ink-3); text-decoration: none; font-weight: 500; font-size: 13px; }
+.subtabs a:hover { color: var(--ink-2); background: var(--panel); }
+.subtabs a.on { color: var(--ink); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
 .seg { background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r-sm); }
 .seg button { font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: 0.06em; border-radius: 3px; }
 .seg button.on { background: var(--ink); color: var(--panel); box-shadow: none; }

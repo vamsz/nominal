@@ -53,7 +53,7 @@ def test_real_flight_end_to_end(client, as_user, org, stores):  # noqa: F811
     # "stationary" band (±0.5 m/s²) is violated by the handling motion (fail, with the violation window)
     plan = client.post(f"/programs/{pid}/test-plans", json={"name": "IMU bench check"}, headers=lead).json()
     for code, lo, hi in (("TP-1G", -19.62, 0.0), ("TP-STILL", -10.31, -9.31)):
-        client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={
+        client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={"scope": "program", 
             "code": code, "title": "Accel Z band", "limits": [
                 {"channel": "sensor_combined.accelerometer_m_s2[2]", "kind": "range", "lo": lo, "hi": hi}]})
     worker.refresh(stores.queued[-1])

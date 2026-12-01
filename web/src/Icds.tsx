@@ -33,7 +33,7 @@ export function IcdsTab({ programId, canWrite }: { programId: string; canWrite: 
   const [open, setOpen] = useState<string | null>(null);
   const up = useMutation({
     mutationFn: (fd: FormData) => api<Icd>(`/programs/${programId}/icds`, { method: "POST", body: fd }),
-    onSuccess: (i) => { qc.invalidateQueries({ queryKey: ["icds", programId] }); toast(`${i.name}: ${i.rows.length} parameters. Re-parse Chapter 10 runs to apply.`); },
+    onSuccess: (i) => { qc.invalidateQueries({ queryKey: ["icds", programId] }); toast(`${i.name}: ${i.rows.length} parameters. To apply it, open a Chapter 10 run → Details → Re-parse.`); },
     onError: (e) => toast(e.message, "err"),
   });
   const del = useMutation({

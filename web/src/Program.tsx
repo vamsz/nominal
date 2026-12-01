@@ -27,7 +27,13 @@ type Formula = { id: string; name: string; unit: string; expression: string; inp
 type Workbook = { id: string; name: string; channels: string[]; created_at: string };
 
 const MEMBER_ROLES = ["program_lead", "test_engineer", "analyst", "external_viewer"];
-const TABS = [["runs", "Runs"], ["tracker", "Tracker"], ["requirements", "Requirements"], ["plans", "Test plans"], ["test-cards", "Test cards"], ["findings", "Findings"], ["fracas", "FRACAS"], ["calibration", "Calibration"], ["hil", "HIL benches"], ["autonomy", "Autonomy"], ["analysis", "Formulas & workbooks"], ["procedures", "Procedures"], ["icds", "Avionics ICDs"], ["devices", "Edge devices"], ["shares", "Shares"], ["connections", "Connections"], ["members", "Members"]] as const;
+/** Program navigation grouped by application, the way a test campaign flows. URLs stay #/programs/:id/:tab. */
+const GROUPS = [
+  ["Data", [["runs", "Runs"], ["analysis", "Formulas & workbooks"], ["icds", "Avionics ICDs"], ["autonomy", "Autonomy"]]],
+  ["Test", [["plans", "Test plans"], ["requirements", "Requirements"], ["test-cards", "Test cards"], ["procedures", "Procedures"], ["findings", "Findings"], ["fracas", "FRACAS"]]],
+  ["Assets & lab", [["calibration", "Calibration"], ["hil", "HIL benches"], ["devices", "Edge devices"]]],
+  ["Program", [["tracker", "Tracker"], ["shares", "Shares"], ["connections", "Connections"], ["members", "Members"]]],
+] as const;
 
 export function ProgramDetail({ id, tab, me }: { id: string; tab?: string; me?: Me }) {
   const program = useQuery({ queryKey: ["program", id], queryFn: () => api<Program>(`/programs/${id}`) });
@@ -36,6 +42,9 @@ export function ProgramDetail({ id, tab, me }: { id: string; tab?: string; me?: 
   const canWrite = isAdmin || ["program_lead", "test_engineer"].includes(role);
   const canPlan = isAdmin || role === "program_lead";
   const active = tab ?? "runs";
+  const segments = useQuery({ queryKey: ["segments", id], queryFn: () => api<unknown[]>(`/programs/${id}/segments`) });
+  const shown = (k: string) => (k !== "shares" || canPlan) && (k !== "autonomy" || !!segments.data?.length || active === k);
+  const group = GROUPS.find(([, tabs]) => tabs.some(([k]) => k === active)) ?? GROUPS[0];
 
   if (program.error) return <div className="glass card empty"><h2>Program not found</h2><p className="muted">It doesn't exist or you don't have access. <a href="#/programs">All programs</a></p></div>;
   return (
@@ -46,9 +55,12 @@ export function ProgramDetail({ id, tab, me }: { id: string; tab?: string; me?: 
         {role && <span className="pill">{label(role)}</span>}
         {program.data?.description && <span className="sub">{program.data.description}</span>}
       </header>
-      <div className="tabs">
-        {TABS.filter(([k]) => k !== "shares" || canPlan).map(([k, l]) => <a key={k} href={`#/programs/${id}/${k}`} className={active === k ? "on" : ""}>{l}</a>)}
-      </div>
+      <nav className="tabs tab-groups" aria-label="Program sections">
+        {GROUPS.map(([g, tabs]) => <a key={g} href={`#/programs/${id}/${tabs[0][0]}`} className={group[0] === g ? "on" : ""}>{g}</a>)}
+      </nav>
+      <nav className="subtabs" aria-label={`${group[0]} pages`}>
+        {group[1].filter(([k]) => shown(k)).map(([k, l]) => <a key={k} href={`#/programs/${id}/${k}`} className={active === k ? "on" : ""}>{l}</a>)}
+      </nav>
       {active === "runs" && <RunsSection programId={id} canWrite={canWrite} />}
       {active === "tracker" && <TrackerTab programId={id} canPlan={canPlan} />}
       {active === "requirements" && <VerificationTab programId={id} canPlan={canPlan} />}

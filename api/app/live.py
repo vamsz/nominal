@@ -34,11 +34,11 @@ from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import checks, storage, worker
+from . import checks, pipeline, storage, worker
 from .access import _can_write, _program, _readable_programs, _run, _run_out
 from .auth import Ctx, ctx, resolve
 from .db import SessionLocal, get_db
-from .models import Channel, Limit, Program, Run, TestPlan, TestPoint
+from .models import Channel, Limit, Program, Run, TestPlan, TestPoint, TestPointRun
 
 log = logging.getLogger("redline.live")
 router = APIRouter()
@@ -251,14 +251,17 @@ def _decimate(t: np.ndarray, v: np.ndarray, keep: int = 200) -> dict:
 
 
 def _redlines(db: Session, run: Run, batch: Batch) -> list[dict]:
-    """Open test points' limits on this program, evaluated on each incoming batch.
-    ponytail: min/max/range/rate per batch; duration limits need history and are judged on the full run at stop."""
+    """Limits of open test points that judge this run (program-wide, or linked to the live run), on each batch.
+    ponytail: min/max/range/rate per batch; duration limits and evaluation windows need history, so they are
+    judged on the full run at stop."""
     if not batch:
         return []
+    linked = select(TestPointRun.test_point_id).where(TestPointRun.run_id == run.id)
     rows = db.execute(
         select(Limit, TestPoint.code, TestPoint.title).join(TestPoint, TestPoint.id == Limit.test_point_id)
         .join(TestPlan, TestPlan.id == TestPoint.plan_id)
         .where(TestPlan.program_id == run.program_id, TestPoint.status == "open", Limit.kind != "duration",
+               (TestPoint.scope == "program") | TestPoint.id.in_(linked),
                Limit.channel.in_(list(batch)))).all()
     out, now = [], time.monotonic()
     for lim, code, title in rows:
@@ -266,7 +269,7 @@ def _redlines(db: Session, run: Run, batch: Batch) -> list[dict]:
         if lim.kind == "rate" and len(t) < 2:
             continue
         verdict = checks.evaluate(lim.kind, lim.lo, lim.hi, lim.window_s, t, v)
-        if verdict.passed or now - _last_alert.get((run.id, lim.id), -1e9) < ALERT_EVERY_S:
+        if verdict.passed is not False or now - _last_alert.get((run.id, lim.id), -1e9) < ALERT_EVERY_S:
             continue
         _last_alert[(run.id, lim.id)] = now
         out.append({"test_point": code, "title": title, "channel": lim.channel, "kind": lim.kind,
@@ -298,6 +301,8 @@ class LiveIn(BaseModel):
     source_run_id: uuid.UUID | None = None
     speed: float = Field(1.0, gt=0, le=20)
     app: str = Field("", max_length=40, pattern=r"^[a-z0-9_-]*$", description="Connect-page app id (qgc, opencpn…)")
+    test_points: list[uuid.UUID] = Field(default_factory=list, max_length=200,
+                                         description="Test points this session executes (their redlines go live)")
 
 
 def _live_out(r: Run, channels: int | None = None, program: str = "") -> dict:
@@ -354,7 +359,13 @@ def start_live(program_id: uuid.UUID, body: LiveIn, c: Ctx = Depends(ctx), db: S
               size_bytes=0, object_key="", created_by=c.user.id, sample_count=0,
               meta={"source": src, "utc_offset_ns": 0, "events": []})  # live samples are UTC epoch ns
     db.add(run)
-    c.audit(db, "live.start", "run", rid, program=str(p.id), **{k: v for k, v in src.items() if k != "started_at"})
+    db.flush()
+    try:
+        pipeline.link(db, p.id, rid, body.test_points, c.user.id)  # these test points' redlines judge the feed
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+    c.audit(db, "live.start", "run", rid, program=str(p.id), test_points=[str(t) for t in body.test_points],
+            **{k: v for k, v in src.items() if k != "started_at"})
     db.commit()
     return _live_out(run, 0, p.name)
 

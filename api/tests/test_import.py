@@ -46,7 +46,7 @@ def test_upload_without_extension_and_asset_detected_from_hardware_id(client, as
 def test_import_queue_reports_failed_checks_and_stays_in_org(client, as_user, org, stores):  # noqa: F811
     lead, pid = _setup(client, as_user, org)
     plan = client.post(f"/programs/{pid}/test-plans", headers=lead, json={"name": "Yard"}).json()
-    client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={
+    client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={"scope": "program", 
         "code": "TP-SPD", "title": "Yard speed", "limits": [{"channel": "CCVS1.WheelBasedVehicleSpeed", "kind": "max",
                                                            "hi": 50}]})
     run = client.post(f"/programs/{pid}/runs", headers=lead, files={
@@ -65,7 +65,7 @@ def test_home_today_alerts_and_program_health(client, as_user, org, stores):  # 
     plan = client.post(f"/programs/{pid}/test-plans", headers=lead, json={"name": "Yard"}).json()
     for code, hi in (("TP-SPD", 50), ("TP-RPM", 2100)):
         ch = "CCVS1.WheelBasedVehicleSpeed" if code == "TP-SPD" else "EEC1.EngineSpeed"
-        client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={
+        client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={"scope": "program", 
             "code": code, "title": code, "limits": [{"channel": ch, "kind": "max", "hi": hi}]})
     run = client.post(f"/programs/{pid}/runs", headers=lead, files={
         "file": ("truck.log", (REAL / "kenworth_t660_drive.log").read_bytes()),

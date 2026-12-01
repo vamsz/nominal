@@ -15,10 +15,10 @@ test("visual tour of every screen", async ({ page }) => {
   const first = page.locator("a.tile").first();
   if (await first.count()) {
     await first.click();
+    const base = page.url().replace(/\/(runs)?$/, "");
     for (const tab of ["runs", "plans", "findings", "analysis", "connections", "members"]) {
-      const link = page.locator(`.tabs a[href$="/${tab}"]`);
-      if (!(await link.count())) continue;
-      await link.click();
+      await page.goto(`${base}/${tab}`);
+      await page.locator(`.subtabs a.on[href$="/${tab}"]`).waitFor();
       await shot(page, `program-${tab}`);
       await expectNoHorizontalScroll(page);
     }

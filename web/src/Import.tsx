@@ -7,9 +7,10 @@ import { uploadRun } from "./Runs";
 import { Mapping, MappingWizard, needsMapping, Preview } from "./Wizard";
 
 type Program = { id: string; name: string; my_role: string | null };
+type TP = { id: string; code: string; title: string; plan: string; status: string; scope: string };
 type Recent = Run & { program_name: string; asset_name: string | null; asset_detected: { by: string; value: string } | null; checks_failed: number; checks_total: number };
 type Item = { key: string; file: File; dbc: File | null; pct: number; runId?: string; state: "waiting" | "uploading" | "sent" | "error" | "mapping";
-  error?: string; duplicate?: boolean; mapping?: Mapping; preview?: Preview };
+  error?: string; duplicate?: boolean; mapping?: Mapping; preview?: Preview; testPoints: string[] };
 
 const RUNNABLE = /\.(ulg|tlog|csv|log|blf|nmea|txt|dat|tsv|mp4|eng|ch10|c10|ts|mpg|m2ts|cnv|xtf|n2k|raw|json)$/i;
 const CAN = /\.(log|blf)$/i;
@@ -48,6 +49,11 @@ export function Import() {
   const writable = (programs.data ?? []).filter((p) => me.data?.roles.includes("org_admin") || ["program_lead", "test_engineer"].includes(p.my_role ?? ""));
   const [pid, setPid] = useState("");
   const program = pid || writable[0]?.id || "";
+  const points = useQuery({ queryKey: ["test-points", program], enabled: !!program, queryFn: () => api<TP[]>(`/programs/${program}/test-points`) });
+  const linkable = (points.data ?? []).filter((t) => t.scope === "linked" && t.status === "open");
+  const [tps, setTps] = useState<string[]>([]);
+  const tpsRef = useRef<string[]>([]);
+  tpsRef.current = tps;
   const [items, setItems] = useState<Item[]>([]);
   const [drag, setDrag] = useState(false);
   const busy = useRef(false);
@@ -65,7 +71,7 @@ export function Import() {
       for (let it = queue.current.shift(); it; it = queue.current.shift()) {
         patch(it.key, { state: "uploading" });
         try {
-          const run = await uploadRun(program, it.file, it.dbc, (pct) => patch(it!.key, { pct }), it.mapping);
+          const run = await uploadRun(program, it.file, it.dbc, (pct) => patch(it!.key, { pct }), it.mapping, it.testPoints);
           patch(it.key, { state: "sent", pct: 100, runId: run.id, duplicate: !!run.duplicate });
           qc.invalidateQueries({ queryKey: ["recent"] });
         } catch (e) {
@@ -83,7 +89,7 @@ export function Import() {
     const add: Item[] = [];
     for (const f of files.filter((x) => RUNNABLE.test(x.name) || !x.name.includes("."))) {
       const can = await isCan(f);
-      add.push({ key: `${f.name}:${f.size}:${f.lastModified}:${Math.random()}`, file: f, dbc: can ? dbc : null, pct: 0,
+      add.push({ key: `${f.name}:${f.size}:${f.lastModified}:${Math.random()}`, file: f, dbc: can ? dbc : null, pct: 0, testPoints: tpsRef.current,
         state: can && !dbc ? "error" : "waiting", error: can && !dbc ? "CAN log needs a .dbc: drop it together with the log" : undefined });
     }
     for (const it of add.filter((i) => i.state === "waiting")) { // unknown lab CSVs wait for the Mapping Wizard
@@ -124,9 +130,23 @@ export function Import() {
         <h2>Import</h2>
         <span className="muted small">Drop files or whole folders · checksum → format → asset → time → channels → checks → notify</span>
         <div className="head-actions">
-          <select value={program} onChange={(e) => setPid(e.target.value)} aria-label="Import into program">
+          <select value={program} onChange={(e) => { setPid(e.target.value); setTps([]); }} aria-label="Import into program">
             {writable.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
+          {linkable.length > 0 && (
+            <details className="tp-pick">
+              <summary className="btn ghost small">{tps.length ? `Executes ${tps.length} test point${tps.length > 1 ? "s" : ""}` : "Executes test points…"}</summary>
+              <div className="glass tp-pick-menu">
+                <div className="muted small">Linked test points judge only the runs that execute them.</div>
+                {linkable.map((t) => (
+                  <label key={t.id} className="small">
+                    <input type="checkbox" checked={tps.includes(t.id)} onChange={(e) => setTps((cur) => (e.target.checked ? [...cur, t.id] : cur.filter((x) => x !== t.id)))} />
+                    <span className="mono">{t.code}</span> {t.title} <span className="muted">· {t.plan}</span>
+                  </label>
+                ))}
+              </div>
+            </details>
+          )}
         </div>
       </header>
       {!writable.length ? <p className="glass card muted">You need program lead or test engineer rights in a program to import.</p> : (

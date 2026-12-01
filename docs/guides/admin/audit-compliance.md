@@ -13,6 +13,8 @@ target), **when**, **from where** (IP address), and action-specific detail. Exam
 |---|---|
 | `run.upload` | program, filename, SHA-256, size |
 | `testpoint.close` | test point, run, SHA-256 of the raw file, note |
+| `testpoint.link_run`, `testpoint.unlink_run`, `testpoint.update` | which runs a test point judges, its scope and window (before and after) |
+| `upload.start`, `run.reparse` | resumable upload started; run re-parsed from its raw file |
 | `share.create`, `share.view`, `share.data`, `share.export`, `share.revoke` | grantee, channels, window, expiry; each access with IP |
 | `live.start`, `live.stop` | source, port, samples |
 | `analyst.query` | question, tools called, grounding result, provider and model |
@@ -43,7 +45,7 @@ every database user the application uses. The restore drill re-checks this after
 | ISO 27001 A.5.15–A.5.18 access control | Roles, program membership, SSO / MFA through Keycloak, revocable API keys and devices |
 | ISO 27001 A.8.15 logging | Append-only audit log with export |
 | ISO 27001 A.8.13 backup | Backup with a scripted, verified restore drill |
-| ISO 27001 A.8.24 cryptography | TLS at the ingress or reverse proxy; encryption at rest is an installation step (see [Install and operate](install-operate.md#before-production)) |
+| ISO 27001 A.8.24 cryptography | TLS 1.2/1.3 on the single origin (app, API, WebSockets, sign-in) or at the Kubernetes ingress; raw files encrypted with MinIO SSE (AES-256); data volumes on LUKS, checked by the installer (see [Install and operate](install-operate.md#encryption-at-rest)) |
 | Air-gapped operation | No external calls at runtime; the optional cloud AI requires an operator-set key and an Org Admin decision, both audited |
 
 ## Evidence for an audit

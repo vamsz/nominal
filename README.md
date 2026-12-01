@@ -24,7 +24,7 @@ Formats: CSV, PX4 `.ulg`, MAVLink `.tlog`, CAN candump `.log` / Vector `.blf` + 
 ## Where everything runs
 | What | URL | Login |
 |---|---|---|
-| REDline app | http://localhost:3000 | Keycloak users below |
+| REDline app | http://localhost:3000 (TLS: https://localhost:3443, self-signed) | Keycloak users below |
 | System status (live connections) | app → **System** (org admin) | — |
 | API docs (OpenAPI) | http://localhost:3000/api/docs | bearer token |
 | Keycloak admin | http://localhost:8080/admin | `admin` / `KEYCLOAK_ADMIN_PASSWORD` |

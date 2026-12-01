@@ -46,8 +46,8 @@ parameter:
 ARINC 429 values are kept only while the SSM reports normal operation, so failure-warning and no-computed-data words
 never pollute a plot.
 
-After importing an ICD, re-parse the program's Chapter 10 runs (`POST /api/runs/{run_id}/reparse`). The raw file is
-read again; decoded channels appear next to the raw ones.
+After importing an ICD, re-parse the program's Chapter 10 runs: open each run, **Details → Re-parse** (or
+`POST /api/runs/{run_id}/reparse`). The raw file is read again; decoded channels appear next to the raw ones.
 
 ## Tips
 

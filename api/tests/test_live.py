@@ -108,7 +108,7 @@ def test_live_redline_on_real_overspeed(client, as_user, org, stores, published,
     monkeypatch.setattr(connections, "check_url", lambda u: u)  # no DNS in unit tests
     lead, pid = _program(client, as_user, org)
     plan = client.post(f"/programs/{pid}/test-plans", headers=lead, json={"name": "Yard trials"}).json()
-    client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={
+    client.post(f"/test-plans/{plan['id']}/test-points", headers=lead, json={"scope": "program", 
         "code": "TP-SPD", "title": "Yard speed limit", "limits": [{"channel": "ccvs1.wheel_speed", "kind": "max",
                                                                    "hi": 50}]})
     hook = client.post(f"/programs/{pid}/webhooks", headers=lead,

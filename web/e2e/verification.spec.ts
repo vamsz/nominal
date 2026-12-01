@@ -20,6 +20,7 @@ test("requirements: GSQR matrix from a real flight, sign-off, export", async ({ 
   await expect(page.locator("tr", { hasText: "px4_v6x_hexa_flight" }).locator(".status-ready")).toBeVisible({ timeout: 90_000 });
   const [run] = await api<{ id: string; sha256: string }[]>(page, `/programs/${prog.id}/runs`);
 
+  await page.getByRole("link", { name: "Test", exact: true }).click(); // program sections: Data · Test · Assets & lab · Program
   await page.getByRole("link", { name: "Requirements" }).click();
   const add = async (code: string, title: string, target: string, ref: string, cat = "essential") => {
     await page.getByLabel("Code").fill(code); await page.getByLabel("Title").fill(title);
@@ -36,13 +37,13 @@ test("requirements: GSQR matrix from a real flight, sign-off, export", async ({ 
   const reqs = await api<{ id: string; code: string }[]>(page, `/programs/${prog.id}/requirements`);
   const rid = (c: string) => reqs.find((r) => r.code === c)!.id;
   const plan = await api<{ id: string }>(page, `/programs/${prog.id}/test-plans`, { method: "POST", data: { name: "Flight qualification" } });
-  const tp1 = await api<{ id: string }>(page, `/test-plans/${plan.id}/test-points`, { method: "POST", data: {
+  const tp1 = await api<{ id: string }>(page, `/test-plans/${plan.id}/test-points`, { method: "POST", data: { scope: "program",
     code: "TP-1", title: "Climb to ceiling", requirement_id: rid("GSQR-01"),
     limits: [{ channel: "vehicle_local_position.z", kind: "min", lo: -120 }] } }); // NED: up is negative
-  await api(page, `/test-plans/${plan.id}/test-points`, { method: "POST", data: {
+  await api(page, `/test-plans/${plan.id}/test-points`, { method: "POST", data: { scope: "program",
     code: "TP-2", title: "Hover attitude", requirement_id: rid("GSQR-02"),
     limits: [{ channel: "vehicle_attitude.roll_deg", kind: "range", lo: -5, hi: 5 }] } });
-  await api(page, `/test-plans/${plan.id}/test-points`, { method: "POST", data: { code: "TP-3", title: "Long hover", requirement_id: rid("GSQR-03") } });
+  await api(page, `/test-plans/${plan.id}/test-points`, { method: "POST", data: { scope: "program", code: "TP-3", title: "Long hover", requirement_id: rid("GSQR-03") } });
   await api(page, `/test-plans/${plan.id}/evaluate`, { method: "POST", data: {} });
 
   // the real log decides: did roll leave ±5° and did it stay under 120 m?

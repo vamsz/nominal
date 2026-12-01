@@ -37,8 +37,10 @@ run = rl.upload(p["id"], "fire-03.blf", dbc="hx2.dbc")      # waits for parse an
 d = rl.data(run["id"], ["MotorStatus.Thrust"], t0=0.5, t1=5)  # min/max envelope
 rl.create_formula(p["id"], "impulse", "integral(MotorStatus.Thrust)", unit="N·s")
 plan = rl.create_test_plan(p["id"], "Qualification")
-rl.add_test_point(plan["id"], "TP-01", "Nominal burn",
-                  limits=[{"channel": "MotorStatus.ChamberPressure", "kind": "max", "hi": 50}])
+tp = rl.add_test_point(plan["id"], "TP-01", "Nominal burn",
+                       limits=[{"channel": "MotorStatus.ChamberPressure", "kind": "max", "hi": 50}],
+                       window={"channel": "MotorStatus.Thrust", "op": ">", "value": 20})  # during the burn
+rl.link_run(tp["id"], run["id"])                  # or upload(..., test_points=[tp["id"]])
 print(rl.checks(run["id"]))
 rl.report(plan["id"], "qual-report.html")
 print(rl.ask("Did chamber pressure exceed 50 bar in any run?", program_id=p["id"]))
@@ -61,7 +63,10 @@ Paths are relative to `/api`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/programs/{id}/runs` | Upload a file (multipart `file`, optional `dbc`, `name`, `mapping`). `201` new, `200` duplicate |
+| POST | `/programs/{id}/runs` | Upload a file (multipart `file`, optional `dbc`, `name`, `mapping`, `test_points` as comma-separated ids). `201` new, `200` duplicate |
+| POST | `/programs/{id}/uploads` | Start or resume a chunked upload (`filename`, `size`, `chunk_size` 64 KiB–16 MiB, `last_modified`, optional `name`, `test_points`, `mapping`). Returns `upload_id` and the chunks already `received` |
+| PUT | `/uploads/{id}/chunks/{n}` | One chunk as the raw body, with `X-Chunk-SHA256`; a mismatch is rejected (`422`) and should be resent |
+| POST | `/uploads/{id}/complete` | Assemble and ingest (optional multipart `dbc`). `201` new run, `200` duplicate |
 | GET | `/programs/{id}/runs`, `/runs/recent` | List runs |
 | GET | `/runs/{id}` | Run with channels, events and file info |
 | GET | `/runs/{id}/data?channels=<ids>&t0=&t1=&max_points=` | Min/max envelope per channel (up to 20 channels, 10–20,000 points) |
@@ -74,7 +79,10 @@ Paths are relative to `/api`.
 |---|---|---|
 | GET, POST | `/programs/{id}/requirements` | Requirements |
 | GET, POST | `/programs/{id}/test-plans` | Test plans |
-| POST | `/test-plans/{id}/test-points` | Add a test point with limits |
+| POST | `/test-plans/{id}/test-points` | Add a test point with limits, `scope` (`linked` default, or `program`) and optional `window` (`channel`, `op`, `value`) |
+| PATCH | `/test-points/{id}` | Change `scope` or `window` (`clear_window: true` removes it) |
+| PUT, DELETE | `/test-points/{id}/runs/{run_id}` | Link or unlink a run: a linked test point judges only its linked runs |
+| GET | `/programs/{id}/test-points` | Every test point in the program |
 | POST | `/test-plans/{id}/evaluate` | Re-run checks for the plan |
 | GET | `/runs/{id}/checks` | Check results for a run |
 | POST | `/test-points/{id}/close` | Close against a passing run (`run_id`, `note`) |
@@ -84,7 +92,7 @@ Paths are relative to `/api`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/programs/{id}/live` | Start a feed: `mavlink_udp`, `nmea_udp`, `push`, `replay`, `opensky`, `ais_digitraffic` |
+| POST | `/programs/{id}/live` | Start a feed: `mavlink_udp`, `nmea_udp`, `push`, `replay`, `opensky`, `ais_digitraffic`; optional `test_points` whose redlines go live |
 | POST | `/live/{id}/write` | Push samples: InfluxDB line protocol (`text/plain`) or JSON |
 | POST | `/live/{id}/stop` | Stop and save |
 | WS | `/live/{id}/ws` | Live updates; send the bearer token as the first message |

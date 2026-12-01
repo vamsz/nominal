@@ -16,7 +16,7 @@ test("import: mixed real files in one drop → formats, DBC pairing, asset auto-
   await login(page);
   const prog = await api<{ id: string }>(page, "/programs", { method: "POST", data: { name: `E2E import ${Date.now().toString(36)}` } });
   const plan = await api<{ id: string }>(page, `/programs/${prog.id}/test-plans`, { method: "POST", data: { name: "Yard" } });
-  await api(page, `/test-plans/${plan.id}/test-points`, { method: "POST", data: { code: "TP-SPD", title: "Yard speed",
+  await api(page, `/test-plans/${plan.id}/test-points`, { method: "POST", data: { scope: "program", code: "TP-SPD", title: "Yard speed",
     limits: [{ channel: "CCVS1.WheelBasedVehicleSpeed", kind: "max", hi: 50 }] } });
   await api(page, "/assets", { method: "POST", data: { name: `HX-6 ${Date.now().toString(36)}`, kind: "vehicle", serial: "00060000000038383431353351040022003e" } });
 

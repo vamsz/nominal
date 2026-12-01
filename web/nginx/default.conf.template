@@ -1,0 +1,38 @@
+# REDline web entry point. nginx substitutes ${...} from the container environment at start
+# (TLS_REDIRECT, HTTPS_PORT); nginx's own $variables are left alone.
+
+# per-client API rate limit (ASVS V11/V13 anti-automation): generous for a busy workbook (≈50 parallel queries per
+# page, 16-user load test) yet caps a flood from one address; excess gets 429 instead of starving everyone else.
+limit_req_zone $binary_remote_addr zone=api:10m rate=300r/s;
+limit_req_status 429;
+
+# HSTS only over HTTPS, and only once the site has committed to TLS (TLS_REDIRECT=1): sending it from a dev box
+# would pin "localhost" to HTTPS in the browser.
+map "$scheme:${TLS_REDIRECT}" $hsts {
+  "https:1" "max-age=31536000; includeSubDomains";
+  default   "";
+}
+
+server {
+  listen 80;
+  server_tokens off;
+  set $tls_redirect "${TLS_REDIRECT}";
+  if ($tls_redirect = "1") {
+    return 301 https://$host:${HTTPS_PORT}$request_uri;
+  }
+  include /etc/nginx/redline/app.conf;
+}
+
+server {
+  listen 443 ssl;
+  http2 on;
+  server_tokens off;
+  # Self-signed on first start (see 05-redline-tls.sh); replace tls.crt / tls.key with the site PKI certificate.
+  ssl_certificate     /etc/nginx/tls/tls.crt;
+  ssl_certificate_key /etc/nginx/tls/tls.key;
+  ssl_protocols TLSv1.2 TLSv1.3;
+  ssl_prefer_server_ciphers off;
+  ssl_session_cache shared:TLS:10m;
+  ssl_session_tickets off;
+  include /etc/nginx/redline/app.conf;
+}

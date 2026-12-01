@@ -36,7 +36,7 @@ export function ConfigPanel({ runId, siblings, onRange }: { runId: string; sibli
         {Object.entries(c.identity).map(([k, v]) => <span key={k} className="chip"><span className="muted">{LABEL[k] ?? k}</span> <span className="mono">{String(v).slice(0, 24)}</span></span>)}
         {c.captured && <span className="chip"><span className="muted">parameters</span> <span className="mono">{Object.keys(c.parameters).length}</span></span>}
       </div>
-      {!c.captured && <p className="muted small">Parameters weren't captured for this run yet: re-parse it to record them.</p>}
+      {!c.captured && <p className="muted small">Parameters weren't captured for this run yet: re-parse it (Details → Re-parse) to record them.</p>}
       {c.changes.length > 0 && (
         <div className="cfg-block">
           <div className="small muted">Changed during this run</div>

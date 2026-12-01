@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import storage
+from . import pipeline, storage
 from .access import _can_write, _deny_external, _program, _readable_programs, _run
 from .auth import Ctx, ctx
 from .db import get_db
@@ -31,6 +31,7 @@ from .models import (
     Run,
     TestPlan,
     TestPoint,
+    TestPointRun,
     User,
 )
 from .pipeline import verdict
@@ -290,6 +291,12 @@ def sync_test_card_checks(
     if card.plan_id is not None:
         tp_query = tp_query.where(TestPoint.plan_id == card.plan_id)
     tps = {tp.code: tp for tp in db.scalars(tp_query)}
+    # the card's points are what this sortie executed: link them so their limits judge the run
+    on_card = [tps[p["code"]].id for p in card.points or [] if p.get("code") in tps]
+    have = set(db.scalars(select(TestPointRun.test_point_id).where(TestPointRun.run_id == run.id)))
+    if set(on_card) - have:
+        pipeline.link(db, card.program_id, run.id, on_card, c.user.id)
+        pipeline.refresh(db, run)
 
     results_by_tp: dict[uuid.UUID, list[bool | None]] = {}
     if tps:

@@ -25,8 +25,8 @@ called a signal, tag or parameter.
 **Chapter 10 (IRIG 106 Ch10).** The flight test recorder file format: packets of time, bus traffic, video and
 setup (TMATS) data from one recorder.
 
-**Check.** *In REDline*, the evaluation of one limit on one run. Produces pass, fail or no data, with the observed
-value and the first violation window.
+**Check.** *In REDline*, the evaluation of one limit on one run, inside the test point's evaluation window. Produces
+pass, fail or no data, with the observed value and the first violation window.
 
 **Closure.** *In REDline*, the sign-off that a test point is demonstrated, made against a run on which every limit
 passed. Records who, when, the run and the raw file's SHA-256.
@@ -49,6 +49,9 @@ and never uses downsampled data for checks.
 
 **Edge agent.** *In REDline*, the program that captures data at the range and syncs it when a link is available. See
 [Edge agent](../guides/live/edge-agent.md).
+
+**Evaluation window.** *In REDline*, the part of a run where a test point's limits apply, given as a channel
+condition such as `vehicle_status.nav_state == 3`. See [Limits and checks](../guides/test/limits-checks.md).
 
 **Event.** A point or span of time worth noting: a message the vehicle logged, a procedure step, a redline alert.
 
@@ -79,7 +82,10 @@ the same run.
 
 **KLV.** Key-length-value encoding of metadata in motion imagery. STANAG 4609 video carries MISB ST 0601 KLV.
 
-**Limit.** *In REDline*, a rule on one channel: min, max, range, rate or duration. See
+**Linked run.** *In REDline*, a run that executes a test point. A test point with scope *linked* judges only its
+linked runs; one with scope *program* judges every run.
+
+**Limit.** *In REDline*, a rule on one channel: min, max, range, rate (windowed slope) or duration. See
 [Limits and checks](../guides/test/limits-checks.md).
 
 **Live feed.** *In REDline*, a run with status `live` that receives samples as they arrive.
@@ -105,7 +111,8 @@ oscillation.
 
 **Redline.** A limit that must never be crossed during a test; in REDline, also the live alert raised when it is.
 
-**Re-parse.** *In REDline*, ingesting a run again from its stored raw file, for example after importing an ICD.
+**Re-parse.** *In REDline*, ingesting a run again from its stored raw file, for example after importing an ICD
+(run → Details → Re-parse).
 
 **Requirement.** A checkable statement the system shall meet, verified by test points. See
 [Requirements verification](../guides/test/verification.md).
@@ -129,8 +136,8 @@ the program. See [Share Portal](../guides/collaboration/share-portal.md).
 
 **Test plan.** *In REDline*, a named group of test points for a campaign.
 
-**Test point.** *In REDline*, one condition to demonstrate, with its limits and optionally the requirement it
-verifies.
+**Test point.** *In REDline*, one condition to demonstrate, with its limits, its scope (linked runs or every run),
+an optional evaluation window, and optionally the requirement it verifies.
 
 **TMATS.** Telemetry Attributes Transfer Standard: the setup record in a Chapter 10 file describing its channels.
 

@@ -25,11 +25,24 @@ set -eu
 cd "$(dirname "$0")"
 echo "== verifying bundle (SHA-256)"
 sha256sum -c SHA256SUMS
+echo "== checking encryption at rest (Postgres, ClickHouse and MinIO volumes live under the Docker root)"
+droot=$(docker info -f '{{.DockerRootDir}}')
+dev=$(findmnt -no SOURCE --target "$droot" 2>/dev/null || true)
+if [ -n "$dev" ] && lsblk -s -no TYPE "$dev" 2>/dev/null | grep -q crypt; then
+  echo "   $droot is on an encrypted (LUKS/dm-crypt) volume"
+elif [ "${REDLINE_ALLOW_UNENCRYPTED:-0}" = "1" ]; then
+  echo "   WARNING: $droot is NOT on an encrypted volume (REDLINE_ALLOW_UNENCRYPTED=1 set)" >&2
+else
+  echo "   $droot is not on an encrypted volume. Put the Docker root on LUKS (see docs/guides/admin/install-operate.md)," >&2
+  echo "   or re-run with REDLINE_ALLOW_UNENCRYPTED=1 for a lab install that holds no controlled data." >&2
+  exit 1
+fi
 echo "== loading container images"
 docker load -i images.tar
 if [ ! -f .env ]; then
   echo "== first install: generating secrets into .env (keep it safe, never commit it)"
   rnd() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+  host=$(hostname -f 2>/dev/null || hostname)
   cat > .env <<EOF
 POSTGRES_PASSWORD=$(rnd)
 KEYCLOAK_ADMIN_PASSWORD=$(rnd)
@@ -37,14 +50,20 @@ MINIO_ROOT_USER=redline
 MINIO_ROOT_PASSWORD=$(rnd)
 CLICKHOUSE_PASSWORD=$(rnd)
 KEYCLOAK_API_CLIENT_SECRET=$(rnd)
+MINIO_KMS_SECRET_KEY=redline-key:$(head -c 32 /dev/urandom | base64)
+PUBLIC_URL=https://$host:3443
+TLS_HOSTNAME=$host
+TLS_REDIRECT=1
 EOF
+  echo "   MINIO_KMS_SECRET_KEY encrypts every raw file: back up .env separately from the data, or the files are lost"
   chmod 600 .env
 fi
 echo "== starting"
 docker compose -p redline -f docker-compose.yml up -d --no-build
 for i in $(seq 1 90); do
   if docker compose -p redline exec -T api python -c "import urllib.request;urllib.request.urlopen('http://localhost:8000/health/ready')" 2>/dev/null; then
-    echo "== REDline is up: http://$(hostname):3000  (edge agent binary: ./redline-edge)"; exit 0
+    echo "== REDline is up: $(grep ^PUBLIC_URL= .env | cut -d= -f2-)  (edge agent binary: ./redline-edge)"
+    echo "   TLS uses a self-signed certificate until you replace tls.crt/tls.key in the redline_tls volume"; exit 0
   fi
   sleep 2
 done
