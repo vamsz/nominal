@@ -33,7 +33,7 @@ test("edge agent: signed device, folder sync, resume after a dropped link", asyn
 
   fs.copyFileSync(path.join(REAL, "sample.ulg"), path.join(watch, "sortie_7.ulg"));
   await page.waitForTimeout(3000); // the recorder "finished" writing it
-  const out = agent("run --api http://web/api --store /store --watch /watch --once --chunk-kib 256");
+  const out = agent("run --api http://web:8080/api --store /store --watch /watch --once --chunk-kib 256");
   expect(out).toContain('"event":"synced"');
   const row = page.locator("tr", { hasText: "Range-3 ground station" });
   await expect(row).toContainText("online", { timeout: 15_000 });
@@ -46,13 +46,13 @@ test("edge agent: signed device, folder sync, resume after a dropped link", asyn
   // thin link: 2 Mbit/s cap, 64 KiB chunks; the box loses power mid-upload, then comes back
   fs.copyFileSync(path.join(REAL, "px4_v6x_hexa_flight.ulg"), path.join(watch, "sortie_8.ulg"));
   await page.waitForTimeout(3000);
-  sh(`docker run -d --name redline-edge-resume --user root --network redline_default ${vols} redline-edge:latest run --api http://web/api --store /store --watch /watch --once --chunk-kib 64 --max-kbps 2000`);
+  sh(`docker run -d --name redline-edge-resume --user root --network redline_default ${vols} redline-edge:latest run --api http://web:8080/api --store /store --watch /watch --once --chunk-kib 64 --max-kbps 2000`);
   await page.waitForTimeout(8000);
   const partial = sh("docker logs redline-edge-resume");
   sh("docker rm -f redline-edge-resume");
   const sentBefore = (partial.match(/"event":"chunk"/g) ?? []).length;
   expect(sentBefore).toBeGreaterThan(5);
-  const resumed = agent("run --api http://web/api --store /store --watch /watch --once --chunk-kib 64");
+  const resumed = agent("run --api http://web:8080/api --store /store --watch /watch --once --chunk-kib 64");
   const firstChunk = Number(/"chunk":(\d+)/.exec(resumed)![1]);
   expect(firstChunk).toBeGreaterThan(sentBefore); // continued where it stopped, did not start over
   expect(resumed).toContain('"event":"synced"');

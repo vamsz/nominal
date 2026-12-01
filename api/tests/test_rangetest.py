@@ -147,6 +147,9 @@ def test_scoped_limits_link_and_window(client, as_user, org, fire):
     analyst = as_user(org, "ana2", "analyst")
     client.post(f"/programs/{pid}/members", json={"email": f"ana2@{org}.in", "role": "analyst"}, headers=lead)
     assert client.put(f"/test-points/{tp3['id']}/runs/{run['id']}", headers=analyst).status_code == 403
+    stranger = as_user(f"other-{org}", "mallory", "org_admin")  # another org's admin: no existence leak
+    assert client.put(f"/test-points/{tp3['id']}/runs/{run['id']}", headers=stranger).status_code == 404
+    assert client.patch(f"/test-points/{tp3['id']}", json={"scope": "program"}, headers=stranger).status_code == 404
     p = verdict_after(lambda: client.put(f"/test-points/{tp3['id']}/runs/{run['id']}", headers=lead))
     assert p["verdicts"][run["id"]] == "fail" and p["linked_runs"] == [run["id"]]  # idles at 568.5 rpm parked
 

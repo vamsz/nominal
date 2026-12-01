@@ -496,7 +496,7 @@ class ChunkedUpload(Base):
     sha256: Mapped[str] = mapped_column(String(64), index=True)  # browser: set from the assembled file
     chunk_size: Mapped[int] = mapped_column(Integer)
     received: Mapped[list] = mapped_column(JSON)  # chunk indexes stored so far
-    status: Mapped[str] = mapped_column(String(16), default="open")  # open | complete
+    status: Mapped[str] = mapped_column(String(16), default="open")  # open | complete | abandoned
     run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

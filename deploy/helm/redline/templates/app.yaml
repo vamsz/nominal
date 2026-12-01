@@ -76,16 +76,19 @@ spec:
   template:
     metadata: { labels: { app.kubernetes.io/name: redline-web, app.kubernetes.io/part-of: redline } }
     spec:
-      securityContext: { seccompProfile: { type: RuntimeDefault } }  # nginx master binds :80 then drops to nginx user
+      securityContext: { runAsNonRoot: true, runAsUser: 101, runAsGroup: 101, fsGroup: 101,
+                         seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: web
           image: {{ include "redline.image" (dict "name" "web" "Values" .Values) }}
-          ports: [{ name: http, containerPort: 80 }]
+          ports: [{ name: http, containerPort: 8080 }]  # TLS terminates at the ingress
           readinessProbe: { httpGet: { path: /, port: http } }
           resources: {{- toYaml .Values.web.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
-            capabilities: { drop: [ALL], add: [NET_BIND_SERVICE, CHOWN, SETUID, SETGID] }
-          volumeMounts: [{ name: cache, mountPath: /var/cache/nginx }, { name: run, mountPath: /var/run }]
-      volumes: [{ name: cache, emptyDir: {} }, { name: run, emptyDir: {} }]
+            capabilities: { drop: [ALL] }
+          volumeMounts: [{ name: cache, mountPath: /var/cache/nginx }, { name: tmp, mountPath: /tmp },
+                         { name: conf, mountPath: /etc/nginx/conf.d }, { name: tls, mountPath: /etc/nginx/tls }]
+      volumes: [{ name: cache, emptyDir: {} }, { name: tmp, emptyDir: {} }, { name: conf, emptyDir: {} },
+                { name: tls, emptyDir: {} }]

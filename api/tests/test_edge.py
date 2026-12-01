@@ -165,3 +165,41 @@ def test_resumable_browser_upload_on_real_log(client, as_user, org, staging):
         put(dup["upload_id"], n, blob)
     second = client.post(f"/uploads/{dup['upload_id']}/complete", headers=lead)
     assert second.status_code == 200 and second.json()["id"] == run["id"]  # same bytes → same run
+
+
+def test_upload_limits_and_abandoned_sweep(client, as_user, org, staging):
+    """ASVS V12.1 / V11: declared size capped, open uploads per user capped, abandoned chunks swept, big chunks
+    refused before they are read."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.db import SessionLocal
+    from app.models import ChunkedUpload
+
+    lead, pid = _setup(client, as_user, org)
+
+    def start(i, size=CHUNK):
+        return client.post(f"/programs/{pid}/uploads", headers=lead, json={
+            "filename": f"f{i}.ulg", "size": size, "chunk_size": CHUNK, "last_modified": i})
+
+    assert start(0, edge.MAX_UPLOAD + 1).status_code == 422
+    ids = [start(i).json()["upload_id"] for i in range(edge.MAX_OPEN)]
+    blob = (REAL / "sample.ulg").read_bytes()[:CHUNK]
+    client.put(f"/uploads/{ids[0]}/chunks/0", content=blob,
+               headers={**lead, "x-chunk-sha256": hashlib.sha256(blob).hexdigest()})
+    assert any(k.startswith(f"{ids[0]}/") for k in staging)
+    full = start(99)
+    assert full.status_code == 429 and "already open" in full.text
+
+    with SessionLocal() as db:  # the first one was left eight days ago
+        db.get(ChunkedUpload, uuid.UUID(ids[0])).updated_at = datetime.now(UTC) - timedelta(days=8)
+        db.commit()
+    assert start(99).status_code == 200  # sweep freed a slot
+    with SessionLocal() as db:
+        assert db.get(ChunkedUpload, uuid.UUID(ids[0])).status == "abandoned"
+    assert not any(k.startswith(f"{ids[0]}/") for k in staging)
+
+    real = b"".join((REAL / f).read_bytes() for f in ("gopro_hero6_gps.mp4", "kenworth_t660_drive.log",
+                                                       "stanag4609_day_flight.ts"))
+    big = client.put(f"/uploads/{ids[1]}/chunks/0", content=real[:edge.MAX_CHUNK + 1],
+                     headers={**lead, "x-chunk-sha256": "0" * 64})
+    assert big.status_code == 413

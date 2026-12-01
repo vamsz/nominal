@@ -1,6 +1,7 @@
 # REDline security review — OWASP ASVS 4.0.3 Level 2
 
-Reviewed 2026-11-30 against the running stack (Docker Compose) and the Helm chart. Status: ✅ met · ⚠️ partly / by
+Reviewed 2026-11-30 against the running stack (Docker Compose) and the Helm chart; re-reviewed 2026-12-01 after
+TLS, encryption at rest, resumable browser uploads and scoped test points shipped (findings 13–17). Status: ✅ met · ⚠️ partly / by
 deployment · ❌ open. Every ✅ below points at the control in code or config and, where possible, the test that proves it.
 
 ## Findings fixed in this review
@@ -20,6 +21,20 @@ deployment · ❌ open. Every ✅ below points at the control in code or config 
 | 11 | Cross-program `test_point_id` IDOR in `POST /programs/{id}/findings` (V4) | Verified `TestPoint` belongs to caller's program before linking | `api/tests/test_security_pentest.py::test_cross_org_idor_and_cache_control_headers` |
 | 12 | AI Analyst prompt injection, session isolation, and ungrounded citations (V4, V5, LLM01/LLM09) | Untrusted telemetry wrapped in `<untrusted_telemetry>` with tag-breakout filtering and `injection_flags`; `(org_id, user_id)` session scoping (404 to others); citation & numeric grounding verifier; per-user sliding-window rate limit (`429`); audited | `api/tests/test_analyst_hardening.py` |
 
+## Re-review 2026-12-01: new attack surface
+
+| # | Finding | Fix | Proof |
+|---|---|---|---|
+| 13 | Keycloak **master** (admin) realm reachable on the public origin through the new sign-in proxy: admin token endpoint open to password guessing from the network (V4.3.1, V14.4) | nginx proxies only `/realms/redline/` and `/resources/`; every other `/realms/` path is `404`. The admin console stays on port 8080, off the public origin | live: `/realms/master/protocol/openid-connect/token` → 404, `/realms/redline/.well-known/openid-configuration` → 200 |
+| 14 | Resumable uploads: declared size unbounded, open uploads per user unbounded, abandoned chunks never removed: staging storage exhaustion (V12.1.1, V11.1.4) | size ≤ 200 GiB; ≤ 10 open uploads per user or device (`429`); open uploads untouched for 7 days are marked `abandoned` and their chunks deleted | `api/tests/test_edge.py::test_upload_limits_and_abandoned_sweep` |
+| 15 | A chunk body was read into memory before its length was checked (V12.1.1, V13) | nginx `client_max_body_size 17m` on chunk routes; the API also refuses `Content-Length` > 16 MiB with `413` before reading | live: 18 MB body → 413; same test |
+| 16 | Kubernetes web pod would not start after the TLS change (read-only root, entry point writes config and certificate), and its nginx master ran as root (V14.1) | web image runs as uid 101 on 8080/8443 with no capabilities; Helm mounts `emptyDir` for config, cache, `/tmp`, TLS; `runAsNonRoot` | `docker exec redline-web-1 id -u` → 101; master and workers both `nginx` |
+| 17 | Cross-org access to the new test-point link and scope endpoints not covered by a test (V4.2.1) | (already scoped through the plan's org) regression added | `api/tests/test_rangetest.py::test_scoped_limits_link_and_window`: other org's admin → 404 |
+
+Also verified live on 2026-12-01: TLS 1.0 and 1.1 refused (alert 70, protocol version), TLS 1.2 negotiates
+`ECDHE-ECDSA-AES256-GCM-SHA384`, TLS 1.3 `TLS_AES_256_GCM_SHA384`; security headers present on HTTPS; `npm audit
+--omit=dev` 0 vulnerabilities; `pip-audit` on the API image: no known vulnerabilities.
+
 ## Pen-test verification matrix (automated regression)
 
 | Control / Attack Class | Endpoint / Module | Verification Test |
@@ -29,6 +44,7 @@ deployment · ❌ open. Every ✅ below points at the control in code or config 
 | SQLi / ClickHouse injection & malformed UUIDs | `/search`, `/fleet/trend`, `/runs/{id}/data`, `/runs/{id}/values` | `test_security_pentest.py::test_sqli_and_malformed_ids_never_leak_errors` |
 | Path traversal & `Content-Disposition` injection | `/programs/{id}/runs`, `/verification.csv`, `/shared/{id}/export.csv` | `test_security_pentest.py::test_path_traversal_and_header_injection_sanitized` |
 | JWT `alg=none` & wrong issuer/audience | `auth.py` | `test_security_pentest.py::test_jwt_algorithm_confusion_and_invalid_tokens_rejected` |
+| Upload size / open-upload cap, abandoned sweep, oversize chunk `413` | `/programs/{id}/uploads`, `/uploads/{id}/chunks/{n}`, `/edge/uploads` | `test_edge.py::test_upload_limits_and_abandoned_sweep` |
 | Cross-org & cross-program IDOR + `Cache-Control: no-store` | `/findings`, `/analyst/sessions/*`, `/me`, `/audit`, `/users`, `/shared`, `/api-keys` | `test_security_pentest.py::test_cross_org_idor_and_cache_control_headers` |
 | Prompt injection & ungrounded LLM citations | `/analyst/ask`, `/analyst/chat`, `analyst_rag.py` | `test_analyst_hardening.py::test_prompt_injection_delimiters_and_grounding_verifier` |
 | Analyst session isolation & rate limit (`429`) | `/analyst/sessions*`, `/analyst/ask` | `test_analyst_hardening.py::test_session_lifecycle_and_strict_user_org_isolation`, `test_analyst_rate_limit` |
@@ -44,17 +60,17 @@ deployment · ❌ open. Every ✅ below points at the control in code or config 
 | V5 Validation | ✅ | Pydantic models on every write; uploads detected by magic bytes; CSV mappings, ICDs, KLV and Ch10 parsed defensively (length checks, checksums, "not decoded" instead of guessing) |
 | V6 Cryptography | ✅ | SHA-256 for integrity; Ed25519 device signatures (`cryptography`); HMAC-SHA256 media links; no home-made crypto |
 | V7 Errors & logging | ✅ | Append-only audit log (Postgres trigger refuses UPDATE/DELETE, re-proven by the restore drill); who/what/when/IP; structured JSON request logs; no stack traces to clients |
-| V8 Data protection | ⚠️ | Share Portal: scoped, expiring, revocable, watermarked, every access audited. Encryption at rest is a deployment control: MinIO SSE-KMS + encrypted volumes (LUKS / cloud KMS) — required in the install checklist |
-| V9 Communication | ⚠️ | HSTS (fix 3); Helm ingress terminates TLS with site PKI. The single-node compose ships plain HTTP for the lab; production must sit behind TLS (install checklist) |
+| V8 Data protection | ✅ | Share Portal: scoped, expiring, revocable, watermarked, every access audited. Raw files encrypted by MinIO SSE (AES-256, site key; default bucket encryption set by the API); the offline installer refuses a Docker root that is not on LUKS / dm-crypt |
+| V9 Communication | ✅ | Single-node install serves TLS 1.2/1.3 only for app, API, WebSockets and sign-in on one origin (self-signed on first start, replaced by the site certificate); `TLS_REDIRECT=1` redirects HTTP and sends HSTS. Helm: TLS at the ingress |
 | V10 Malicious code | ✅ | Locked dependencies (`package-lock.json`, `Cargo.lock`); no CDN or runtime downloads; scans clean (fix 5) |
 | V11 Business logic | ✅ | Rate limit (fix 2); idempotent ingest (same bytes → same run); resumable uploads verify every chunk and the whole file |
-| V12 Files | ✅ | Raw files never executed or served inline from user-controlled names; object keys sanitised; video served via short-lived signed links with fixed content types |
+| V12 Files | ✅ | Raw files never executed or served inline from user-controlled names; object keys sanitised; video served via short-lived signed links with fixed content types; upload size, chunk size and open uploads bounded (fixes 14, 15) |
 | V13 API | ✅ | Everything authenticated (only `/health*`, `/media/{signed}`, signed `/edge/*`); edge requests signed + ±5 min replay window; metrics not exposed through the proxy |
 | V14 Configuration | ✅ | Secrets only from env / Kubernetes secrets; `server_tokens off`; CSP, X-Frame-Options DENY, nosniff, Referrer-Policy, Permissions-Policy; containers non-root, read-only root FS, all capabilities dropped (Helm) |
 
 ## Open items (tracked, not hidden)
 
-- **CSP origins** are templated for `localhost` in the lab image; production builds must set the site hostname (Helm ingress host).
-- **Web pod** runs the nginx master as root to bind :80 (capabilities limited to bind + setuid/gid); move to an unprivileged nginx base listening on 8080.
+- ~~CSP origins templated for `localhost`~~: fixed, sign-in is on the same origin and the CSP is `'self'` only.
+- ~~Web pod runs the nginx master as root~~: fixed (finding 16).
 - **Pen test**: automated pen-test & ASVS regression suite (`api/tests/test_security_pentest.py`) and AI security eval suite (`api/tests/test_analyst_hardening.py`) pass on every run; an external CERT-In empanelled pen test is still required before first production deployment.
-- **Ingest budget at 1 GB**: streaming ingest is memory-bounded — `deploy/bench_1gb.py` pushes the real 4 MB `sample_imu.csv` repeated to 1,074.5 MB (re-stamped time) through it in 41.3 s with 132 MB peak heap (`docs/bench-1gb.json`). That is not a real 1 GB recording and covers the CSV path only; a real 1 GB ULog run is still open.
+- ~~Ingest budget at 1 GB~~: measured on real ULog logs (`deploy/bench_ulog.py`): 1,249 MB in 65.3 s; one 314 MB log in 30.5 s.

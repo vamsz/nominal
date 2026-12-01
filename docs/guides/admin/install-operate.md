@@ -59,10 +59,16 @@ never served without TLS. **Replace it with the site PKI certificate:**
 ```sh
 docker cp site.crt redline-web-1:/etc/nginx/tls/tls.crt   # full chain, PEM
 docker cp site.key redline-web-1:/etc/nginx/tls/tls.key   # PEM, unencrypted
+docker exec -u 0 redline-web-1 chown 101:101 /etc/nginx/tls/tls.crt /etc/nginx/tls/tls.key
 docker restart redline-web-1
 ```
 
-The files live in the `tls` volume and survive upgrades. Protocols are TLS 1.2 and 1.3 only.
+The files live in the `tls` volume and survive upgrades. Protocols are TLS 1.2 and 1.3 only. The web container runs
+as the unprivileged `nginx` user (uid 101), so the key must belong to uid 101.
+
+**Upgrading from a release before 2026-12-01:** the `tls` volume was written by a root-run image. Run once before
+starting the new web container: `docker run --rm -v redline_tls:/t alpine chown -R 101:101 /t`. The web container
+prints this command and stops if it is needed.
 
 If you change `PUBLIC_URL` on an existing install, add the new address to the `redline-web` client's redirect URIs
 and web origins in the Keycloak admin console (new installs pick it up from the realm import).

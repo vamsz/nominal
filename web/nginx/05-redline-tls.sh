@@ -4,6 +4,11 @@
 set -eu
 dir=/etc/nginx/tls
 if [ -s "$dir/tls.crt" ] && [ -s "$dir/tls.key" ]; then
+  if [ ! -r "$dir/tls.key" ]; then  # volume written by an older, root-run image
+    echo "05-redline-tls.sh: $dir/tls.key is not readable by uid $(id -u); run once:" >&2
+    echo "  docker run --rm -v redline_tls:/t alpine chown -R 101:101 /t" >&2
+    exit 1
+  fi
   exit 0
 fi
 host="${TLS_HOSTNAME:-localhost}"

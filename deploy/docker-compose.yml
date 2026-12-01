@@ -149,7 +149,7 @@ services:
       HTTPS_PORT: ${HTTPS_PORT:-3443}
       TLS_HOSTNAME: ${TLS_HOSTNAME:-localhost}  # name in the self-signed certificate
     volumes: [tls:/etc/nginx/tls]
-    ports: ["${HTTP_PORT:-3000}:80", "${HTTPS_PORT:-3443}:443"]
+    ports: ["${HTTP_PORT:-3000}:8080", "${HTTPS_PORT:-3443}:8443"]  # container runs as non-root nginx
     depends_on: [api, keycloak]
 
 volumes:

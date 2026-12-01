@@ -6,10 +6,16 @@ COPY . .
 RUN npm run build
 
 FROM nginx:1.27-alpine
-RUN apk add --no-cache openssl
+# Runs as the unprivileged nginx user (uid 101) on 8080/8443: no root, no capabilities. The entry point renders the
+# config into conf.d and the TLS hook writes /etc/nginx/tls, so those (and the cache) belong to nginx.
+RUN apk add --no-cache openssl \
+ && sed -i -e '/^user /d' -e 's,^pid .*,pid /tmp/nginx.pid;,' /etc/nginx/nginx.conf \
+ && mkdir -p /etc/nginx/tls \
+ && chown -R nginx:nginx /var/cache/nginx /etc/nginx/conf.d /etc/nginx/tls
 ENV TLS_REDIRECT=0 HTTPS_PORT=443 TLS_HOSTNAME=localhost
 COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
 COPY nginx/app.conf /etc/nginx/redline/app.conf
 COPY --chmod=755 nginx/05-redline-tls.sh /docker-entrypoint.d/05-redline-tls.sh
 COPY --from=build /web/dist /usr/share/nginx/html
-EXPOSE 80 443
+USER nginx
+EXPOSE 8080 8443

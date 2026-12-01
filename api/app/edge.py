@@ -11,13 +11,13 @@ import hashlib
 import tempfile
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -30,6 +30,9 @@ from .models import AuditLog, ChunkedUpload, Device, Run
 router = APIRouter()
 SKEW_S = 300
 MAX_CHUNK = 16 * 1024 * 1024
+MAX_UPLOAD = 200 * 1024**3  # one recording; staging holds at most MAX_OPEN of these per user or device
+MAX_OPEN = 10
+STALE = timedelta(days=7)  # open uploads untouched this long are abandoned: chunks deleted
 
 
 def device_id_of(public_key_hex: str) -> str:
@@ -186,7 +189,7 @@ def ping(d: Device = Depends(device), db: Session = Depends(get_db)):
 
 class UploadIn(BaseModel):
     filename: str = Field(min_length=1, max_length=255)
-    size: int = Field(gt=0)
+    size: int = Field(gt=0, le=MAX_UPLOAD)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     chunk_size: int = Field(ge=64 * 1024, le=MAX_CHUNK)
 
@@ -215,6 +218,7 @@ def start_upload(body: UploadIn, request: Request, d: Device = Depends(device), 
         )
     )
     if u is None or u.chunk_size != body.chunk_size or u.size != body.size:
+        _sweep_and_cap(db, ChunkedUpload.device_id == d.id)
         u = ChunkedUpload(
             org_id=d.org_id,
             program_id=d.program_id,
@@ -237,6 +241,19 @@ def _own(db: Session, d: Device, upload_id: uuid.UUID) -> ChunkedUpload:
     if u is None:
         raise HTTPException(404, "upload not found")
     return u
+
+
+def _sweep_and_cap(db: Session, owner) -> None:
+    """Drop abandoned open uploads (and their staged chunks); refuse a new one past MAX_OPEN per owner."""
+    old = db.scalars(select(ChunkedUpload).where(ChunkedUpload.status == "open",
+                                                 ChunkedUpload.updated_at < datetime.now(UTC) - STALE)).all()
+    for u in old:
+        storage.delete_chunks(f"{u.id}/")
+        u.status = "abandoned"
+    if db.scalar(select(func.count()).select_from(ChunkedUpload).where(owner, ChunkedUpload.status == "open")) \
+            >= MAX_OPEN:
+        db.commit()
+        raise HTTPException(429, f"{MAX_OPEN} uploads already open: finish or wait for them first")
 
 
 def _store_chunk(db: Session, u: ChunkedUpload, n: int, data: bytes, sha: str) -> dict:
@@ -312,7 +329,7 @@ def complete(upload_id: uuid.UUID, request: Request, d: Device = Depends(device)
 
 class UserUploadIn(BaseModel):
     filename: str = Field(min_length=1, max_length=255)
-    size: int = Field(gt=0)
+    size: int = Field(gt=0, le=MAX_UPLOAD)
     chunk_size: int = Field(ge=64 * 1024, le=MAX_CHUNK)
     last_modified: int = 0  # with filename + size, identifies "the same file" when the browser resumes
     name: str = Field("", max_length=200)
@@ -339,6 +356,7 @@ def start_user_upload(program_id: uuid.UUID, body: UserUploadIn, c: Ctx = Depend
             u.opts = opts  # latest choices (test points, mapping) win
             db.commit()
             return _up_out(u)
+    _sweep_and_cap(db, ChunkedUpload.user_id == c.user.id)
     u = ChunkedUpload(org_id=c.org.id, program_id=p.id, user_id=c.user.id, filename=body.filename, size=body.size,
                       sha256="", chunk_size=body.chunk_size, received=[], opts=opts)
     db.add(u)
@@ -359,6 +377,8 @@ def _mine(db: Session, c: Ctx, upload_id: uuid.UUID) -> ChunkedUpload:
 @router.put("/uploads/{upload_id}/chunks/{n}")
 async def put_user_chunk(upload_id: uuid.UUID, n: int, request: Request, c: Ctx = Depends(ctx),
                          db: Session = Depends(get_db)):
+    if int(request.headers.get("content-length") or 0) > MAX_CHUNK:  # before reading it into memory
+        raise HTTPException(413, f"a chunk is at most {MAX_CHUNK} bytes")
     u = _mine(db, c, upload_id)
     return _store_chunk(db, u, n, await request.body(), request.headers.get("x-chunk-sha256", ""))
 

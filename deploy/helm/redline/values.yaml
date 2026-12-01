@@ -27,7 +27,8 @@ dataStores:
   clickhouseUrl: http://clickhouse-redline:8123
   minioUrl: http://minio:9000
   redisHost: redis
-  oidcIssuer: https://redline.example.mil/auth/realms/redline   # what browsers see
+  oidcIssuer: https://redline.example.mil/realms/redline   # what browsers see: sign-in is proxied by the web tier
+                                                          # (/realms/redline), so set Keycloak's hostname to the site
   oidcJwksUrl: http://keycloak:8080/realms/redline/protocol/openid-connect/certs
   keycloakUrl: http://keycloak:8080
 
