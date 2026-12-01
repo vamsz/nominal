@@ -152,7 +152,7 @@ export function Import() {
       {!writable.length ? <p className="glass card muted">You need program lead or test engineer rights in a program to import.</p> : (
         <section className={`glass card dropzone big ${drag ? "drag" : ""}`} onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
           <div className="drop-title">Drop files or a folder here</div>
-          <div className="muted small">PX4 ULog · MAVLink tlog · CSV · NMEA 0183 / 2000 / AIS · Sea-Bird .cnv · Triton .xtf · CAN (.log/.blf + .dbc)</div>
+          <div className="muted small">PX4 ULog · MAVLink tlog · CSV · NMEA 0183 / 2000 / AIS · Sea-Bird .cnv · Triton .xtf · ROS 2 bags (.mcap/.db3) · CAN (.log/.blf + .dbc)</div>
           <div className="row" style={{ justifyContent: "center", marginTop: 12 }}>
             <label className="btn small">Choose files<input type="file" multiple hidden onChange={(e) => { take(Array.from(e.target.files ?? [])); e.target.value = ""; }} /></label>
             <label className="btn ghost small">Choose folder<input type="file" multiple hidden {...{ webkitdirectory: "" }} onChange={(e) => { take(Array.from(e.target.files ?? [])); e.target.value = ""; }} /></label>

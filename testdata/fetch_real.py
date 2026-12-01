@@ -53,6 +53,10 @@ Sources (all public):
 Derived only from the real files above (format conversions, no values invented):
   sample_imu.csv            sensor_combined of sample.ulg as CSV (what pyulog's ulog2csv produces)
   kenworth_t660_60s.blf     first 60 s of the real Kenworth capture in Vector BLF
+  nuway_shuttle_120s.{mcap,db3}  first 120 s of a real ROS 2 bag from the nUWAy2 autonomous shuttle bus (2024-09-03,
+                            SBG INS: sensor_msgs/Imu, NavSatFix, nav_msgs/Odometry, custom sbg_driver messages),
+                            xrkong/nuway_rosbag on Hugging Face (MIT); messages copied byte-for-byte into ROS 2 MCAP
+                            and SQLite3 storage so both bag formats are tested
 """
 
 import csv
@@ -171,7 +175,35 @@ def derive_blf(dest: pathlib.Path):
             out.on_message_received(m)
 
 
-DERIVED = {"sample_imu.csv": derive_csv, "kenworth_t660_60s.blf": derive_blf}
+NUWAY = ("https://huggingface.co/datasets/xrkong/nuway_rosbag/resolve/main/rosbag2_2024_09_03-10_05_53_waypoints/"
+         "rosbag2_2024_09_03-10_05_53_0.mcap", "d2036cd12a4d80b895087e5c2efe549acfd946cd3915d0f5bf93bbc1e626cd93")
+
+
+def derive_rosbag(dest: pathlib.Path):
+    """First 120 s of the real 72 MB nUWAy2 shuttle bag, every message's CDR bytes copied untouched."""
+    import shutil
+    import tempfile
+
+    from rosbags.highlevel import AnyReader
+    from rosbags.rosbag2 import StoragePlugin, Writer
+
+    with tempfile.TemporaryDirectory() as d:
+        src = pathlib.Path(d) / "src.mcap"
+        download("nUWAy2 waypoints bag (72 MB)", NUWAY[0], src)
+        if hashlib.sha256(src.read_bytes()).hexdigest() != NUWAY[1]:
+            sys.exit("nUWAy2 bag: SHA-256 mismatch")
+        plugin = StoragePlugin.MCAP if dest.suffix == ".mcap" else StoragePlugin.SQLITE3
+        out = pathlib.Path(d) / "out"
+        with AnyReader([src]) as r, Writer(out, version=9, storage_plugin=plugin) as w:
+            # the bag's own schemas (incl. custom sbg_driver types) → typestore → definitions + hashes in the copy
+            conns = {c.id: w.add_connection(c.topic, c.msgtype, typestore=r.typestore) for c in r.connections}
+            for c, t, raw in r.messages(stop=r.start_time + 120 * 10**9):
+                w.write(conns[c.id], t, raw)
+        shutil.copy(next(out.glob(f"*{dest.suffix}")), dest)
+
+
+DERIVED = {"sample_imu.csv": derive_csv, "kenworth_t660_60s.blf": derive_blf,
+           "nuway_shuttle_120s.mcap": derive_rosbag, "nuway_shuttle_120s.db3": derive_rosbag}
 
 
 def main():

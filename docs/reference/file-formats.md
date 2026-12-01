@@ -18,6 +18,7 @@ bytes where possible, so a misnamed file still imports correctly.
 | RASP motor file | `.eng` | extension | thrust curve and motor data for static fire analysis |
 | Sea-Bird CTD | `.cnv` | header content | conductivity, temperature, depth, salinity and other sensors |
 | Triton sonar | `.xtf` | magic bytes | sonar pings for the waterfall view, navigation |
+| ROS 2 bag | `.mcap`, `.db3` (one file) | MCAP magic; `.db3` by extension | every numeric field of every topic as `<topic>.<field.path>` (custom message types too, read from the bag's own schemas); sensor time from `header.stamp`; quaternions also as roll/pitch/yaw in degrees; SI units per REP 103; `/rosout` and `std_msgs/String` topics as events; GPS topics on the map. Images, point clouds and maps are kept in the raw file but not plotted |
 
 ## Rules that apply to every format
 

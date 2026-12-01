@@ -1,6 +1,17 @@
 # Progress
 
-## Current phase: P0–P12 done; review fixed; capacity measured; offline install rehearsed → next: see 2026-12-01 (3)
+## Current phase: P0–P12 done; ROS 2 bags added; 1 GB ULog re-measured → next: see 2026-12-01 (3)+(4) open items
+
+## 2026-12-02 — ROS 2 bags + 1 GB ULog re-measured
+- **ROS 2 bag import** (`parsers.parse_ros2`, format `ros2`): `.mcap` and `.db3` single files via `rosbags`
+  (new dep, pure Python, Apache-2.0). Every numeric field → `<topic>.<field.path>`, custom message types from the
+  bag's own schemas, `header.stamp` time, quaternion → roll/pitch/yaw, REP 103 units, `/rosout` + String topics as
+  events, GPS on the map; images/point clouds/maps skipped. Real data: nUWAy2 autonomous shuttle (MIT), first 120 s
+  copied byte-for-byte to MCAP + SQLite3 (`testdata/real/nuway_shuttle_120s.*`). Full 72 MB bag: 5.6 M samples in 9.9 s.
+  Through the compiled stack: ready in ~2 s, plot 20 ms. Bug caught: rosbags reads *every* topic when given `[]`.
+- **1 GB ULog re-run** on the compiled build with rollups: 1,249 MB (4 real logs) in **85.1 s** (budget 120 s; was
+  65.3 s before rollups). One 314 MB log: 24.3 s. No single real 1 GB public ULog exists (Flight Review caps ~300 MB).
+- Tests: API 224 passed / 1 skipped (5 new ROS 2 tests).
 
 ## 2026-12-01 (4) — Ship binaries only: compiled API + offline licence
 - API/worker/live image: `app` compiled by Nuitka 4.4.1 into one `.so`, no `.py` of ours in any layer (deps stage

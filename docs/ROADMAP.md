@@ -35,7 +35,7 @@ Status of the original phases lives in `PROGRESS.md`.
 - [x] **Vibration & Hull Health**: structural vibration trends
 - [x] **Maintenance Scheduler**: running hours + next-failure prediction
 - [x] **Weather Overlay**: sea state / current vs vehicle performance
-- [x] **Sonar Viewer** (XTF) · [x] **CTD** (Sea-Bird .cnv) · [x] **NMEA 2000** · [ ] **ROS2 bags**
+- [x] **Sonar Viewer** (XTF) · [x] **CTD** (Sea-Bird .cnv) · [x] **NMEA 2000** · [x] **ROS 2 bags** (.mcap / .db3, any message type incl. custom)
 - [x] **Certification Reports**: compliance PDFs linked to raw data (SHA-256)
 
 ## Design rules (every screen)
@@ -72,4 +72,4 @@ Asset QR labels: scan to link a run to the right vehicle / vessel.
 
 ## Hardening (P11) & AI Hardening (P12)
 - [x] Helm chart (app tier; HA data stores via operators) · [x] offline install bundle · [x] backup + monthly restore drill
-- [x] load test vs budgets · [x] bounded-memory streaming ingest (`deploy/bench_1gb.py`, real CSV repeated to 1 GB) · [ ] real 1 GB ULog run · [x] OWASP ASVS L2/L3 review + automated pen-test suite (`docs/security-review.md`) · [x] P12 Analyst AI hardening (persistent sessions, air-gapped BM25 RAG, prompt-injection defense, grounding verifier) · [ ] external CERT-In pen test
+- [x] load test vs budgets · [x] bounded-memory streaming ingest (`deploy/bench_1gb.py`, real CSV repeated to 1 GB) · [x] real 1 GB ULog run (4 real logs, 1,249 MB in 85.1 s, `deploy/bench_ulog.py`) · [x] OWASP ASVS L2/L3 review + automated pen-test suite (`docs/security-review.md`) · [x] P12 Analyst AI hardening (persistent sessions, air-gapped BM25 RAG, prompt-injection defense, grounding verifier) · [ ] external CERT-In pen test

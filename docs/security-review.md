@@ -107,4 +107,4 @@ Accepted / open:
 - ~~CSP origins templated for `localhost`~~: fixed, sign-in is on the same origin and the CSP is `'self'` only.
 - ~~Web pod runs the nginx master as root~~: fixed (finding 16).
 - **Pen test**: automated pen-test & ASVS regression suite (`api/tests/test_security_pentest.py`) and AI security eval suite (`api/tests/test_analyst_hardening.py`) pass on every run; an external CERT-In empanelled pen test is still required before first production deployment.
-- ~~Ingest budget at 1 GB~~: measured on real ULog logs (`deploy/bench_ulog.py`): 1,249 MB in 65.3 s; one 314 MB log in 30.5 s.
+- ~~Ingest budget at 1 GB~~: measured on real ULog logs (`deploy/bench_ulog.py`): 1,249 MB in 85.1 s; one 314 MB log in 24.3 s (2026-12-02).

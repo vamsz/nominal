@@ -50,4 +50,4 @@ Result: install 65 s, HTTPS + sign-in, real PX4 log imported (2,870 channels), b
 | 16 / 32 / 64 users back to back | | p95 340 / 595 / 1,076 ms; server saturates at about 90 q/s, 0 errors |
 | 16 users during a 1.25 GB import | | p95 516 ms; import 126 s (65 s alone) |
 | Limits written down | | [Performance → Capacity](guides/admin/performance.md#capacity) |
-| Ingest 1 GB ULog | < 2 min on 8 cores | **65.3 s** for 4 real PX4 Flight Review logs together (1,249 MB, 285 M samples, worker capped at 8 CPUs; `deploy/bench_ulog.py`, `docs/bench-ulog-1gb.json`). One 314 MB log alone: 30.5 s, so a single 1 GB file is about 97 s. |
+| Ingest 1 GB ULog | < 2 min on 8 cores | **85.1 s** for 4 real PX4 Flight Review logs together (1,249 MB, 285 M samples, worker capped at 8 CPUs, compiled build with min/max rollups; `deploy/bench_ulog.py`, `docs/bench-ulog-1gb.json`, 2026-12-02). One 314 MB log alone: 24.3 s, so a single 1 GB file is about 78 s. Public PX4 logs cap at ~300 MB, so no single real 1 GB ULog exists to test. | |

@@ -1,9 +1,11 @@
 """File → channels. Each parser yields Channel(name, unit, t_ns int64[], v float64[])."""
 
 import csv
+import dataclasses
 import re
 from collections.abc import Iterator
 from datetime import datetime
+from pathlib import Path
 from typing import NamedTuple
 
 import numpy as np
@@ -19,7 +21,7 @@ class Channel(NamedTuple):
 FORMATS = {".csv": "csv", ".ulg": "ulog", ".tlog": "tlog", ".log": "candump", ".blf": "blf", ".nmea": "nmea",
            ".txt": "nmea", ".mp4": "gopro", ".eng": "rasp",
            ".ch10": "ch10", ".c10": "ch10", ".ts": "mpegts", ".mpg": "mpegts", ".m2ts": "mpegts",
-           ".cnv": "cnv", ".xtf": "xtf", ".n2k": "n2k"}
+           ".cnv": "cnv", ".xtf": "xtf", ".n2k": "n2k", ".mcap": "ros2", ".db3": "ros2"}
 NEEDS_DBC = {"candump", "blf"}
 _UNIT = re.compile(r"^\s*(.*?)\s*[\[(]\s*([^\])]*)\s*[\])]\s*$")  # "alt [m]" or "alt (m)"
 
@@ -30,6 +32,8 @@ def sniff(head: bytes) -> str | None:
     from .maritime_parsers import looks_like_cnv, looks_like_n2k, looks_like_xtf
     from .nmea import looks_like_nmea
 
+    if head.startswith(b"\x89MCAP0\r\n"):  # ROS 2 bag, MCAP storage
+        return "ros2"
     if head.startswith(b"ULog\x01\x12\x35"):
         return "ulog"
     if len(head) > 9 and head[0] == 0 and head[8] in (0xFE, 0xFD):
@@ -90,7 +94,7 @@ def parse(path: str, fmt: str, dbc_path: str | None = None, csv_mapping: dict | 
     from .maritime_parsers import parse_cnv, parse_n2k, parse_xtf
 
     readers = {"csv": parse_csv, "ulog": parse_ulog, "tlog": parse_tlog, "nmea": parse_nmea, "gopro": parse_gopro,
-               "rasp": parse_rasp, "cnv": parse_cnv, "xtf": parse_xtf, "n2k": parse_n2k}
+               "rasp": parse_rasp, "cnv": parse_cnv, "xtf": parse_xtf, "n2k": parse_n2k, "ros2": parse_ros2}
     return readers[fmt](path)
 
 
@@ -418,6 +422,8 @@ def metadata(path: str, fmt: str, csv_mapping: dict | None = None) -> dict:
         return n2k_metadata(path)
     if fmt == "rasp":
         return {"info": _rasp(path)[0], "events": []}
+    if fmt == "ros2":
+        return ros2_metadata(path)
     if fmt == "mpegts":
         from . import klv
 
@@ -489,6 +495,87 @@ def parse_tlog(path: str) -> Iterator[Channel]:
     finally:
         log.close()  # pymavlink keeps the file open otherwise (leaks an fd; blocks temp cleanup on Windows)
     return acc.channels()
+
+
+# ROS 2 bags (.mcap / .db3): every numeric field of every message → "<topic>.<field.path>"
+ROS_BLOBS = {"sensor_msgs/msg/Image", "sensor_msgs/msg/CompressedImage", "sensor_msgs/msg/PointCloud2",
+             "nav_msgs/msg/OccupancyGrid", "map_msgs/msg/OccupancyGridUpdate", "nav2_msgs/msg/Costmap"}  # not signals
+# REP 103: ROS messages carry SI units by convention; the field path says which quantity it is
+ROS_UNITS = (("latitude", "deg"), ("longitude", "deg"), ("altitude", "m"), ("linear_acceleration", "m/s^2"),
+             ("angular_velocity", "rad/s"), ("twist.linear", "m/s"), ("twist.angular", "rad/s"),
+             ("pose.position", "m"), ("velocity", "m/s"), ("temperature", "degC"), ("fluid_pressure", "Pa"),
+             ("voltage", "V"), ("_deg", "deg"))
+_ROS_FIELDS: dict[type, list[str]] = {}
+
+
+def _ros_flat(m, path: str, t_ns: int, acc: "_Acc", quats: set[str]):
+    names = _ROS_FIELDS.get(type(m))
+    if names is None:  # constants are UPPER_CASE by ROS rule; header = frame id + the time we already use
+        names = _ROS_FIELDS[type(m)] = [f.name for f in dataclasses.fields(m)
+                                        if not (f.name.isupper() or f.name.startswith("__") or f.name == "header")]
+    kind = m.__msgtype__
+    if kind in ("builtin_interfaces/msg/Time", "builtin_interfaces/msg/Duration"):
+        acc.add(path, "s", t_ns, m.sec + m.nanosec * 1e-9)
+        return
+    if kind == "geometry_msgs/msg/Quaternion":
+        quats.add(path)
+    for n in names:
+        v, p = getattr(m, n), f"{path}.{n}"
+        if hasattr(v, "__msgtype__"):
+            _ros_flat(v, p, t_ns, acc, quats)
+        elif isinstance(v, np.ndarray):
+            if v.dtype.kind in "biuf" and v.size <= 9:  # 3x3 covariances, small fixed vectors; not 6x6 or blobs
+                for i, x in enumerate(v.tolist()):
+                    acc.add(f"{p}[{i}]", "", t_ns, x)
+        elif isinstance(v, bool | int | float):
+            acc.add(p, next((u for k, u in ROS_UNITS if k in p), ""), t_ns, int(v) if isinstance(v, bool) else v)
+
+
+def parse_ros2(path: str) -> Iterator[Channel]:
+    """ROS 2 bag, MCAP or SQLite3 (single file). Message types come from the bag's own schemas (custom ones too)
+    or the built-in ROS 2 set. Time = header.stamp (sensor time) when the message has one, else the record time.
+    Quaternions also get roll/pitch/yaw in degrees beside the raw x/y/z/w."""
+    from rosbags.highlevel import AnyReader
+
+    acc, quats = _Acc(), set()
+    with AnyReader([Path(path)]) as r:
+        conns = [c for c in r.connections if c.msgtype not in ROS_BLOBS and c.msgtype in r.typestore.fielddefs]
+        for c, t, raw in r.messages(connections=conns) if conns else ():  # [] would mean "every topic"
+            m = r.deserialize(raw, c.msgtype)
+            s = getattr(getattr(m, "header", None), "stamp", None)
+            ts = s.sec * 1_000_000_000 + s.nanosec if s is not None and s.sec > 0 else t
+            _ros_flat(m, c.topic, ts, acc, quats)
+    chans = {c.name: c for c in acc.channels()}
+    yield from chans.values()
+    for q in sorted(quats):
+        parts = [chans.get(f"{q}.{k}") for k in "wxyz"]
+        if all(parts) and len({len(p.v) for p in parts}) == 1:
+            for a, v in zip(("roll", "pitch", "yaw"), _euler_deg(np.column_stack([p.v for p in parts])), strict=True):
+                yield Channel(f"{q}.{a}_deg", "deg", parts[0].t_ns, v)
+
+
+def ros2_metadata(path: str) -> dict:
+    """Bag facts + events: /rosout log lines and std_msgs/String topics (status / error text)."""
+    from rosbags.highlevel import AnyReader
+
+    levels = {10: "DEBUG", 20: "INFO", 30: "WARNING", 40: "ERROR", 50: "CRITICAL"}
+    events, last = [], {}
+    with AnyReader([Path(path)]) as r:
+        text = [c for c in r.connections if c.msgtype in ("rcl_interfaces/msg/Log", "std_msgs/msg/String")]
+        for c, t, raw in r.messages(connections=text) if text else ():  # [] would mean "every topic"
+            m = r.deserialize(raw, c.msgtype)
+            if c.msgtype == "std_msgs/msg/String":
+                if last.get(c.topic) != m.data:  # status topics repeat every cycle: keep the changes
+                    last[c.topic] = m.data
+                    events.append({"t_ns": t, "level": "INFO", "text": f"{c.topic}: {m.data}"[:300]})
+            else:
+                events.append({"t_ns": t, "level": levels.get(m.level, "INFO"), "text": f"[{m.name}] {m.msg}"[:300]})
+            if len(events) >= 500:
+                break
+        info = {"storage": "mcap" if path.endswith(".mcap") else "sqlite3", "topics": str(len(r.connections)),
+                "messages": str(r.message_count), "duration_s": f"{r.duration / 1e9:.1f}"}
+        epoch = r.start_time > 10**17  # Unix-epoch ROS time (not sim time from 0): already UTC
+    return {"info": info, "events": events, **({"utc_offset_ns": 0} if epoch else {})}
 
 
 def parse_can_stream(path: str, dbc_path: str | None, chunk_frames: int = 200_000) -> Iterator[Channel]:

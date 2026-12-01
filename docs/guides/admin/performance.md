@@ -8,8 +8,8 @@ Measured numbers on real data, how they were measured, and how to size a server.
 
 | Measure | Budget | Result | How measured |
 |---|---|---|---|
-| Ingest 1 GB of ULog | < 2 min on 8 cores | **65.3 s** | 4 genuine PX4 Flight Review logs (2-hour flights, 4 airframes), 1,249 MB, 285 M samples, uploaded together; worker limited to 8 CPUs |
-| Ingest one 314 MB ULog | n/a | 30.5 s | Same harness, one file (a single 1 GB file at this rate: about 97 s) |
+| Ingest 1 GB of ULog | < 2 min on 8 cores | **85.1 s** | 4 genuine PX4 Flight Review logs (2-hour flights, 4 airframes), 1,249 MB, 285 M samples, uploaded together; worker limited to 8 CPUs; includes writing the min/max rollups (2026-12-02; was 65.3 s before rollups) |
+| Ingest one 314 MB ULog | n/a | 24.3 s | Same harness, one file (a single 1 GB file at this rate: about 78 s) |
 | Plot query, single user | < 300 ms | p50 39 ms, p95 63 ms | Real 2-hour PX4 flight (47.7 M samples), its 4 densest channels (7.6 M samples), random windows from full run to 0.1 %, 2,000 points |
 | Plot queries, many users at once | p95 < 300 ms | **8 users back to back: p95 208 ms, 70 queries/s**; server peaks at about 90 queries/s | See [Capacity](#capacity) |
 | File to first plot | < 30 s | Seconds for typical flight logs (a 4 MB log parses in about 1.5 s) | Import page |
