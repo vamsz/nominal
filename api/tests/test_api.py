@@ -8,7 +8,7 @@ from app.db import engine
 
 def test_health(client):
     assert client.get("/health").json() == {"status": "ok"}
-    assert client.get("/health/ready").json() == {"status": "ready"}
+    assert client.get("/health/ready").json() == {"status": "ready", "licence": None}  # source build: not licensed
 
 
 def test_auth_rejects_missing_bad_and_expired_tokens(client, org):

@@ -77,6 +77,7 @@ fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 bundle=${1:-$root/dist/redline-rehearsal}
 [ -f "$bundle/install.sh" ] || python "$root/deploy/bundle.py" "$bundle"
+[ -f "$bundle/redline.lic" ] || python "$root/deploy/licence.py" issue "Offline rehearsal" 2 50 > "$bundle/redline.lic"
 echo "== building the clean box image (Docker-in-Docker + cryptsetup; this step uses the network, the box does not)"
 docker build -q -t redline-rehearsal-box - <<'EOF'
 FROM docker:27-dind

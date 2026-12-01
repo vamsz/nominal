@@ -1,6 +1,6 @@
 """Live agent: runs the feeds REDline listens for or pulls (MAVLink UDP, OpenSky ADS-B, replay).
 
-Run: python -m app.liveagent   (one per site; HTTP-push feeds go straight through the API, not through here)
+Run: python -c "from app.liveagent import main; main()"   (one per site; HTTP-push feeds go via the API)
 Every live run in Postgres with one of these source kinds gets a thread; stopping the run (API) stops the thread.
 Each thread buffers samples and hands them to live.push every FLUSH_S → ClickHouse, redlines, WebSocket fan-out.
 """

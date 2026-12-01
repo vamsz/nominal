@@ -14,7 +14,7 @@ ingress:
 
 # Secrets are never in values: create them once (kubectl create secret generic redline-secrets --from-env-file=.env)
 existingSecret: redline-secrets  # keys: DATABASE_URL, CLICKHOUSE_PASSWORD, MINIO_ROOT_USER, MINIO_ROOT_PASSWORD,
-                                 #       KEYCLOAK_API_CLIENT_SECRET
+                                 #       KEYCLOAK_API_CLIENT_SECRET, REDLINE_LICENSE (the signed redline.lic)
 
 dataStores:
   # PostgreSQL 16 HA: CloudNativePG Cluster, 3 instances, 1 synchronous replica (RPO 0), backups to MinIO.

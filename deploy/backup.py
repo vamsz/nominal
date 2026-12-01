@@ -43,6 +43,7 @@ def ch_q(container: str, q: str, password: str, out=None) -> str:
 
 
 def api_run(net: str, vol: pathlib.Path, env: dict, *args: str) -> dict:
+    env = env | {"REDLINE_LICENSE": ENV.get("REDLINE_LICENSE", "")}  # release image refuses to start without it
     e = sum((["-e", f"{k}={v}"] for k, v in env.items()), [])
     # as the caller's uid on Linux: the image's own user cannot write a backup folder the operator owns
     me = ["--user", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []

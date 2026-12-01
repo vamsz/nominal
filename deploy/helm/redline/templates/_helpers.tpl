@@ -14,7 +14,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 - { name: CLASSIFICATION, value: {{ .Values.classification | quote }} }
 - { name: LLM_URL, value: {{ .Values.llm.url | quote }} }
 - { name: LLM_MODEL, value: {{ .Values.llm.model | quote }} }
-{{- range $k := list "DATABASE_URL" "CLICKHOUSE_PASSWORD" "MINIO_ROOT_USER" "MINIO_ROOT_PASSWORD" "KEYCLOAK_API_CLIENT_SECRET" }}
+{{- range $k := list "DATABASE_URL" "CLICKHOUSE_PASSWORD" "MINIO_ROOT_USER" "MINIO_ROOT_PASSWORD" "KEYCLOAK_API_CLIENT_SECRET" "REDLINE_LICENSE" }}
 - name: {{ $k }}
   valueFrom: { secretKeyRef: { name: {{ $.Values.existingSecret }}, key: {{ $k }} } }
 {{- end }}

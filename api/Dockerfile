@@ -1,12 +1,30 @@
-FROM python:3.12-slim
+# Release image: the `app` package ships as ONE native extension compiled by Nuitka. No .py source of ours is in
+# any layer (the deps stage never sees app/), and the last RUN fails the build if a .py file slips in.
+FROM python:3.12-slim AS deps
 # ffmpeg: STANAG 4609 transport streams are remuxed (stream copy, no re-encode) to MP4 so browsers can play them
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY pyproject.toml .
+RUN python -c "import tomllib;print('\n'.join(tomllib.load(open('pyproject.toml','rb'))['project']['dependencies']))" > req.txt \
+ && pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir -r req.txt && rm req.txt && useradd -r app
+
+FROM deps AS compile
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && pip install --no-cache-dir nuitka==4.4.1
 COPY app app
-RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir . && useradd -r app  # pip: base-image CVEs
+RUN python -m nuitka --module app --include-package=app --output-dir=/out --remove-output --no-pyi-file --lto=no \
+ && rm -rf app
 COPY alembic.ini .
 COPY migrations migrations
+# migrations ship as bytecode only (alembic.ini: sourceless = true)
+RUN python -m compileall -q -b migrations && find migrations -name '*.py' -delete && rm -rf migrations/__pycache__ \
+    migrations/versions/__pycache__
+
+FROM deps
+COPY --from=compile /out/ /app/
+COPY --from=compile /app/alembic.ini /app/alembic.ini
+COPY --from=compile /app/migrations /app/migrations
+RUN ls /app/app.*.so && test -z "$(find / -xdev -path /proc -prune -o \( -path '*/app/*.py' -o -path '/app/*.py' \) -print)"
+ENV PYTHONPATH=/app
 USER app
 EXPOSE 8000
 CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${API_WORKERS:-4} --proxy-headers --forwarded-allow-ips '*' --root-path /api"]

@@ -2,6 +2,18 @@
 
 ## Current phase: P0–P12 done; review fixed; capacity measured; offline install rehearsed → next: see 2026-12-01 (3)
 
+## 2026-12-01 (4) — Ship binaries only: compiled API + offline licence
+- API/worker/live image: `app` compiled by Nuitka 4.4.1 into one `.so`, no `.py` of ours in any layer (deps stage
+  never sees `app/`; final `RUN` fails the build if one slips in). Migrations as `.pyc` (`sourceless = true`).
+  Build ~2.5 min. `python -m app.x` does not work on compiled modules → live/backup use `python -c "from ... import"`.
+- Licence (`app/licence.py`, `deploy/licence.py`): EdDSA-signed JWT (customer, exp, max_users) in `REDLINE_LICENSE`;
+  enforced only in the compiled build (`__compiled__`). No/invalid licence → won't start; expired → 402 (health
+  stays up); invites over the limit → 402. install.sh installs `redline.lic`; Helm takes it from the secret.
+- Verified: compiled stack up, `deploy/smoke.py` passes (sign-in, CSV/ULog/BLF ingest, plots < 75 ms).
+  Tests: API 219 passed / 1 skipped (10 new licence tests).
+- Vendor signing key: `~/.redline/licence_signing_key.pem` on the build machine only. **Back it up offline.**
+- Next: re-run the offline rehearsal with the compiled bundle; packaging choice (Linux `.run` / Windows WSL2 `.exe` / OVA).
+
 ## 2026-12-01 (3) — the 7 follow-ups
 - Done + pushed: stale share comment (14), CI actions on Node 24, ingest 1 GB in 65 s (8: ULog read once,
   overlapped inserts), duration limits below/outside + gaps end a stretch (11), ASVS L2 re-review (master realm

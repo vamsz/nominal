@@ -94,6 +94,7 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql+psycopg://redline:${POSTGRES_PASSWORD}@postgres:5432/redline
+      REDLINE_LICENSE: ${REDLINE_LICENSE:-}  # signed licence (release images refuse to start without it)
       OIDC_ISSUER: ${PUBLIC_URL:-http://localhost:3000}/realms/redline
       OIDC_JWKS_URL: http://keycloak:8080/realms/redline/protocol/openid-connect/certs
       OIDC_AUDIENCE: redline-api
@@ -127,6 +128,7 @@ services:
     command: ["arq", "app.worker.WorkerSettings"]
     environment:
       DATABASE_URL: postgresql+psycopg://redline:${POSTGRES_PASSWORD}@postgres:5432/redline
+      REDLINE_LICENSE: ${REDLINE_LICENSE:-}  # signed licence (release images refuse to start without it)
       CLICKHOUSE_URL: http://clickhouse:8123
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
       MINIO_URL: http://minio:9000
@@ -141,9 +143,10 @@ services:
   live:  # live feeds REDline listens for / pulls: MAVLink UDP, OpenSky ADS-B, replays (HTTP push goes via api)
     build: ../api
     restart: unless-stopped
-    command: ["python", "-m", "app.liveagent"]
+    command: ["python", "-c", "from app.liveagent import main; main()"]  # release build is compiled: no python -m
     environment:
       DATABASE_URL: postgresql+psycopg://redline:${POSTGRES_PASSWORD}@postgres:5432/redline
+      REDLINE_LICENSE: ${REDLINE_LICENSE:-}  # signed licence (release images refuse to start without it)
       CLICKHOUSE_URL: http://clickhouse:8123
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
       REDIS_HOST: redis

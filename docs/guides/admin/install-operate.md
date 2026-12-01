@@ -35,7 +35,8 @@ The installer:
    [Encryption at rest](#encryption-at-rest); `REDLINE_ALLOW_UNENCRYPTED=1` for a lab box with no controlled data);
 3. loads the images;
 4. on first install, generates every secret, the MinIO encryption key, and TLS settings for this host into `.env`;
-5. starts the stack and waits until the API is ready **and** sign-in (Keycloak) answers, then prints the HTTPS
+5. installs the licence from `redline.lic` next to `install.sh` (see [Licence](#licence)); it stops if there is none;
+6. starts the stack and waits until the API is ready **and** sign-in (Keycloak) answers, then prints the HTTPS
    address. If that takes more than 5 minutes it prints container states and the last Keycloak and API log lines.
 
 Nothing is downloaded at install time or at runtime: no CDN, no telemetry, no update checks. Every service restarts
@@ -50,6 +51,27 @@ no network at all (`--network none`) and its Docker root on a LUKS2 volume. It t
 - no image was pulled.
 
 The run on 2026-12-01 passed: install took about 65 s, 10 images, 0 pulls.
+
+## Licence
+
+REDline ships as compiled binaries: the API, worker and live images hold one native module (`app.*.so`, compiled
+with Nuitka), the web app is a minified build, and the edge agent is a Rust binary. No source code is in the bundle,
+and the API image build fails if a `.py` file of ours ends up in it. Migrations ship as bytecode only.
+
+The compiled services refuse to start without a valid licence: a signed file (`redline.lic`) holding the customer
+name, an expiry date and a user limit. It is checked offline against a public key built into the binary, so it
+needs no network. When it expires, the API answers 402 and stores nothing new. Health checks still answer, and no
+data is touched. Inviting users beyond the limit also answers 402. `GET /api/health/ready` shows the licence.
+
+Vendor side only (the signing key stays on the vendor's machine; back it up offline):
+
+```sh
+python deploy/licence.py keygen                       # once; prints the public key to build into api/app/licence.py
+python deploy/licence.py issue "Customer name" 365 50 > redline.lic   # days, max users
+```
+
+To renew, put the new `redline.lic` next to `install.sh` and run `sh install.sh` again (it keeps `.env` and the data).
+On Kubernetes, set the `REDLINE_LICENSE` key in the `redline-secrets` secret.
 
 ## TLS
 

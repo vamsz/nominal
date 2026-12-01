@@ -3,8 +3,8 @@ with SHA-256 sums, so the target machine needs Docker and nothing from the inter
 
     python deploy/bundle.py [OUT_DIR] [--images a,b] [--dry-run]
 
-Carry OUT_DIR on approved media; on the target: `sh install.sh` (verifies every file, loads images, generates
-secrets on first install, starts the stack)."""
+Carry OUT_DIR plus the customer's redline.lic (deploy/licence.py issue) on approved media; on the target:
+`sh install.sh` (verifies every file, loads images, generates secrets on first install, installs licence, starts)."""
 
 import hashlib
 import json
@@ -61,6 +61,13 @@ DEV_ORIGIN_VITE=https://$host:3443
 EOF
   echo "   MINIO_KMS_SECRET_KEY encrypts every raw file: back up .env separately from the data, or the files are lost"
   chmod 600 .env
+fi
+if [ -f redline.lic ]; then
+  { grep -v '^REDLINE_LICENSE=' .env || true; echo "REDLINE_LICENSE=$(tr -d ' \r\n' < redline.lic)"; } > .env.new
+  chmod 600 .env.new && mv .env.new .env
+  echo "== licence installed from redline.lic"
+elif ! grep -q '^REDLINE_LICENSE=.' .env; then
+  echo "no licence: copy the redline.lic your vendor gave you next to install.sh, then re-run" >&2; exit 1
 fi
 echo "== starting"
 docker compose -p redline -f docker-compose.yml up -d --no-build

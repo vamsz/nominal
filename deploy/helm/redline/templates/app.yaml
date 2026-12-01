@@ -50,7 +50,7 @@ spec:
           {{- else if eq $svc "worker" }}
           command: ["arq", "app.worker.WorkerSettings"]
           {{- else }}
-          command: ["python", "-m", "app.liveagent"]
+          command: ["python", "-c", "from app.liveagent import main; main()"]  # release build is compiled: no python -m
           ports:
             {{- range $p := until 10 }}
             - { name: mav-{{ $p }}, containerPort: {{ add 14550 $p }}, protocol: UDP }

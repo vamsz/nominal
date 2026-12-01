@@ -1,8 +1,10 @@
 """Backup helpers that run inside the API image (it already has the MinIO / ClickHouse / Postgres clients):
 
-    python -m app.backup objects-dump DIR      raw bucket → DIR/objects/<key> + DIR/objects.json
-    python -m app.backup objects-restore DIR   DIR → a (fresh) raw bucket, object lock on, sha256 metadata kept
-    python -m app.backup verify DIR            restored stack vs the backup manifest — the restore drill's proof
+    python -c "from app.backup import cli; cli()" CMD DIR    (the release build is compiled: no python -m)
+
+    objects-dump DIR      raw bucket → DIR/objects/<key> + DIR/objects.json
+    objects-restore DIR   DIR → a (fresh) raw bucket, object lock on, sha256 metadata kept
+    verify DIR            restored stack vs the backup manifest — the restore drill's proof
 
 verify recomputes the SHA-256 of every restored raw file and compares it with the run's recorded hash (the integrity
 promise: raw data is immutable and provable), checks every run's sample count in ClickHouse, the audit log row count,
@@ -111,7 +113,7 @@ def verify(src: pathlib.Path) -> dict:
     return {"passed": all(c["passed"] for c in checks), "checks": checks}
 
 
-if __name__ == "__main__":
+def cli():
     cmd, d = sys.argv[1], pathlib.Path(sys.argv[2])
     fn = {"objects-dump": objects_dump, "objects-restore": objects_restore, "verify": verify}[cmd]
     print(json.dumps(fn(d), default=str))

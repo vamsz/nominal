@@ -20,7 +20,7 @@ from sqlalchemy import String, cast, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import ingest, keycloak, pipeline, security, storage, worker
+from . import ingest, keycloak, licence, pipeline, security, storage, worker
 from .access import _can_write, _deny_external, _deny_external_org, _program, _readable_programs, _run, _run_out
 from .auth import Ctx, ctx
 from .db import get_db
@@ -69,6 +69,14 @@ async def access_log(request: Request, call_next):
                              "ip": request.client.host if request.client else ""}))
 
 
+@app.middleware("http")
+async def licence_gate(request: Request, call_next):
+    """An expired licence stops the product (health stays up so operators see why); data is never touched."""
+    if licence.expired(licence.CLAIMS) and not request.url.path.startswith("/health"):
+        return JSONResponse(status_code=402, content={"detail": "REDline licence expired: contact your vendor"})
+    return await call_next(request)
+
+
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     """Never leak stack traces, SQL, or ClickHouse internals to API clients."""
@@ -109,7 +117,9 @@ def health():
 @app.get("/health/ready")
 def ready(db: Session = Depends(get_db)):
     db.execute(text("select 1"))
-    return {"status": "ready"}
+    lic = licence.CLAIMS
+    return {"status": "ready", "licence": lic and {"customer": lic["sub"], "expires": lic["exp"],
+                                                   "max_users": lic.get("max_users"), "expired": licence.expired(lic)}}
 
 
 def _probe(name: str, target: str, check) -> dict:
@@ -188,6 +198,9 @@ def list_users(c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
 def invite_user(body: InviteIn, c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
     c.require("org_admin")
     email = body.email.lower()
+    cap = (licence.CLAIMS or {}).get("max_users")
+    if cap is not None and db.scalar(select(func.count(User.id))) >= cap:
+        raise HTTPException(402, f"licence allows {cap} users: contact your vendor for more")
     try:
         kc_id, temp_pw = keycloak.invite(email, body.first_name, body.last_name, body.role, c.org.slug)
     except keycloak.Conflict:
