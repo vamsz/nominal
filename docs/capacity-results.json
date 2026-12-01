@@ -1,0 +1,75 @@
+{
+  "when": "2026-12-01T17:35:55+0530",
+  "host": "Windows-11-10.0.26300-SP0",
+  "cpus": 32,
+  "budget_ms": 300,
+  "plot_run_samples": 47713613,
+  "densest_4_channels_samples": 7570356,
+  "seconds_per_step": 20,
+  "ramp": [
+    {
+      "users": 8,
+      "queries": 1400,
+      "qps": 69.6,
+      "p50_ms": 101.7,
+      "p95_ms": 207.8,
+      "p99_ms": 281.4,
+      "max_ms": 932.4,
+      "rate_limited": 0,
+      "errors": 0,
+      "within_budget": true
+    },
+    {
+      "users": 16,
+      "queries": 1771,
+      "qps": 87.6,
+      "p50_ms": 165.3,
+      "p95_ms": 340.4,
+      "p99_ms": 456.8,
+      "max_ms": 1254.5,
+      "rate_limited": 0,
+      "errors": 0,
+      "within_budget": false
+    },
+    {
+      "users": 32,
+      "queries": 1961,
+      "qps": 96.4,
+      "p50_ms": 301.0,
+      "p95_ms": 595.0,
+      "p99_ms": 752.3,
+      "max_ms": 3180.6,
+      "rate_limited": 0,
+      "errors": 0,
+      "within_budget": false
+    },
+    {
+      "users": 64,
+      "queries": 1830,
+      "qps": 88.6,
+      "p50_ms": 689.4,
+      "p95_ms": 1075.7,
+      "p99_ms": 1469.9,
+      "max_ms": 2412.7,
+      "rate_limited": 0,
+      "errors": 0,
+      "within_budget": false
+    }
+  ],
+  "max_users_within_budget": 8,
+  "mixed": {
+    "users": 16,
+    "queries": 1734,
+    "qps": 56.8,
+    "p50_ms": 252.0,
+    "p95_ms": 515.7,
+    "p99_ms": 641.8,
+    "max_ms": 1813.6,
+    "rate_limited": 0,
+    "errors": 0,
+    "within_budget": false,
+    "import_mb": 1249,
+    "import_uploaded_s": 10.9,
+    "import_wall_s": 126.4
+  }
+}

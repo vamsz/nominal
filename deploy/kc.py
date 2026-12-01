@@ -1,9 +1,9 @@
 """Shared by smoke / loadtest / restore drill: real browser-style PKCE login against Keycloak + API calls through
 the web proxy (exactly the path a user takes; no test-only backdoor)."""
-import base64, hashlib, html, http.cookiejar, json, re, secrets, sys, urllib.parse, urllib.request
+import base64, hashlib, html, http.cookiejar, json, os, re, secrets, sys, urllib.parse, urllib.request
 
-KC = "http://localhost:8080/realms/redline/protocol/openid-connect"
-APP = "http://localhost:3000"
+APP = os.environ.get("REDLINE_URL", "http://localhost:3000")  # https://site:3443 for a TLS install (SSL_CERT_FILE)
+KC = APP + "/realms/redline/protocol/openid-connect"  # sign-in is served on the app origin
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

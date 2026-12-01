@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
+import numpy as np
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field, StringConstraints
@@ -440,9 +441,10 @@ def run_data(run_id: uuid.UUID, channels: str, t0: float | None = None, t1: floa
     a = r.t_start_ns + int((t0 or 0) * 1e9)
     b = r.t_start_ns + int(t1 * 1e9) if t1 is not None else r.t_end_ns
     data = storage.downsample(r.id, ids, a, max(b, a + 1), max_points)
-    return {"t0": (a - r.t_start_ns) / 1e9, "t1": (b - r.t_start_ns) / 1e9,
-            "channels": {k: {"t": [(t - r.t_start_ns) / 1e9 for t in d["t_ns"]], "min": d["min"], "max": d["max"]}
-                         for k, d in data.items()}}
+    # JSONResponse directly: plain floats only, so FastAPI's per-element encoder (~10 ms per plot) is not needed
+    return JSONResponse({"t0": (a - r.t_start_ns) / 1e9, "t1": (b - r.t_start_ns) / 1e9, "channels": {
+        k: {"t": ((np.asarray(d["t_ns"], dtype=np.int64) - r.t_start_ns) / 1e9).tolist(), "min": d["min"],
+            "max": d["max"]} for k, d in data.items()}})
 
 
 # ---------- connected data: assets, run metadata, home, search, fleet ----------

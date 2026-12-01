@@ -34,7 +34,7 @@ dataStores:
 
 api:
   replicas: 2
-  workers: 4               # uvicorn processes per pod (load test: p95 243 ms at 16 concurrent users with 4)
+  workers: 8               # uvicorn processes per pod (docs/guides/admin/performance.md#capacity)
   autoscale: { min: 2, max: 8, cpu: 70 }
   resources: { requests: { cpu: "1", memory: 1Gi }, limits: { cpu: "4", memory: 4Gi } }
 worker:

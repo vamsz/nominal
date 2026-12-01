@@ -10,19 +10,51 @@ Measured numbers on real data, how they were measured, and how to size a server.
 |---|---|---|---|
 | Ingest 1 GB of ULog | < 2 min on 8 cores | **65.3 s** | 4 genuine PX4 Flight Review logs (2-hour flights, 4 airframes), 1,249 MB, 285 M samples, uploaded together; worker limited to 8 CPUs |
 | Ingest one 314 MB ULog | n/a | 30.5 s | Same harness, one file (a single 1 GB file at this rate: about 97 s) |
-| Plot query at any zoom, 16 concurrent users | < 300 ms | **p95 201 ms**, p99 263 ms, 161 queries/s, 0 errors | Real Pixhawk 6X flight, random windows from full run to 0.1 % |
-| Plot query, single user | < 300 ms | p95 50 ms | Same |
+| Plot query, single user | < 300 ms | p50 39 ms, p95 63 ms | Real 2-hour PX4 flight (47.7 M samples), its 4 densest channels (7.6 M samples), random windows from full run to 0.1 %, 2,000 points |
+| Plot queries, many users at once | p95 < 300 ms | **8 users back to back: p95 208 ms, 70 queries/s**; server peaks at about 90 queries/s | See [Capacity](#capacity) |
 | File to first plot | < 30 s | Seconds for typical flight logs (a 4 MB log parses in about 1.5 s) | Import page |
 | Backup / restore drill | n/a | 55 s / 79 s for 1.5 GB raw and 185 M samples | `deploy/backup.py` |
 
-Results are stored with the code: `docs/bench-ulog-1gb.json`, `docs/loadtest-results.json`, `docs/restore-drill.json`.
+Results are stored with the code: `docs/bench-ulog-1gb.json`, `docs/capacity-results.json`, `docs/restore-drill.json`.
 
 ## Reproduce
 
 ```sh
 python deploy/bench_ulog.py   # downloads the 4 logs once (SHA-256 pinned), then measures
-python deploy/loadtest.py     # plot query latency under concurrency
+python deploy/capacity.py     # users ramp 8/16/32/64 + plotting during a 1.25 GB import
 ```
+
+## Capacity
+
+Measured 2026-12-01 with `deploy/capacity.py` on one Docker host (32 CPUs, 12 GB RAM, whole stack on it). Each
+simulated user sends plot queries **back to back with no pause**, which is far harsher than a person zooming and
+reading a chart. The load runs inside the stack network, so the client is not the limit.
+
+| Users (back to back) | Queries/s | p50 | p95 | p99 | Errors |
+|---|---|---|---|---|---|
+| 8 | 70 | 102 ms | **208 ms** | 281 ms | 0 |
+| 16 | 88 | 165 ms | 340 ms | 457 ms | 0 |
+| 32 | 96 | 301 ms | 595 ms | 752 ms | 0 |
+| 64 | 89 | 689 ms | 1,076 ms | 1,470 ms | 0 |
+| 16 while 1.25 GB of logs import | 57 | 252 ms | 516 ms | 642 ms | 0 |
+
+What this means:
+
+- **The limit is total queries per second, not users.** The server answers about 90 plot queries/s. Beyond about
+  70 queries/s, queries queue and p95 passes 300 ms. Nothing fails: it slows down.
+- **People are not back-to-back load.** An engineer who zooms or pans every 2 seconds makes about 0.5 queries/s per
+  chart panel. 70 queries/s is therefore around 30 people actively zooming 4-channel panels at the same moment, and many
+  more signed in.
+- **Imports compete with plots.** During a 1.25 GB import, plot latency roughly doubles, and the import took 126 s
+  instead of 65 s. On a shared server, schedule bulk imports outside test reviews, or give the worker its own CPU
+  limit (`deploy.resources.limits.cpus`).
+- **Zoomed-out views are cheap.** ClickHouse keeps per-second and per-100-second min/max summaries (`samples_minmax`,
+  filled automatically on insert), so a whole-flight view reads summaries, not millions of samples. Windows shorter
+  than about 2,000 seconds read raw samples (at most a few hundred thousand rows). The summaries cost about 30 % extra
+  disk (3.9 GiB next to 13 GiB of samples).
+- **To carry more:** more CPU cores for ClickHouse (query cost is CPU), or ClickHouse replicas behind the API in the
+  Helm deployment. `API_WORKERS` (default 8) sets API processes; raising it alone does not help once ClickHouse is
+  busy.
 
 ## How ingest scales
 

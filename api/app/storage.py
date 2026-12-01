@@ -51,7 +51,47 @@ def ch():
                    run_id UUID, channel_id UUID, t DateTime64(9) CODEC({T_CODEC}), v Float64 CODEC({V_CODEC})
                  ) ENGINE = MergeTree ORDER BY (run_id, channel_id, t)""")
     _ensure_codecs(c)
+    _ensure_rollup(c)
     return c
+
+
+# Min/max rollup: a zoomed-out plot reads pre-aggregated buckets instead of scanning every sample. Filled on insert by
+# materialized views (one per level); min/max states merge exactly, so the envelope is the same as from raw samples.
+# Measured on a real 47 M-sample PX4 run: full-run plots of the 4 densest channels read 7.5 M rows without it.
+ROLLUP_NS = (1_000_000_000, 100_000_000_000)  # 1 s, 100 s: at most one row per channel-second (a finer level
+# would store about one row per sample for the many channels logged at <= 100 Hz)
+
+
+def _ensure_rollup(c):
+    c.command("""CREATE TABLE IF NOT EXISTS samples_minmax (
+                   run_id UUID, channel_id UUID, level UInt8, k Int64,
+                   t AggregateFunction(min, Int64), lo AggregateFunction(min, Float64),
+                   hi AggregateFunction(max, Float64)
+                 ) ENGINE = AggregatingMergeTree ORDER BY (run_id, channel_id, level, k)""")
+    for i, ns in enumerate(ROLLUP_NS):
+        c.command(f"CREATE MATERIALIZED VIEW IF NOT EXISTS samples_minmax_{i} TO samples_minmax AS "
+                  f"{_rollup_select(i, ns, '')}")
+
+
+def _rollup_select(level: int, ns: int, where: str) -> str:
+    return (f"SELECT run_id, channel_id, toUInt8({level}) AS level, intDiv(ts, {ns}) AS k, "
+            "minState(ts) AS t, minState(v) AS lo, maxState(v) AS hi "
+            f"FROM (SELECT run_id, channel_id, toUnixTimestamp64Nano(t) AS ts, v FROM samples {where}) "
+            "GROUP BY run_id, channel_id, k")
+
+
+def unrolled_runs() -> list[uuid.UUID]:
+    """Runs with samples but no rollup (stored before it existed, or restored from a backup)."""
+    return [r[0] for r in ch().query("SELECT DISTINCT run_id FROM samples WHERE run_id NOT IN "
+                                     "(SELECT DISTINCT run_id FROM samples_minmax)").result_rows]
+
+
+def build_rollup(run_id: uuid.UUID):
+    """Fill one run's rollup from its samples. Safe to repeat: min/max states merge to the same result."""
+    for i, ns in enumerate(ROLLUP_NS):
+        ch().command(f"INSERT INTO samples_minmax {_rollup_select(i, ns, 'WHERE run_id = {r:UUID}')}",
+                     parameters={"r": run_id},  # background: leave cores and memory to users
+                     settings={"max_threads": 2, "max_bytes_before_external_group_by": 1_000_000_000})
 
 
 # Time-series codecs: timestamps are near-regular (DoubleDelta), values change slowly (Gorilla). Measured on a real
@@ -77,7 +117,8 @@ def get_raw(key: str, path: str):
 
 
 def delete_run_samples(run_id: uuid.UUID):
-    ch().command("DELETE FROM samples WHERE run_id = {r:UUID}", parameters={"r": run_id})
+    for table in ("samples", "samples_minmax"):
+        ch().command(f"DELETE FROM {table} WHERE run_id = {{r:UUID}}", parameters={"r": run_id})
 
 
 def insert_samples(run_id: uuid.UUID, channel_id: uuid.UUID, t_ns: np.ndarray, v: np.ndarray):
@@ -141,28 +182,63 @@ def fetch_channel(run_id: uuid.UUID, channel_id: uuid.UUID) -> tuple[np.ndarray,
 
 def delete_channel_samples(run_id: uuid.UUID, channel_ids: list[uuid.UUID]):
     if channel_ids:
-        ch().command("DELETE FROM samples WHERE run_id = {r:UUID} AND channel_id IN {c:Array(UUID)}",
-                     parameters={"r": run_id, "c": channel_ids})
+        for table in ("samples", "samples_minmax"):
+            ch().command(f"DELETE FROM {table} WHERE run_id = {{r:UUID}} AND channel_id IN {{c:Array(UUID)}}",
+                         parameters={"r": run_id, "c": channel_ids})
 
 
 def downsample(run_id: uuid.UUID, channel_ids: list[uuid.UUID], t0_ns: int, t1_ns: int, max_points: int) -> dict:
-    """Min/max per time bucket → at most ~max_points buckets per channel, any zoom level."""
+    """Min/max per time bucket → at most ~max_points buckets per channel, any zoom level.
+
+    Zoomed out, buckets come from the coarsest rollup level finer than the bucket (bucket edges shift by less than
+    one bucket; min/max are exact). Channels without rollup rows, and zoomed-in views, read raw samples."""
     bucket = max(1, (t1_ns - t0_ns) // max_points)
-    rows = ch().query(
-        """SELECT channel_id, intDiv(toUnixTimestamp64Nano(t) - {t0:Int64}, {b:Int64}) AS k,
+    out: dict[str, dict] = {str(c): {"t_ns": [], "min": [], "max": []} for c in channel_ids}
+    level = max((i for i, ns in enumerate(ROLLUP_NS) if ns <= bucket), default=None)
+    raw_ids = list(channel_ids)
+    if level is not None:
+        ns = ROLLUP_NS[level]
+        _fill(out, channel_ids, ch().query(
+            """SELECT indexOf({c:Array(UUID)}, channel_id) AS ci,
+                      intDiv(greatest(k * {ns:Int64}, {t0:Int64}) - {t0:Int64}, {b:Int64}) AS kk,
+                      minMerge(t), minMerge(lo), maxMerge(hi)
+               FROM samples_minmax
+               WHERE run_id = {r:UUID} AND channel_id IN {c:Array(UUID)} AND level = {lv:UInt8}
+                 AND k >= intDiv({t0:Int64}, {ns:Int64}) AND k <= intDiv({t1:Int64}, {ns:Int64})
+               GROUP BY ci, kk ORDER BY ci, kk""",
+            parameters={"r": run_id, "c": channel_ids, "t0": t0_ns, "t1": t1_ns, "b": bucket, "ns": ns,
+                        "lv": level}))
+        raw_ids = [c for c in channel_ids if not out[str(c)]["t_ns"]]
+    if raw_ids:
+        _fill(out, raw_ids, _downsample_raw(run_id, raw_ids, t0_ns, t1_ns, bucket))
+    return out
+
+
+def _fill(out: dict, channel_ids: list[uuid.UUID], result):
+    """Columns (1-based channel index, bucket, t, min, max), sorted by channel: split per channel without
+    building a Python object per row (a plot is ~8,000 rows; per-row UUIDs cost more than the query)."""
+    cols = result.result_columns
+    if not cols or not len(cols[0]):
+        return
+    ci = np.asarray(cols[0])
+    cuts = np.searchsorted(ci, np.arange(1, len(channel_ids) + 2))
+    t, lo, hi = np.asarray(cols[2]), np.asarray(cols[3]), np.asarray(cols[4])
+    for j, cid in enumerate(channel_ids):
+        a, b = cuts[j], cuts[j + 1]
+        if b > a:
+            out[str(cid)] = {"t_ns": t[a:b].tolist(), "min": lo[a:b].tolist(), "max": hi[a:b].tolist()}
+
+
+def _downsample_raw(run_id: uuid.UUID, channel_ids: list[uuid.UUID], t0_ns: int, t1_ns: int, bucket: int):
+    return ch().query(
+        """SELECT indexOf({c:Array(UUID)}, channel_id) AS ci,
+                  intDiv(toUnixTimestamp64Nano(t) - {t0:Int64}, {b:Int64}) AS k,
                   min(toUnixTimestamp64Nano(t)), min(v), max(v)
            FROM samples
            WHERE run_id = {r:UUID} AND channel_id IN {c:Array(UUID)}
              AND t >= fromUnixTimestamp64Nano({t0:Int64}) AND t <= fromUnixTimestamp64Nano({t1:Int64})
-           GROUP BY channel_id, k ORDER BY channel_id, k""",
-        parameters={"r": run_id, "c": channel_ids, "t0": t0_ns, "t1": t1_ns, "b": bucket}).result_rows
-    out: dict[str, dict] = {str(c): {"t_ns": [], "min": [], "max": []} for c in channel_ids}
-    for cid, _, t, lo, hi in rows:
-        d = out[str(cid)]
-        d["t_ns"].append(t)
-        d["min"].append(lo)
-        d["max"].append(hi)
-    return out
+           GROUP BY ci, k ORDER BY ci, k""",
+        parameters={"r": run_id, "c": channel_ids, "t0": t0_ns, "t1": t1_ns, "b": bucket})
 
 
 def window_stats(run_id: uuid.UUID, t_end_ns: int, base_s: float, recent_s: float) -> dict:

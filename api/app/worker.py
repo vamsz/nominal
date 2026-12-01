@@ -237,8 +237,15 @@ async def parse_run(ctx, run_id: str):
         raise Retry(defer=5) from None
 
 
+def backfill_rollups() -> None:
+    """Runs stored before the min/max rollup existed (or restored from a backup) get it once, in the background."""
+    for run_id in storage.unrolled_runs():
+        storage.build_rollup(run_id)
+
+
 async def startup(ctx):
     ctx["procs"] = _procs()
+    ctx["backfill"] = asyncio.get_running_loop().run_in_executor(None, backfill_rollups)  # plots work meanwhile
 
 
 async def shutdown(ctx):

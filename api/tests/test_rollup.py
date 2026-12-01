@@ -1,0 +1,89 @@
+"""Min/max rollup against a real ClickHouse (skipped where none is reachable, e.g. CI): every bucket a zoomed-out
+plot gets from the rollup equals a numpy min/max over the real samples it covers."""
+
+import os
+import pathlib
+import urllib.request
+import uuid
+
+import numpy as np
+import pytest
+
+from app import parsers, storage
+
+REAL = pathlib.Path(__file__).resolve().parents[2] / "testdata" / "real"
+ENV = pathlib.Path(__file__).resolve().parents[2] / "deploy" / ".env"
+
+
+def _clickhouse_up() -> bool:
+    try:
+        urllib.request.urlopen(storage.CLICKHOUSE_URL + "/ping", timeout=1)
+        return True
+    except OSError:
+        return False
+
+
+pytestmark = pytest.mark.skipif(not _clickhouse_up(), reason="no ClickHouse reachable")
+
+
+@pytest.fixture(scope="module")
+def run():
+    if "CLICKHOUSE_PASSWORD" not in os.environ and ENV.exists():
+        for line in ENV.read_text().splitlines():
+            if line.startswith("CLICKHOUSE_PASSWORD="):
+                os.environ["CLICKHOUSE_PASSWORD"] = line.split("=", 1)[1]
+    storage.ch.cache_clear()
+    chans = {c.name: c for c in parsers.parse(str(REAL / "px4_v6x_hexa_flight.ulg"), "ulog")}
+    pick = [chans[n] for n in ("sensor_combined.accelerometer_m_s2[2]", "vehicle_attitude.roll_deg")]
+    rid, ids = uuid.uuid4(), [uuid.uuid4() for _ in pick]
+    storage.insert_many(rid, [(i, c.t_ns, c.v) for i, c in zip(ids, pick, strict=True)])
+    yield rid, ids, pick
+    storage.delete_run_samples(rid)
+
+
+def _reference(t_ns, v, t0, t1, bucket, ns):
+    """Same bucketing as the rollup query, from raw samples: rollup bucket start (clamped to t0) → plot bucket."""
+    keep = (t_ns >= (t0 // ns) * ns) & (t_ns < (t1 // ns + 1) * ns)
+    t, x = t_ns[keep], v[keep]
+    kk = (np.maximum((t // ns) * ns, t0) - t0) // bucket
+    out = {}
+    for k in np.unique(kk):
+        m = kk == k
+        out[int(k)] = (int(t[m].min()), float(x[m].min()), float(x[m].max()))
+    return out
+
+
+def test_rollup_buckets_equal_raw_min_max(run):
+    rid, ids, pick = run
+    t0 = min(int(c.t_ns[0]) for c in pick)
+    t1 = max(int(c.t_ns[-1]) for c in pick)
+    third = (t1 - t0) // 3
+    for a, b, n in ((t0, t1, 60), (t0 + third, t0 + 2 * third, 20)):  # full run, middle third: >= 1 s buckets
+        bucket = max(1, (b - a) // n)
+        assert bucket >= storage.ROLLUP_NS[0]  # served by the rollup, not raw samples
+        ns = max(x for x in storage.ROLLUP_NS if x <= bucket)
+        got = storage.downsample(rid, ids, a, b, n)
+        for cid, c in zip(ids, pick, strict=True):
+            ref = _reference(c.t_ns, c.v, a, b, bucket, ns)
+            d = got[str(cid)]
+            assert len(d["t_ns"]) == len(ref) <= n + 2
+            assert list(zip(d["t_ns"], d["min"], d["max"], strict=True)) == list(ref.values())
+
+
+def test_zoomed_in_reads_raw_samples(run):
+    rid, ids, pick = run
+    c = pick[0]
+    a = int(c.t_ns[len(c.t_ns) // 2])
+    b = a + 1_000_000_000  # 1 s window, 2000 points: 0.5 ms buckets, finer than any rollup level
+    d = storage.downsample(rid, [ids[0]], a, b, 2000)[str(ids[0])]
+    m = (c.t_ns >= a) & (c.t_ns <= b)
+    assert min(d["min"]) == c.v[m].min() and max(d["max"]) == c.v[m].max()
+    assert sorted(d["t_ns"]) == d["t_ns"] and d["t_ns"][0] == c.t_ns[m][0]
+
+
+def test_rollup_rebuilt_for_runs_stored_without_it(run):
+    rid, ids, _ = run
+    storage.ch().command("DELETE FROM samples_minmax WHERE run_id = {r:UUID}", parameters={"r": rid})
+    assert rid in storage.unrolled_runs()
+    storage.build_rollup(rid)
+    assert rid not in storage.unrolled_runs()

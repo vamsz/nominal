@@ -29,10 +29,12 @@ the box, run `drill` monthly (ISO 27001 A.8.13; CERT-In: keep logs 180 days).
 First drill run found a real gap in the *drill*, not the data: formula channels add samples beyond a run's catalog count
 and a live AIS feed kept writing during the export — fixed by verifying against the exported snapshot.
 
-## Load (CLAUDE.md budgets) — `python deploy/loadtest.py`, real Pixhawk 6X hexa flight
+## Load (CLAUDE.md budgets) — `python deploy/capacity.py`, real 2-hour PX4 flight (47.7 M samples)
 | Measure | Budget | Result |
 |---|---|---|
-| Plot query, any zoom, 16 concurrent users | < 300 ms | **p95 201 ms**, p99 263 ms, 161 q/s, 0 errors (`docs/loadtest-results.json`) |
-| Same, before `--workers 4` | | p95 457 ms ❌ — one Python process; fixed |
-| Single user | | p95 50 ms |
+| Plot query, any zoom, single user | < 300 ms | p50 39 ms, p95 63 ms |
+| 8 users back to back (no think time) | p95 < 300 ms | **p95 208 ms**, 70 q/s, 0 errors (`docs/capacity-results.json`) |
+| 16 / 32 / 64 users back to back | | p95 340 / 595 / 1,076 ms; server saturates at about 90 q/s, 0 errors |
+| 16 users during a 1.25 GB import | | p95 516 ms; import 126 s (65 s alone) |
+| Limits written down | | [Performance → Capacity](guides/admin/performance.md#capacity) |
 | Ingest 1 GB ULog | < 2 min on 8 cores | **65.3 s** for 4 real PX4 Flight Review logs together (1,249 MB, 285 M samples, worker capped at 8 CPUs; `deploy/bench_ulog.py`, `docs/bench-ulog-1gb.json`). One 314 MB log alone: 30.5 s, so a single 1 GB file is about 97 s. |
