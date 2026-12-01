@@ -20,7 +20,7 @@ type Req = { id: string; code: string; title: string };
 type LimitDraft = { channel: string; kind: string; lo: string; hi: string; window_s: string };
 
 export const limitText = (l: Pick<Limit, "kind" | "lo" | "hi" | "window_s">) =>
-  ({ min: `≥ ${l.lo}`, max: `≤ ${l.hi}`, range: `${l.lo} … ${l.hi}`, rate: `|d/dt| ≤ ${l.hi}/s${l.window_s ? ` over ${l.window_s}s` : ""}`, duration: `> ${l.hi} for ≤ ${l.window_s}s` })[l.kind] ?? l.kind;
+  ({ min: `≥ ${l.lo}`, max: `≤ ${l.hi}`, range: `${l.lo} … ${l.hi}`, rate: `|d/dt| ≤ ${l.hi}/s${l.window_s ? ` over ${l.window_s}s` : ""}`, duration: `${l.lo == null ? `> ${l.hi}` : l.hi == null ? `< ${l.lo}` : `outside ${l.lo} … ${l.hi}`} for ≤ ${l.window_s}s` })[l.kind] ?? l.kind;
 export const windowText = (w: Window | null) => (w ? `only where ${w.channel} ${w.op} ${w.value}` : "whole run");
 const VERDICT = { pass: "PASS", fail: "FAIL", partial: "PARTIAL", no_data: "—", not_linked: "" } as Record<string, string>;
 
@@ -180,7 +180,7 @@ function AddPoint({ plan, onDone }: { plan: Plan; onDone: () => void }) {
     onSuccess: () => { toast("Test point added"); setLimits([blank]); onDone(); },
     onError: (e) => toast(e.message, "err"),
   });
-  const needs = (k: string) => ({ lo: ["min", "range"].includes(k), hi: k !== "min", w: k === "duration" || k === "rate" });
+  const needs = (k: string) => ({ lo: ["min", "range", "duration"].includes(k), hi: k !== "min", w: k === "duration" || k === "rate" });
 
   return (
     <section className="glass card">
@@ -221,10 +221,10 @@ function AddPoint({ plan, onDone }: { plan: Plan; onDone: () => void }) {
                 <input list="chan-names" value={l.channel} onChange={(e) => set(i, "channel", e.target.value)} placeholder="Channel (from latest run)" className="mono" />
                 <select value={l.kind} onChange={(e) => set(i, "kind", e.target.value)}>
                   <option value="max">max ≤</option><option value="min">min ≥</option><option value="range">range</option>
-                  <option value="rate">rate of change ≤</option><option value="duration">exceed duration ≤</option>
+                  <option value="rate">rate of change ≤</option><option value="duration">time beyond ≤</option>
                 </select>
-                {n.lo && <input value={l.lo} onChange={(e) => set(i, "lo", e.target.value)} placeholder="low" type="number" step="any" style={{ maxWidth: 110 }} required />}
-                {n.hi && <input value={l.hi} onChange={(e) => set(i, "hi", e.target.value)} placeholder={l.kind === "rate" ? "max /s" : l.kind === "duration" ? "threshold" : "high"} type="number" step="any" style={{ maxWidth: 110 }} required />}
+                {n.lo && <input value={l.lo} onChange={(e) => set(i, "lo", e.target.value)} placeholder={l.kind === "duration" ? "below (opt.)" : "low"} title={l.kind === "duration" ? "Time below this value. Fill one or both bounds." : undefined} type="number" step="any" style={{ maxWidth: 110 }} required={l.kind !== "duration"} />}
+                {n.hi && <input value={l.hi} onChange={(e) => set(i, "hi", e.target.value)} placeholder={l.kind === "rate" ? "max /s" : l.kind === "duration" ? "above (opt.)" : "high"} title={l.kind === "duration" ? "Time above this value. Fill one or both bounds." : undefined} type="number" step="any" style={{ maxWidth: 110 }} required={l.kind !== "duration"} />}
                 {n.w && <input value={l.window_s} onChange={(e) => set(i, "window_s", e.target.value)} placeholder={l.kind === "rate" ? "window s (auto)" : "max seconds"} title={l.kind === "rate" ? "Slope between the means of two adjacent windows. Blank = 10 sample intervals." : undefined} type="number" step="any" style={{ maxWidth: 130 }} required={l.kind === "duration"} />}
                 {limits.length > 1 && <button type="button" className="btn ghost small" onClick={() => setLimits((ls) => ls.filter((_, j) => j !== i))}>×</button>}
               </div>

@@ -606,7 +606,8 @@ def _spec(lim):
         return f"{lo:g} … {hi:g}"
     if k == "rate":
         return f"|dv/dt| ≤ {hi:g}/s"
-    return f"> {hi:g} for ≤ {w:g} s"
+    what = f"> {hi:g}" if lo is None else f"< {lo:g}" if hi is None else f"outside {lo:g} … {hi:g}"
+    return f"{what} for ≤ {w:g} s"
 
 
 def _cls(r):

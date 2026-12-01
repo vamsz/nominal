@@ -185,7 +185,8 @@ class TestPointRun(Base):
 
 
 class Limit(Base):
-    """min: v >= lo | max: v <= hi | range: lo..hi | rate: |dv/dt| <= hi per s | duration: v > hi for <= window_s."""
+    """min: v >= lo | max: v <= hi | range: lo..hi | rate: |dv/dt| <= hi per s |
+    duration: v > hi, < lo, or outside lo..hi for <= window_s (data gaps end a stretch)."""
 
     __tablename__ = "limits"
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)

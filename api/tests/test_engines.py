@@ -95,9 +95,49 @@ def test_duration_on_real_overspeed(truck):
     assert evaluate("duration", None, 50, durs[k] + 1, kmh.t_ns, kmh.v).passed
 
 
+@pytest.fixture(scope="module")
+def flight_yaw():
+    """Real PX4 hexacopter: attitude setpoint stops publishing for 69 s mid-flight (46.4 deg before, 57.9 after)."""
+    ch = {c.name: c for c in parsers.parse(str(REAL / "px4_v6x_hexa_flight.ulg"), "ulog")}
+    return ch["vehicle_attitude_setpoint.yaw_deg"]
+
+
+def _longest_ref(t: np.ndarray, mask: np.ndarray, max_step: float) -> float:
+    """Reference: plain loop; a stretch ends when the mask drops or the next sample is more than max_step later."""
+    best, start = 0.0, None
+    for i in range(len(t)):
+        if mask[i] and start is None:
+            start = i
+        if start is not None:
+            best = max(best, (t[i] - t[start]) / 1e9)
+            if i + 1 == len(t) or not mask[i + 1] or t[i + 1] - t[i] > max_step:
+                start = None
+    return best
+
+
+def test_duration_splits_at_data_gaps_and_supports_below(flight_yaw):
+    y = flight_yaw
+    dt = np.diff(y.t_ns)
+    max_step = 5 * np.median(dt[dt > 0])
+    assert (dt > max_step).sum() >= 1 and dt.max() / 1e9 > 60  # the real 69 s dropout
+    for lo, hi, mask in [(None, 40, y.v > 40), (50, None, y.v < 50), (50, 60, (y.v < 50) | (y.v > 60))]:
+        r = evaluate("duration", lo, hi, 1.0, y.t_ns, y.v)
+        ref = _longest_ref(y.t_ns, mask, max_step)
+        assert r.observed == pytest.approx(ref) and r.passed == (ref <= 1.0)
+        assert r.observed < dt.max() / 1e9  # the 69 s without data is never counted as time beyond the bound
+    assert "below 50" in evaluate("duration", 50, None, 1.0, y.t_ns, y.v).detail
+    # Before the fix the stretch above 40 deg ran straight through the dropout:
+    edges = _runs(y.v > 40)
+    naive = max((y.t_ns[b] - y.t_ns[a]) / 1e9 for a, b in edges)
+    assert naive > 69 > evaluate("duration", None, 40, 1.0, y.t_ns, y.v).observed
+
+
 def test_validate():
     assert validate("range", 5, 1, None)
     assert validate("duration", None, 1, None)
+    assert validate("duration", None, None, 1)
+    assert validate("duration", 5, 1, 1)
+    assert validate("duration", 1, None, 1) is None and validate("duration", 1, 5, 1) is None
     assert validate("nope", 1, 1, 1)
     assert validate("max", None, 3, None) is None
     assert validate("rate", None, 3, 0) and validate("rate", None, 3, 0.01) is None

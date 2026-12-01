@@ -35,7 +35,7 @@ def _run(db: Session, c: Ctx, run_id: uuid.UUID) -> tuple[Run, str | None]:
 
 
 def _deny_external(c: Ctx, role: str | None):
-    # ponytail: external viewers get data only through explicit grants (Share Portal, P5) — none exist yet.
+    # External viewers never read program data directly; only what a Share grant gives them (share.py, /shared/*).
     if role == "external_viewer" and "org_admin" not in c.roles:
         raise HTTPException(403, "external viewers can only see explicitly shared datasets")
 

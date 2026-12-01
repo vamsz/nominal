@@ -22,7 +22,7 @@ Exactly what each limit type computes, so a limit means what you intend.
 | `max` | `hi` | every sample ≤ `hi` | the maximum |
 | `range` | `lo`, `hi` | every sample within `lo`..`hi` | the worse of min and max |
 | `rate` | `hi` (per second), optional `window_s` | the slope between the means of every pair of adjacent `window_s` windows stays ≤ `hi` | the largest windowed slope |
-| `duration` | `hi`, `window_s` | the longest continuous stretch above `hi` lasts ≤ `window_s` seconds | the longest stretch, in s |
+| `duration` | `window_s`, and `hi` (above), `lo` (below) or both (outside `lo`..`hi`) | the longest continuous stretch beyond the bound lasts ≤ `window_s` seconds; a data gap longer than 5 sample intervals ends a stretch | the longest stretch, in s |
 
 For a failed limit REDline also records the **first violation window**: from the first failing sample to the last
 consecutive failing sample. For `duration`, it is the longest stretch. For `rate`, it spans the first run of
@@ -97,7 +97,6 @@ Only **pass** allows closure.
 
 ## Known gaps
 
-- `duration` covers "above" only. For "below for too long", define a formula that negates the channel.
 - A data dropout inside a stretch is counted as continuous time.
 - Live redlines judge each incoming batch; `duration` limits and evaluation windows are applied when the session is
   stopped and saved.

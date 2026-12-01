@@ -9,6 +9,7 @@ KINDS = ("min", "max", "range", "rate", "duration")
 OPS = {"==": operator.eq, "!=": operator.ne, ">": operator.gt, ">=": operator.ge, "<": operator.lt,
        "<=": operator.le}
 RATE_WINDOW_SAMPLES = 10  # default rate window: 10 median sample intervals (noise falls by about sqrt(10))
+GAP_FACTOR = 5  # ponytail: a step > 5 median intervals is a dropout; make it per-limit if a site needs another
 
 
 class Verdict(NamedTuple):
@@ -37,11 +38,18 @@ def _first_window(t: np.ndarray, bad: np.ndarray) -> tuple[int | None, int | Non
 
 
 def _longest_true_run(t: np.ndarray, mask: np.ndarray) -> tuple[float, int | None, int | None]:
-    """Longest continuous stretch where mask is True, in seconds (first sample → last sample of the stretch)."""
+    """Longest continuous stretch where mask is True, in seconds (first sample → last sample of the stretch).
+
+    A data dropout (a step longer than GAP_FACTOR median intervals) ends a stretch: no data is not "still above".
+    """
     if not mask.any():
         return 0.0, None, None
-    edges = np.diff(np.concatenate([[0], mask.astype(np.int8), [0]]))
-    starts, ends = np.flatnonzero(edges == 1), np.flatnonzero(edges == -1) - 1
+    dt = np.diff(t)
+    pos = dt[dt > 0]
+    gap = dt > GAP_FACTOR * np.median(pos) if len(pos) else np.zeros(len(dt), bool)
+    cont = mask[:-1] & mask[1:] & ~gap  # sample i and i+1 belong to the same stretch
+    starts = np.flatnonzero(mask & ~np.concatenate([[False], cont]))
+    ends = np.flatnonzero(mask & ~np.concatenate([cont, [False]]))
     durs = (t[ends] - t[starts]) / 1e9
     k = int(np.argmax(durs))
     return float(durs[k]), int(t[starts[k]]), int(t[ends[k]])
@@ -109,25 +117,33 @@ def evaluate(kind: str, lo: float | None, hi: float | None, window_s: float | No
                        *_first_window(t_ns, bad))
     if kind == "rate":
         return _rate(t_ns, v, hi, window_s, win)
-    if kind == "duration":
-        longest, a, b = _longest_true_run(t_ns, keep(v > hi))
+    if kind == "duration":  # time beyond the bound: above hi, below lo, or outside lo..hi when both are set
+        out = np.zeros(len(v), bool)
+        if hi is not None:
+            out |= v > hi
+        if lo is not None:
+            out |= v < lo
+        what = f"above {hi:g}" if lo is None else f"below {lo:g}" if hi is None else f"outside {lo:g}..{hi:g}"
+        longest, a, b = _longest_true_run(t_ns, keep(out))
         passed = longest <= window_s
-        return Verdict(passed, longest, f"longest above {hi:g}: {longest:.3g} s (limit ≤ {window_s:g} s)",
+        return Verdict(passed, longest, f"longest {what}: {longest:.3g} s (limit ≤ {window_s:g} s)",
                        None if passed else a, None if passed else b)
     raise ValueError(f"unknown limit kind {kind!r}")
 
 
 def validate(kind: str, lo: float | None, hi: float | None, window_s: float | None) -> str | None:
     """Return an error message if the limit spec is incomplete or inconsistent."""
-    need = {"min": ("lo",), "max": ("hi",), "range": ("lo", "hi"), "rate": ("hi",), "duration": ("hi", "window_s")}
+    need = {"min": ("lo",), "max": ("hi",), "range": ("lo", "hi"), "rate": ("hi",), "duration": ("window_s",)}
     if kind not in need:
         return f"kind must be one of {', '.join(KINDS)}"
     vals = {"lo": lo, "hi": hi, "window_s": window_s}
     missing = [k for k in need[kind] if vals[k] is None]
     if missing:
         return f"{kind} limit needs {', '.join(missing)}"
-    if kind == "range" and lo > hi:
-        return "range needs lo ≤ hi"
+    if kind == "duration" and lo is None and hi is None:
+        return "duration limit needs hi (above), lo (below), or both (outside)"
+    if kind in ("range", "duration") and lo is not None and hi is not None and lo > hi:
+        return f"{kind} needs lo ≤ hi"
     if kind == "rate" and (hi < 0 or window_s is not None and window_s <= 0):
         return "rate limits need a non-negative rate and a positive window"
     if kind == "duration" and window_s < 0:
