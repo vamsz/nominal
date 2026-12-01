@@ -47,6 +47,7 @@ live:
 web:
   replicas: 2
   resources: { requests: { cpu: "100m", memory: 64Mi }, limits: { cpu: "500m", memory: 256Mi } }
+  keycloakUpstream: ""     # host:port of Keycloak for the sign-in proxy (default keycloak.<namespace>.svc.cluster.local:8080)
 
 classification: ""        # optional banner on every screen, e.g. RESTRICTED
 llm: { url: "", model: "" }  # on-site OpenAI-compatible model server (vLLM / Ollama); nothing leaves the site

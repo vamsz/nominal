@@ -171,3 +171,68 @@ def test_decimate_keeps_real_spikes():
     d = live._decimate(acc.t_ns, acc.v)
     assert len(d["t"]) <= 200
     assert min(d["v"]) == acc.v.min() and max(d["v"]) == acc.v.max()  # -14.11 / -6.25 m/s² survive 17,070 → 200
+
+
+def test_live_socket_drops_viewer_when_token_expires(client, as_user, org, published, monkeypatch):
+    """The live WebSocket re-checks access while open: an expired token (or a removed member) stops streaming."""
+    import asyncio
+    import time
+
+    from conftest import token
+    from starlette.websockets import WebSocketDisconnect
+
+    class Pubsub:
+        async def subscribe(self, *_): pass
+        async def unsubscribe(self, *_): pass
+        async def get_message(self, **_):
+            await asyncio.sleep(0.2)
+
+    class Redis:
+        def __init__(self, **_): pass
+        def pubsub(self): return Pubsub()
+        async def aclose(self): pass
+
+    monkeypatch.setattr(live.aredis, "Redis", Redis)
+    monkeypatch.setattr(live, "REAUTH_S", 0)
+    lead, pid = _program(client, as_user, org)
+    rid = client.post(f"/programs/{pid}/live", json={"kind": "push", "name": "J1939"}, headers=lead).json()["id"]
+    short = token(f"{org}-lead", f"lead@{org}.in", org, ["program_lead"], exp=int(time.time()) + 2)
+    with client.websocket_connect(f"/live/{rid}/ws") as ws:
+        ws.send_text(short)
+        assert ws.receive_json() == {"status": "live"}
+        t = time.monotonic()
+        with pytest.raises(WebSocketDisconnect) as closed:
+            while time.monotonic() - t < 10:
+                ws.receive_json()  # pings while the token is valid
+        assert closed.value.code == 1008 and time.monotonic() - t >= 1
+
+
+def test_udp_feed_records_only_its_first_sender():
+    """UDP has no authentication: a second host on the range network must not inject samples into the record."""
+    f = liveagent.Feed(uuid.uuid4(), {"kind": "mavlink_udp", "port": 14550})
+    assert f.from_sender("10.0.0.5") and f.from_sender("10.0.0.5")
+    assert not f.from_sender("10.0.0.66") and not f.from_sender("10.0.0.66")
+    assert [e["level"] for e in f.events] == ["INFO", "WARNING"]  # the refused host is noted once
+    pinned = liveagent.Feed(uuid.uuid4(), {"kind": "nmea_udp", "port": 10110, "allow_from": "192.168.1.20"})
+    assert not pinned.from_sender("192.168.1.99") and pinned.from_sender("192.168.1.20")
+
+
+def test_udp_datagrams_from_another_host_are_dropped_before_parsing():
+    """Real sockets: the receive hook hands the parser only the feed's sender; anything else never reaches it."""
+    import socket
+
+    rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    rx.bind(("127.0.0.1", 0))
+    rx.settimeout(2)
+    tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        open_feed = liveagent.Feed(uuid.uuid4(), {"kind": "mavlink_udp", "port": 0})
+        tx.sendto(b"\xfd\x09", rx.getsockname())
+        assert liveagent._datagram(rx, open_feed) == b"\xfd\x09" and open_feed.sender == "127.0.0.1"
+        pinned = liveagent.Feed(uuid.uuid4(), {"kind": "mavlink_udp", "port": 0, "allow_from": "10.1.1.1"})
+        tx.sendto(b"\xfd\x09", rx.getsockname())
+        assert liveagent._datagram(rx, pinned) == b""
+        assert pinned.events[-1]["text"].startswith("ignored packets from 127.0.0.1")
+    finally:
+        rx.close()
+        tx.close()

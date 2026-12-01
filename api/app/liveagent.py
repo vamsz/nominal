@@ -41,6 +41,22 @@ class Feed(threading.Thread):
         self.buf: dict[str, tuple[list[int], list[float], str]] = {}
         self.events: list[dict] = []
         self.last_flush = time.monotonic()
+        self.sender: str | None = source.get("allow_from")  # UDP: the one host this feed records
+        self.refused: set[str] = set()
+
+    def from_sender(self, host: str) -> bool:
+        """UDP has no authentication: a feed records only its first sender (or `allow_from`), so another host on
+        the range network cannot inject samples into the test record. Each refused host is noted once on the run."""
+        if self.sender is None:
+            self.sender = host
+            self.events.append({"t_ns": time.time_ns(), "level": "INFO", "text": f"recording packets from {host}"})
+        if host == self.sender:
+            return True
+        if host not in self.refused and len(self.refused) < 20:
+            self.refused.add(host)
+            self.events.append({"t_ns": time.time_ns(), "level": "WARNING",
+                                "text": f"ignored packets from {host}: this feed records {self.sender} only"})
+        return False
 
     def add(self, name: str, unit: str, t_ns: int, v):
         if isinstance(v, bool) or not isinstance(v, int | float):
@@ -81,11 +97,21 @@ class Feed(threading.Thread):
             raise
 
 
+def _datagram(sock, feed: Feed) -> bytes:
+    """One UDP datagram from the feed's sender, or b"" (nothing waiting, or another host: dropped unparsed)."""
+    try:
+        data, addr = sock.recvfrom(65535)
+    except (BlockingIOError, InterruptedError, ConnectionRefusedError):
+        return b""
+    return data if feed.from_sender(addr[0]) else b""
+
+
 def mavlink_udp(feed: Feed):
     """Anything that speaks MAVLink: autopilot telemetry radio bridge, QGC/MAVProxy forwarding, PX4/ArduPilot SITL."""
     from pymavlink import mavutil
 
     m = mavutil.mavlink_connection(f"udpin:0.0.0.0:{feed.source['port']}", source_system=255)
+    m.recv = lambda n=None: _datagram(m.port, feed)  # pymavlink keeps no sender per datagram: filter before parsing
     try:
         while not feed.stop.is_set():
             msg = m.recv_match(blocking=True, timeout=0.2)
@@ -128,7 +154,9 @@ def nmea_udp(feed: Feed):
     try:
         while not feed.stop.is_set():
             try:
-                data = sock.recv(65535)
+                data, addr = sock.recvfrom(65535)
+                if not feed.from_sender(addr[0]):
+                    data = b""
             except TimeoutError:
                 data = b""
             for line in data.decode("ascii", "replace").splitlines():

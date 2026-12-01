@@ -82,6 +82,9 @@ spec:
         - name: web
           image: {{ include "redline.image" (dict "name" "web" "Values" .Values) }}
           ports: [{ name: http, containerPort: 8080 }]  # TLS terminates at the ingress
+          env:  # nginx's resolver ignores search domains: fully qualified service names
+            - { name: API_UPSTREAM, value: {{ printf "api.%s.svc.cluster.local:8000" .Release.Namespace | quote }} }
+            - { name: KEYCLOAK_UPSTREAM, value: {{ .Values.web.keycloakUpstream | default (printf "keycloak.%s.svc.cluster.local:8080" .Release.Namespace) | quote }} }
           readinessProbe: { httpGet: { path: /, port: http } }
           resources: {{- toYaml .Values.web.resources | nindent 12 }}
           securityContext:

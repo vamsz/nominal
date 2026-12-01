@@ -28,7 +28,7 @@ def login(user, pw, new_pw=None):
             page = op.open(action, urllib.parse.urlencode(form).encode()).read().decode()
         except urllib.error.HTTPError as e:
             loc = e.headers["location"]
-            if loc.startswith(APP):
+            if loc.startswith(APP + "/?"):  # the app callback; Keycloak itself is on the same origin
                 break
             page = op.open(loc).read().decode()  # redirected to a Keycloak required-action page
         if not new_pw or "password-new" not in page:

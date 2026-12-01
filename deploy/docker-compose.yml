@@ -40,9 +40,13 @@ services:
       KC_HEALTH_ENABLED: "true"
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}  # substituted into the realm import (redirect URIs)
       KEYCLOAK_API_CLIENT_SECRET: ${KEYCLOAK_API_CLIENT_SECRET:?set in deploy/.env}  # substituted into realm import
+      # extra sign-in origins for development; a site install sets all three to PUBLIC_URL (no localhost redirects)
+      DEV_ORIGIN_HTTP: ${DEV_ORIGIN_HTTP:-http://localhost:3000}
+      DEV_ORIGIN_HTTPS: ${DEV_ORIGIN_HTTPS:-https://localhost:3443}
+      DEV_ORIGIN_VITE: ${DEV_ORIGIN_VITE:-http://localhost:5173}
     volumes:
       - ./keycloak:/opt/keycloak/data/import:ro
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:8080:8080"]  # admin console: loopback only (remote admins: ssh -L 8080:localhost:8080)
     depends_on:
       postgres: { condition: service_healthy }
 
@@ -74,7 +78,7 @@ services:
       # the files: back it up apart from the data. Large or multi-site installs: MinIO KES with the site HSM instead.
       MINIO_KMS_SECRET_KEY: ${MINIO_KMS_SECRET_KEY:?set in deploy/.env (see .env.example)}
     volumes: [minio:/data]
-    ports: ["9001:9001", "127.0.0.1:9000:9000"]
+    ports: ["127.0.0.1:9001:9001", "127.0.0.1:9000:9000"]  # MinIO console: loopback only
 
   redis:
     image: redis:7

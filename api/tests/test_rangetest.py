@@ -122,6 +122,12 @@ def test_limits_formulas_workbooks_validation_and_refresh(client, as_user, org, 
                     json={"name": "Yard review", "channels": [SPEED, "distance"]})
     assert w.status_code == 201
     assert client.get(f"/programs/{pid}/workbooks", headers=lead).json()[0]["channels"] == [SPEED, "distance"]
+    analyst = as_user(org, "analyst", "analyst")
+    client.post(f"/programs/{pid}/members", headers=lead, json={"email": f"analyst@{org}.in", "role": "analyst"})
+    mine = client.post(f"/programs/{pid}/workbooks", headers=analyst, json={"name": "Mine", "channels": [SPEED]})
+    assert mine.status_code == 201
+    assert client.delete(f"/workbooks/{w.json()['id']}", headers=analyst).status_code == 403  # the lead's view
+    assert client.delete(f"/workbooks/{mine.json()['id']}", headers=analyst).status_code == 204  # own view
     other = as_user(org + "-z", "admin", "org_admin")
     assert client.get(f"/test-plans/{fire['plan']['id']}", headers=other).status_code == 404
     assert client.get(f"/programs/{pid}/formulas", headers=other).status_code == 404

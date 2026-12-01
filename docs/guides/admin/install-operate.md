@@ -110,6 +110,19 @@ site that needs everything encrypted installs fresh with the key set.
 
 Large or multi-site installs should use MinIO KES backed by the site HSM or KMS instead of a static key.
 
+## Admin consoles
+
+The Keycloak admin console (`:8080`) and the MinIO console (`:9001`) listen on the server's loopback only. From
+an admin workstation:
+
+```sh
+ssh -L 8080:localhost:8080 -L 9001:localhost:9001 admin@redline-server
+# then open http://localhost:8080/admin/ and http://localhost:9001
+```
+
+Installs made before 2026-12-01 keep the sign-in redirect addresses they were created with. In the Keycloak admin
+console, under Clients → `redline-web`, remove the `localhost` entries from Valid redirect URIs and Web origins.
+
 ## Kubernetes
 
 `deploy/helm/redline` deploys the application tier: API with autoscaling and a disruption budget, worker, a

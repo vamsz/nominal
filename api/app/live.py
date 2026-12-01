@@ -48,6 +48,7 @@ MAV_PORTS = (14550, 14559)  # published by the live agent container (deploy/dock
 NMEA_PORTS = (10110, 10119)  # NMEA 0183 over UDP (10110 = the IANA NMEA-over-IP port)
 DISCOVER_KEY = "discover:"  # + port: what the live agent hears there (discover.py)
 PUSH_MAX_BYTES = 5 * 1024 * 1024
+REAUTH_S = 60  # live WebSocket re-checks token + membership this often
 # seconds of silence before a feed shows as quiet (ADS-B polls every 15 s, Digitraffic AIS every 30 s + latency)
 STALE_S = {"opensky": 60, "ais_digitraffic": 120}
 ALERT_EVERY_S = 10  # one redline alert per limit per 10 s: a stuck sensor must not flood Slack
@@ -443,7 +444,14 @@ async def watch_live(ws: WebSocket, run_id: uuid.UUID):
     await ps.subscribe(f"live:{run_id}")
     try:
         await ws.send_text(json.dumps({"status": status}))
+        checked = time.monotonic()
         while True:  # poll so a silent feed still notices a closed browser
+            if time.monotonic() - checked > REAUTH_S:  # expired token or removed member: stop streaming
+                try:
+                    await run_in_threadpool(authorize)
+                except HTTPException:
+                    return await ws.close(code=1008)
+                checked = time.monotonic()
             msg = await ps.get_message(ignore_subscribe_messages=True, timeout=5)
             if msg:
                 await ws.send_text(msg["data"].decode())

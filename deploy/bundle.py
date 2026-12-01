@@ -55,6 +55,9 @@ MINIO_KMS_SECRET_KEY=redline-key:$(head -c 32 /dev/urandom | base64)
 PUBLIC_URL=https://$host:3443
 TLS_HOSTNAME=$host
 TLS_REDIRECT=1
+DEV_ORIGIN_HTTP=https://$host:3443
+DEV_ORIGIN_HTTPS=https://$host:3443
+DEV_ORIGIN_VITE=https://$host:3443
 EOF
   echo "   MINIO_KMS_SECRET_KEY encrypts every raw file: back up .env separately from the data, or the files are lost"
   chmod 600 .env

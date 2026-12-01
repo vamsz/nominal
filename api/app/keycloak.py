@@ -26,6 +26,12 @@ def _req(method, path, body=None, token=None, form=None):
         return r.headers, json.loads(raw) if raw else None
 
 
+def temp_password() -> str:
+    """One-time password that always satisfies the realm policy (12+ chars, upper, lower, digit, special).
+    A bare token_urlsafe often lacks a class, and Keycloak then refuses it (the invite failed with a 500)."""
+    return secrets.token_urlsafe(18) + "-Kq7"  # 144 random bits; the fixed tail only guarantees each class
+
+
 def invite(email: str, first: str, last: str, role: str, org_slug: str) -> tuple[str, str | None]:
     """Create user in the org group with a realm role. Returns (keycloak_user_id, temp_password or None if emailed)."""
     _, tok = _req("POST", f"/realms/{REALM}/protocol/openid-connect/token",
@@ -49,7 +55,7 @@ def invite(email: str, first: str, last: str, role: str, org_slug: str) -> tuple
         except urllib.error.HTTPError:
             # ponytail: no SMTP (typical air-gapped install) → one-time temp password, shown once to the admin;
             # Keycloak forces a new password at first sign-in.
-            pw = secrets.token_urlsafe(12)
+            pw = temp_password()
             _req("PUT", f"{a}/users/{uid}/reset-password", {"type": "password", "value": pw, "temporary": True}, t)
             return uid, pw
     except Exception:

@@ -25,7 +25,7 @@ deployment · ❌ open. Every ✅ below points at the control in code or config 
 
 | # | Finding | Fix | Proof |
 |---|---|---|---|
-| 13 | Keycloak **master** (admin) realm reachable on the public origin through the new sign-in proxy: admin token endpoint open to password guessing from the network (V4.3.1, V14.4) | nginx proxies only `/realms/redline/` and `/resources/`; every other `/realms/` path is `404`. The admin console stays on port 8080, off the public origin | live: `/realms/master/protocol/openid-connect/token` → 404, `/realms/redline/.well-known/openid-configuration` → 200 |
+| 13 | Keycloak **master** (admin) realm reachable on the public origin through the new sign-in proxy: admin token endpoint open to password guessing from the network (V4.3.1, V14.4) | nginx proxies only `/realms/redline/` and `/resources/`; every other `/realms/` path is `404`. The admin console stays on port 8080, off the public origin (and, since finding 18, on loopback only) | live: `/realms/master/protocol/openid-connect/token` → 404, `/realms/redline/.well-known/openid-configuration` → 200 |
 | 14 | Resumable uploads: declared size unbounded, open uploads per user unbounded, abandoned chunks never removed: staging storage exhaustion (V12.1.1, V11.1.4) | size ≤ 200 GiB; ≤ 10 open uploads per user or device (`429`); open uploads untouched for 7 days are marked `abandoned` and their chunks deleted | `api/tests/test_edge.py::test_upload_limits_and_abandoned_sweep` |
 | 15 | A chunk body was read into memory before its length was checked (V12.1.1, V13) | nginx `client_max_body_size 17m` on chunk routes; the API also refuses `Content-Length` > 16 MiB with `413` before reading | live: 18 MB body → 413; same test |
 | 16 | Kubernetes web pod would not start after the TLS change (read-only root, entry point writes config and certificate), and its nginx master ran as root (V14.1) | web image runs as uid 101 on 8080/8443 with no capabilities; Helm mounts `emptyDir` for config, cache, `/tmp`, TLS; `runAsNonRoot` | `docker exec redline-web-1 id -u` → 101; master and workers both `nginx` |
@@ -34,6 +34,40 @@ deployment · ❌ open. Every ✅ below points at the control in code or config 
 Also verified live on 2026-12-01: TLS 1.0 and 1.1 refused (alert 70, protocol version), TLS 1.2 negotiates
 `ECDHE-ECDSA-AES256-GCM-SHA384`, TLS 1.3 `TLS_AES_256_GCM_SHA384`; security headers present on HTTPS; `npm audit
 --omit=dev` 0 vulnerabilities; `pip-audit` on the API image: no known vulnerabilities.
+
+## Third pass 2026-12-01: full ASVS L2 sweep + offline install rehearsal
+
+Method: every route scanned for auth and role checks (AST), every ID taken from a request traced to an org/program
+check, injection sinks grepped (SQL f-strings, `eval`, XML, archives, `innerHTML`), HTML reports checked for
+unescaped user text, realm settings dumped, internal services probed from inside the API container, dependency
+scans, and a clean offline install on an encrypted box.
+
+| # | Sev | Finding | Fix | Proof |
+|---|---|---|---|---|
+| 18 | High | Keycloak `:8080` (master realm + admin console) and the MinIO console `:9001` published on **every interface over plain HTTP**: admin passwords in clear on the range LAN (V9.1.1, V4.3.1) | both bound to `127.0.0.1`; remote admins use an SSH tunnel (`ssh -L 8080:localhost:8080 site`) | `docker ps`: `127.0.0.1:8080->8080`, `127.0.0.1:9000-9001->9000-9001` |
+| 19 | Med | Live WebSocket authorised once, then streamed forever: an expired token or a member removed from the program kept receiving live telemetry (V3.3, V4.1) | re-checks token + membership every 60 s, closes `1008`; the browser reconnects with a fresh token | `test_live.py::test_live_socket_drops_viewer_when_token_expires` |
+| 20 | Med | SSRF filter allowed REDline's own services (`keycloak`, `api`, `clickhouse`, `minio`, `redis`): webhooks / URL imports could probe them, e.g. Keycloak and the API answered (V12.6, V5.2.6) | blocked by name and by resolved address, names taken from the deployment's own connection settings (compose and Helm); range LAN addresses stay allowed for webhooks | `test_security_pentest.py::test_ssrf_cannot_reach_redline_own_services`; live: `http://keycloak:8080/` and its IP refused, `http://192.168.1.50/` allowed |
+| 21 | Med | MAVLink / NMEA UDP feeds recorded packets from **any** host on the network: a second sender could inject samples into the test record and trip or mask live redlines (V11.1, data integrity) | a feed records only its first sender (or `allow_from`); others are dropped before parsing and noted once on the run | `test_live.py::test_udp_feed_records_only_its_first_sender`, `::test_udp_datagrams_from_another_host_are_dropped_before_parsing` (real sockets); browser `connect.spec.ts` |
+| 22 | Med | **Inviting a user failed (500)** since the password policy: the one-time password often lacked a digit / capital / symbol | generator always satisfies the realm policy | `test_security_pentest.py::test_invite_temp_password_meets_the_realm_password_policy`; `deploy/smoke.py` invite → first sign-in |
+| 23 | Med | **Fresh installs could not start Keycloak**: the policy rejected the demo users' plain passwords at realm import | realm ships PBKDF2-SHA512 hashes | `deploy/rehearse_offline.sh` passed |
+| 24 | Low | Site installs accepted sign-in redirects to `http://localhost:5173` / `:3000` / `:3443` (a local page on a user's machine could receive their sign-in) (V3.5, OAuth BCP) | dev origins are `${DEV_ORIGIN_*}` placeholders; the installer sets them to the site address | fresh Keycloak: dev → 200; site → `localhost` redirect 400 |
+| 25 | Low | Any program member (analyst) could delete anyone's saved workbook (V4.1.3) | only the author or a writer | `test_rangetest.py::test_limits_formulas_workbooks_validation_and_refresh` |
+| 26 | Ops | nginx resolved `api` / `keycloak` once at start: after an upgrade recreated the API, the site answered 502 until web was restarted (V14 availability) | upstreams re-resolved per request (10 s); Helm passes fully qualified names | recreate `api` with web untouched → 200 after 8 s |
+| 27 | Ops | Installer: LUKS check failed on stacked mounts; reported "up" before sign-in worked; backup failed on Linux (folder permissions) | fixed (see hardening.md) | offline rehearsal passed |
+
+Checked and fine: JWT validation (RS256 pinned, `iss`/`aud`/`exp`); API keys hashed + constant-time; webhook redirects
+re-validated per hop; formula language has no `eval` and float-only constants; every ID taken from a body is scoped to
+the caller's org/program; every HTML report escapes user text, and CSP applies to `/api` too; no `innerHTML` with user
+data; Share Portal clamps channels and window on every read, checks expiry/revocation per request; edge requests
+Ed25519-signed; `/api/metrics` unreachable via path tricks; no archive formats accepted; no CORS; `npm audit` 0,
+`pip-audit` 0.
+
+Accepted / open:
+- **MFA is available but not enforced** (ASVS L2 expects it for privileged users). Decision pending: require TOTP for
+  org admins (Keycloak conditional OTP) or for everyone.
+- **Demo accounts** with known passwords ship in site installs. Decision pending: replace with one generated first admin.
+- Signed video links are bearer URLs valid 6 h and not revocable (members only, never shared externally).
+- Edge requests can be replayed inside the ±5 min window; every edge write is idempotent.
 
 ## Pen-test verification matrix (automated regression)
 

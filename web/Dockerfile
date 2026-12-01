@@ -12,7 +12,8 @@ RUN apk add --no-cache openssl \
  && sed -i -e '/^user /d' -e 's,^pid .*,pid /tmp/nginx.pid;,' /etc/nginx/nginx.conf \
  && mkdir -p /etc/nginx/tls \
  && chown -R nginx:nginx /var/cache/nginx /etc/nginx/conf.d /etc/nginx/tls
-ENV TLS_REDIRECT=0 HTTPS_PORT=443 TLS_HOSTNAME=localhost
+ENV TLS_REDIRECT=0 HTTPS_PORT=443 TLS_HOSTNAME=localhost \
+    API_UPSTREAM=api:8000 KEYCLOAK_UPSTREAM=keycloak:8080 NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
 COPY nginx/app.conf /etc/nginx/redline/app.conf
 COPY --chmod=755 nginx/05-redline-tls.sh /docker-entrypoint.d/05-redline-tls.sh

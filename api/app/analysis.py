@@ -107,7 +107,9 @@ def delete_workbook(workbook_id: uuid.UUID, c: Ctx = Depends(ctx), db: Session =
     w = db.scalar(select(Workbook).where(Workbook.id == workbook_id, Workbook.org_id == c.org.id))
     if w is None:
         raise HTTPException(404, "workbook not found")
-    _member(db, c, w.program_id)
+    _, role = _member(db, c, w.program_id)
+    if w.created_by != c.user.id:  # anyone saves their own views; only writers remove someone else's
+        _can_write(c, role)
     db.delete(w)
     c.audit(db, "workbook.delete", "workbook", workbook_id, name=w.name)
     db.commit()

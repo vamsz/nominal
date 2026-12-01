@@ -68,15 +68,15 @@
       "directAccessGrantsEnabled": false,
       "redirectUris": [
         "${PUBLIC_URL}/*",
-        "http://localhost:3000/*",
-        "https://localhost:3443/*",
-        "http://localhost:5173/*"
+        "${DEV_ORIGIN_HTTP:http://localhost:3000}/*",
+        "${DEV_ORIGIN_HTTPS:https://localhost:3443}/*",
+        "${DEV_ORIGIN_VITE:http://localhost:5173}/*"
       ],
       "webOrigins": [
         "${PUBLIC_URL}",
-        "http://localhost:3000",
-        "https://localhost:3443",
-        "http://localhost:5173"
+        "${DEV_ORIGIN_HTTP:http://localhost:3000}",
+        "${DEV_ORIGIN_HTTPS:https://localhost:3443}",
+        "${DEV_ORIGIN_VITE:http://localhost:5173}"
       ],
       "attributes": {
         "pkce.code.challenge.method": "S256",

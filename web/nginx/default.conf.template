@@ -3,6 +3,14 @@
 
 # per-client API rate limit (ASVS V11/V13 anti-automation): generous for a busy workbook (≈50 parallel queries per
 # page, 16-user load test) yet caps a flood from one address; excess gets 429 instead of starving everyone else.
+# Upstreams are looked up per request (10 s cache), not once at start: a recreated api or keycloak container gets a
+# new address, and an upgrade must not leave this tier proxying to the old one (502 until restarted).
+# NGINX_LOCAL_RESOLVERS = this container's DNS servers. nginx's resolver ignores search domains, so on Kubernetes
+# set API_UPSTREAM / KEYCLOAK_UPSTREAM to fully qualified service names.
+resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
+map "" $api_upstream { default "${API_UPSTREAM}"; }
+map "" $keycloak_upstream { default "${KEYCLOAK_UPSTREAM}"; }
+
 limit_req_zone $binary_remote_addr zone=api:10m rate=300r/s;
 limit_req_status 429;
 

@@ -30,6 +30,23 @@ _INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 ]
 
 _BLOCKED_HOSTS = {"localhost", "ip6-localhost", "ip6-loopback", "metadata.google.internal", "metadata"}
+# REDline's own services: an outbound URL (webhook, URL import) must never reach them, by name or by address.
+# Private LAN addresses stay allowed (a range's own chat / ticketing servers are legitimate webhook targets).
+# Names: the compose services, plus every data-store host this deployment is configured with (Helm names differ).
+STACK_HOSTS = {"postgres", "keycloak", "clickhouse", "minio", "redis", "api", "worker", "live", "web"} | {
+    h for k in ("DATABASE_URL", "CLICKHOUSE_URL", "MINIO_URL", "KEYCLOAK_URL", "OIDC_JWKS_URL", "LLM_URL")
+    if (h := (urllib.parse.urlparse(os.environ.get(k, "")).hostname or "").lower())} | {
+    os.environ.get("REDIS_HOST", "redis").lower(), os.environ.get("CLICKHOUSE_HOST", "clickhouse").lower()}
+
+
+def _stack_ips() -> set[str]:
+    ips = set()
+    for h in STACK_HOSTS:
+        try:
+            ips |= {i[4][0] for i in socket.getaddrinfo(h, None)}
+        except (socket.gaierror, UnicodeError):
+            pass
+    return ips
 
 
 def sanitize_csv_cell(val: Any) -> str:
@@ -123,7 +140,8 @@ def validate_external_url(url: str) -> str:
     if u.username or u.password:
         raise ValueError("URL credentials are not allowed")
     host = u.hostname.strip(".").lower()
-    if host in _BLOCKED_HOSTS or host.endswith(".localhost") or host.endswith(".local") or host.endswith(".internal"):
+    if (host in _BLOCKED_HOSTS or host in STACK_HOSTS
+            or host.endswith((".localhost", ".local", ".internal"))):
         raise ValueError(f"{u.hostname} is a blocked host")
     if obf := _parse_obfuscated_ipv4(host):
         if _is_blocked_ip(obf):
@@ -138,9 +156,10 @@ def validate_external_url(url: str) -> str:
         infos = socket.getaddrinfo(u.hostname, u.port or (443 if u.scheme.lower() == "https" else 80))
     except socket.gaierror:
         raise ValueError(f"cannot resolve {u.hostname}") from None
+    stack = _stack_ips()
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
-        if _is_blocked_ip(ip):
+        if _is_blocked_ip(ip) or info[4][0] in stack:
             raise ValueError(f"{u.hostname} resolves to a blocked address ({ip})")
     return url
 
