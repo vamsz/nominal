@@ -3,7 +3,7 @@
 ## Install
 | Target | How |
 |---|---|
-| Single node / test range (air-gapped) | `python deploy/bundle.py` on a connected build machine → carry the folder → `sh install.sh` on site (verifies SHA-256 of everything, `docker load`, generates secrets on first install, waits until healthy). Includes the 2 MB `redline-edge` agent. |
+| Single node / test range (air-gapped) | `python deploy/bundle.py` on a connected build machine → carry the folder → `sh install.sh` on site (verifies SHA-256 of everything, `docker load`, generates secrets on first install, waits until healthy). Includes the 2 MB `redline-edge` agent. Rehearsed offline on a clean LUKS-encrypted Linux box (`deploy/rehearse_offline.sh`): passed 2026-12-01, install 65 s, 0 image pulls. |
 | Kubernetes | `deploy/helm/redline`: app tier (API with HPA + PDB, worker, singleton live UDP service, web), migrations as a pre-upgrade Job, default-deny NetworkPolicies, non-root read-only pods. `helm lint` clean; 17 objects valid under `kubeconform -strict` (Kubernetes 1.30). Data stores HA via their operators (values.yaml documents CloudNativePG, Altinity ClickHouse, MinIO distributed, Redis Sentinel, Keycloak replicas). |
 
 ## Backup and restore drill
@@ -28,6 +28,19 @@ the box, run `drill` monthly (ISO 27001 A.8.13; CERT-In: keep logs 180 days).
 
 First drill run found a real gap in the *drill*, not the data: formula channels add samples beyond a run's catalog count
 and a live AIS feed kept writing during the export — fixed by verifying against the exported snapshot.
+
+## Offline install rehearsal (2026-12-01) — `sh deploy/rehearse_offline.sh`
+Fresh Docker-in-Docker box, `--network none`, Docker root on LUKS2. It found 4 real install bugs, all fixed:
+
+| Found | Fix |
+|---|---|
+| Keycloak could not start on a **fresh** install: the ASVS password policy rejected the demo users' plain passwords during realm import (existing installs were unaffected, and CI does not start Keycloak) | Realm ships PBKDF2-SHA512 hashes (Keycloak's format); same sign-in, policy unchanged |
+| The encryption check refused a real LUKS root when another mount sat under it (`findmnt` returned 2 lines) | Use the top mount; strip bind-mount `[subdir]` |
+| "REDline is up" was printed before sign-in worked | The installer also waits for the realm; prints diagnostics on timeout |
+| Backup failed on Linux: the API image's non-root user could not write the operator's backup folder | The backup helper runs as the caller's uid |
+
+Result: install 65 s, HTTPS + sign-in, real PX4 log imported (2,870 channels), backup + restore drill passed,
+10 images from the bundle, 0 pulls.
 
 ## Load (CLAUDE.md budgets) — `python deploy/capacity.py`, real 2-hour PX4 flight (47.7 M samples)
 | Measure | Budget | Result |

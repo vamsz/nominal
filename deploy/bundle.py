@@ -27,7 +27,8 @@ echo "== verifying bundle (SHA-256)"
 sha256sum -c SHA256SUMS
 echo "== checking encryption at rest (Postgres, ClickHouse and MinIO volumes live under the Docker root)"
 droot=$(docker info -f '{{.DockerRootDir}}')
-dev=$(findmnt -no SOURCE --target "$droot" 2>/dev/null || true)
+# the top mount wins when mounts are stacked; bind mounts print as /dev/x[/subdir]
+dev=$(findmnt -no SOURCE --target "$droot" 2>/dev/null | tail -n 1 | sed 's/\[.*//' || true)
 if [ -n "$dev" ] && lsblk -s -no TYPE "$dev" 2>/dev/null | grep -q crypt; then
   echo "   $droot is on an encrypted (LUKS/dm-crypt) volume"
 elif [ "${REDLINE_ALLOW_UNENCRYPTED:-0}" = "1" ]; then
@@ -60,14 +61,16 @@ EOF
 fi
 echo "== starting"
 docker compose -p redline -f docker-compose.yml up -d --no-build
-for i in $(seq 1 90); do
-  if docker compose -p redline exec -T api python -c "import urllib.request;urllib.request.urlopen('http://localhost:8000/health/ready')" 2>/dev/null; then
+for i in $(seq 1 150); do
+  # API ready AND sign-in ready (Keycloak imports the realm after the API is already up)
+  if docker compose -p redline exec -T api python -c "import urllib.request as u;u.urlopen('http://localhost:8000/health/ready');u.urlopen('http://keycloak:8080/realms/redline/.well-known/openid-configuration')" 2>/dev/null; then
     echo "== REDline is up: $(grep ^PUBLIC_URL= .env | cut -d= -f2-)  (edge agent binary: ./redline-edge)"
     echo "   TLS uses a self-signed certificate until you replace tls.crt/tls.key in the redline_tls volume"; exit 0
   fi
   sleep 2
 done
-echo "stack did not become ready; see: docker compose -p redline logs" >&2; exit 1
+docker compose -p redline ps -a >&2; docker compose -p redline logs --tail 25 keycloak api >&2
+echo "stack did not become ready in 5 min (above: container states, last Keycloak and API log lines)" >&2; exit 1
 """
 
 

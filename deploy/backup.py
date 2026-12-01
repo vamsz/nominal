@@ -44,7 +44,9 @@ def ch_q(container: str, q: str, password: str, out=None) -> str:
 
 def api_run(net: str, vol: pathlib.Path, env: dict, *args: str) -> dict:
     e = sum((["-e", f"{k}={v}"] for k, v in env.items()), [])
-    out = sh(["docker", "run", "--rm", "--network", net, "-v", f"{vol}:/backup", *e, API_IMAGE, "python", "-m",
+    # as the caller's uid on Linux: the image's own user cannot write a backup folder the operator owns
+    me = ["--user", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []
+    out = sh(["docker", "run", "--rm", "--network", net, "-v", f"{vol}:/backup", *me, *e, API_IMAGE, "python", "-m",
               "app.backup", *args])
     return json.loads(out.strip().splitlines()[-1])
 

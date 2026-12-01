@@ -35,9 +35,21 @@ The installer:
    [Encryption at rest](#encryption-at-rest); `REDLINE_ALLOW_UNENCRYPTED=1` for a lab box with no controlled data);
 3. loads the images;
 4. on first install, generates every secret, the MinIO encryption key, and TLS settings for this host into `.env`;
-5. starts the stack and waits until it is healthy, then prints the HTTPS address.
+5. starts the stack and waits until the API is ready **and** sign-in (Keycloak) answers, then prints the HTTPS
+   address. If that takes more than 5 minutes it prints container states and the last Keycloak and API log lines.
 
-Nothing is downloaded at install time or at runtime: no CDN, no telemetry, no update checks.
+Nothing is downloaded at install time or at runtime: no CDN, no telemetry, no update checks. Every service restarts
+on its own after a reboot or crash (`restart: unless-stopped`).
+
+**Rehearse before going to site.** `sh deploy/rehearse_offline.sh` installs the bundle on a clean Linux box with
+no network at all (`--network none`) and its Docker root on a LUKS2 volume. It then checks:
+
+- HTTP redirects to HTTPS, and the site certificate verifies;
+- a user signs in and a real PX4 log imports;
+- a backup is created, and a restore drill passes;
+- no image was pulled.
+
+The run on 2026-12-01 passed: install took about 65 s, 10 images, 0 pulls.
 
 ## TLS
 

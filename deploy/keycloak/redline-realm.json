@@ -188,8 +188,9 @@
       "credentials": [
         {
           "type": "password",
-          "value": "demo-admin",
-          "temporary": false
+          "temporary": false,
+          "secretData": "{\"value\": \"NDtVxzC7AOw3dACtNoqpAAeE06YiP7jkdZlxsTM+VM/nSdwFKkNkZnyPQYOfcr+WtVgscU/ZPHwwcv0TUsIa4g==\", \"salt\": \"VYkm+WgoSAclo8+oiS9exg==\", \"additionalParameters\": {}}",
+          "credentialData": "{\"hashIterations\": 210000, \"algorithm\": \"pbkdf2-sha512\", \"additionalParameters\": {}}"
         }
       ]
     },
@@ -209,8 +210,9 @@
       "credentials": [
         {
           "type": "password",
-          "value": "demo-lead",
-          "temporary": false
+          "temporary": false,
+          "secretData": "{\"value\": \"qhAxNSTbrsLSmwXMUPrCHn2s4f+ucogn0HcY9YTZ1exGCCNfAUouOfBEGMqmD8bstUfFHbBRa2xrSgjhaHmpvA==\", \"salt\": \"GlxUqiyvTmXJZ3ZCMVU66g==\", \"additionalParameters\": {}}",
+          "credentialData": "{\"hashIterations\": 210000, \"algorithm\": \"pbkdf2-sha512\", \"additionalParameters\": {}}"
         }
       ]
     },
@@ -230,8 +232,9 @@
       "credentials": [
         {
           "type": "password",
-          "value": "demo-engineer",
-          "temporary": false
+          "temporary": false,
+          "secretData": "{\"value\": \"U5vT8KOp66OR1nXYCNT2/kq7jb2oRtzrXSAbNjfGTzraySN/Maovh3Cj6BNuUHOXHtmrm3IQkWXAcVL1Ns0DRQ==\", \"salt\": \"MzYJwlyRXt87Dk5XPwq8ug==\", \"additionalParameters\": {}}",
+          "credentialData": "{\"hashIterations\": 210000, \"algorithm\": \"pbkdf2-sha512\", \"additionalParameters\": {}}"
         }
       ]
     },
@@ -251,8 +254,9 @@
       "credentials": [
         {
           "type": "password",
-          "value": "demo-analyst",
-          "temporary": false
+          "temporary": false,
+          "secretData": "{\"value\": \"EH61SuTgylMX1PSKObGP2PQ7XGIwAuSu8qzoohc9suOlnjsWeJ+xJ/l1Bjl5gb2fHvLygy97jgTvZ1cCCtELNA==\", \"salt\": \"Vwg/6qBRA3g4O37rGbIL+Q==\", \"additionalParameters\": {}}",
+          "credentialData": "{\"hashIterations\": 210000, \"algorithm\": \"pbkdf2-sha512\", \"additionalParameters\": {}}"
         }
       ]
     },
@@ -272,8 +276,9 @@
       "credentials": [
         {
           "type": "password",
-          "value": "demo-govt",
-          "temporary": false
+          "temporary": false,
+          "secretData": "{\"value\": \"kvSt5ko24WwS7e5YZFAVgQWpOBvel0ugJ0PKhUQ5xM04/absv3+bghqP0j8jvePGuyN77Ad/P6iREXrHU2CQ4Q==\", \"salt\": \"wxwYRpmfPbv6hhocHpeQ6w==\", \"additionalParameters\": {}}",
+          "credentialData": "{\"hashIterations\": 210000, \"algorithm\": \"pbkdf2-sha512\", \"additionalParameters\": {}}"
         }
       ]
     }

@@ -1,6 +1,24 @@
 # Progress
 
-## Current phase: P3–P12 done; review findings 1, 3, 4, 5, 6, 9, 15, 16 fixed → next: 8 (parallel ULog parse), 11 (duration variants), 14
+## Current phase: P0–P12 done; review fixed; capacity measured; offline install rehearsed → next: see 2026-12-01 (3)
+
+## 2026-12-01 (3) — the 7 follow-ups
+- Done + pushed: stale share comment (14), CI actions on Node 24, ingest 1 GB in 65 s (8: ULog read once,
+  overlapped inserts), duration limits below/outside + gaps end a stretch (11), ASVS L2 re-review (master realm
+  off public origin, bounded resumable uploads, non-root web, Helm fixes)
+- **Capacity** (`deploy/capacity.py`, docs: performance#capacity): ClickHouse 1 s / 100 s min/max rollups
+  (`samples_minmax`, materialized views, backfill on worker start), faster plot path. Single user p95 63 ms;
+  8 back-to-back users p95 208 ms; server saturates ~90 q/s with 0 errors; 16 users during a 1.25 GB import p95 516 ms.
+- **Offline install rehearsal** (`deploy/rehearse_offline.sh`): clean box, no network, LUKS2 Docker root → PASSED.
+  Found + fixed 4 real bugs: fresh-install Keycloak crash (password policy vs demo users → hashed realm
+  credentials), LUKS check with stacked mounts, "up" before sign-in worked, backup folder permissions on Linux.
+- Compose: `restart: unless-stopped` everywhere (web exited when it started before Keycloak).
+- Tests: API 204 passed / 1 skipped.
+- Next / open:
+  - 16+ back-to-back users exceed p95 300 ms: add a 0.1 s rollup level or ClickHouse CPU (decide with real usage)
+  - CI does not start Keycloak: add a compose smoke job (would have caught the fresh-install crash)
+  - Site installs still ship the 5 demo accounts with known passwords: decide (ask) whether the bundle drops them
+    and creates one first admin with a generated password
 
 ## 2026-12-01 (2) — Review fixes: scoped limits, windowed rate, TLS, encryption at rest, resumable upload, codecs, UX
 - **Scoped limits (finding 1)**: test point `scope` linked (default) | program, evaluation `window`
