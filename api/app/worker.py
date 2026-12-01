@@ -10,7 +10,7 @@ import os
 import tempfile
 import time
 import uuid
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 
 import numpy as np
@@ -25,6 +25,7 @@ from .models import AuditLog, Channel, Icd, Run
 REDIS = RedisSettings(host=os.environ.get("REDIS_HOST", "localhost"))
 APP_URL = os.environ.get("APP_URL", "http://localhost:3000")
 FLUSH_BATCH_SAMPLES = 500_000  # bounded-memory ClickHouse flush threshold (~16 MB per batch)
+INSERT_THREADS = 4  # parallel ClickHouse inserts while parsing continues; in flight <= 2x this many batches
 
 
 ASSET_IDS = ("sys_uuid",)  # board-unique IDs logged by the autopilot (PX4: MCU UUID); model names are not unique
@@ -84,6 +85,7 @@ def ingest(run_id: uuid.UUID) -> None:
         run = db.get(Run, run_id)
         run.status, run.error = "parsing", ""
         db.commit()
+        inserts = ThreadPoolExecutor(INSERT_THREADS)
         try:
             with tempfile.TemporaryDirectory() as d:
                 path = os.path.join(d, "source" + os.path.splitext(run.filename)[1].lower())  # readers key off ext
@@ -97,12 +99,20 @@ def ingest(run_id: uuid.UUID) -> None:
                 t0, t1, total = None, None, 0
                 channels: dict[str, dict] = {}
                 batch, batch_rows = [], 0
+                pending = []
+
+                def flush(b):  # overlap: parse the next batch while ClickHouse writes this one
+                    pending.append(inserts.submit(storage.insert_many, run.id, b))
+                    while len(pending) > 2 * INSERT_THREADS:  # bounded memory
+                        pending.pop(0).result()
+
+                meta: dict = {}
                 icds = None  # Chapter 10: the program's ICDs at parse time (re-parse after importing a new one)
                 if run.format == "ch10":
                     icds = [row for i in db.scalars(select(Icd).where(Icd.program_id == run.program_id))
                             for row in i.rows]
                 for c in parsers.parse_stream(path, run.format, dbc, (run.meta or {}).get("csv_mapping"), icds,
-                                              chunk_rows=FLUSH_BATCH_SAMPLES):
+                                              chunk_rows=FLUSH_BATCH_SAMPLES, meta=meta):
                     ok = np.isfinite(c.v)
                     t_ns, v = c.t_ns[ok], c.v[ok]
                     name = c.name[:255]
@@ -125,20 +135,23 @@ def ingest(run_id: uuid.UUID) -> None:
                         batch_rows += take
                         pos += take
                         if batch_rows >= FLUSH_BATCH_SAMPLES:  # bounded memory, bounded insert payloads
-                            storage.insert_many(run.id, batch)
+                            flush(batch)
                             batch, batch_rows = [], 0
                     t0 = int(t_ns.min()) if t0 is None else min(t0, int(t_ns.min()))
                     t1 = int(t_ns.max()) if t1 is None else max(t1, int(t_ns.max()))
                     total += len(v)
                 if batch:
-                    storage.insert_many(run.id, batch)
+                    flush(batch)
+                with inserts:
+                    for f in pending:
+                        f.result()  # any failed insert fails the ingest
                 for name, info in channels.items():
                     db.add(Channel(id=info["id"], run_id=run.id, name=name, unit=info["unit"],
                                    sample_count=info["count"], v_min=info["v_min"], v_max=info["v_max"],
                                    v_mean=info["v_sum"] / info["count"]))
                 seen = set(channels)
                 mapping = (run.meta or {}).get("csv_mapping")
-                run.meta = {**(run.meta or {}), **parsers.metadata(path, run.format, mapping)}  # keep provenance
+                run.meta = {**(run.meta or {}), **(meta or parsers.metadata(path, run.format, mapping))}  # provenance
                 detect_asset(db, run)
                 if run.format == "mpegts":  # STANAG 4609: make the video playable in any browser
                     run.meta = {**run.meta, **remux_video(path, run)}
@@ -150,6 +163,7 @@ def ingest(run_id: uuid.UUID) -> None:
                                                            "seconds": round(time.perf_counter() - started, 2)}))
             db.commit()
         except Exception as e:  # noqa: BLE001
+            inserts.shutdown(cancel_futures=True)  # no insert may land after the run is marked failed
             # ponytail: failures are marked, not retried — a bad file stays bad; POST /runs/{id}/reparse retries.
             db.rollback()
             run = db.get(Run, run_id)

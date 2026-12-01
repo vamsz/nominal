@@ -8,8 +8,8 @@ Measured numbers on real data, how they were measured, and how to size a server.
 
 | Measure | Budget | Result | How measured |
 |---|---|---|---|
-| Ingest 1 GB of ULog | < 2 min on 8 cores | **89.1 s** | 4 genuine PX4 Flight Review logs (2-hour flights, 4 airframes), 1,249 MB, 285 M samples, uploaded together; worker limited to 8 CPUs |
-| Ingest one 314 MB ULog | n/a | 40.5 s | Same harness, one file |
+| Ingest 1 GB of ULog | < 2 min on 8 cores | **65.3 s** | 4 genuine PX4 Flight Review logs (2-hour flights, 4 airframes), 1,249 MB, 285 M samples, uploaded together; worker limited to 8 CPUs |
+| Ingest one 314 MB ULog | n/a | 30.5 s | Same harness, one file (a single 1 GB file at this rate: about 97 s) |
 | Plot query at any zoom, 16 concurrent users | < 300 ms | **p95 201 ms**, p99 263 ms, 161 queries/s, 0 errors | Real Pixhawk 6X flight, random windows from full run to 0.1 % |
 | Plot query, single user | < 300 ms | p95 50 ms | Same |
 | File to first plot | < 30 s | Seconds for typical flight logs (a 4 MB log parses in about 1.5 s) | Import page |
@@ -28,8 +28,8 @@ python deploy/loadtest.py     # plot query latency under concurrency
 
 - Each import runs in its own process; four imports run in parallel by default. Throughput scales with cores until
   ClickHouse insert bandwidth becomes the limit.
-- A single file is parsed on one core. A single 1 GB file therefore takes about 2.1 minutes today; parallel parsing
-  of ULog topics will bring it under the budget.
+- Within one import, ClickHouse inserts run on 4 threads while the file is still being parsed, and ULog metadata
+  comes from the same read as the samples (the file is read once).
 - Memory per import is bounded: the worker flushes every 500,000 samples (about 16 MB).
 
 ## Sizing

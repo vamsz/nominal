@@ -111,3 +111,12 @@ def test_j1939_pgn():
 def test_can_without_dbc_fails_clearly():
     with pytest.raises(ValueError, match="DBC"):
         list(parsers.parse(str(REAL / "kenworth_t660_drive.log"), "candump"))
+
+
+def test_ulog_stream_metadata_equals_separate_read():
+    """Ingest takes ULog metadata from the log it already parsed (one file read instead of two): same result."""
+    path = str(REAL / "px4_v6x_hexa_flight.ulg")
+    meta: dict = {}
+    n = sum(len(c.v) for c in parsers.parse_stream(path, "ulog", meta=meta))
+    assert n > 0 and meta == parsers.metadata(path, "ulog")
+    assert meta["utc_offset_ns"] > 0 and meta["params"] > 0

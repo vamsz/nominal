@@ -95,8 +95,10 @@ def parse(path: str, fmt: str, dbc_path: str | None = None, csv_mapping: dict | 
 
 
 def parse_stream(path: str, fmt: str, dbc_path: str | None = None, csv_mapping: dict | None = None,
-                 icd_rows: list[dict] | None = None, chunk_rows: int = 500_000) -> Iterator[Channel]:
-    """Bounded-memory streaming parser: yields Channel chunks of at most chunk_rows samples."""
+                 icd_rows: list[dict] | None = None, chunk_rows: int = 500_000,
+                 meta: dict | None = None) -> Iterator[Channel]:
+    """Bounded-memory streaming parser: yields Channel chunks of at most chunk_rows samples.
+    ULog fills `meta` (same as metadata()) from the log it already parsed, saving a second read of the file."""
     if not csv_mapping and fmt == "csv":
         yield from parse_csv_stream(path, chunk_rows=min(chunk_rows, 200_000))
         return
@@ -104,7 +106,7 @@ def parse_stream(path: str, fmt: str, dbc_path: str | None = None, csv_mapping: 
         yield from parse_can_stream(path, dbc_path, chunk_frames=min(chunk_rows, 200_000))
         return
     if not csv_mapping and fmt == "ulog":
-        yield from parse_ulog_stream(path, chunk_rows=chunk_rows)
+        yield from parse_ulog_stream(path, chunk_rows=chunk_rows, meta=meta)
         return
     for ch in parse(path, fmt, dbc_path, csv_mapping, icd_rows):
         n = len(ch.v)
@@ -302,11 +304,13 @@ def px4_unit(field: str) -> str:
     return next((u for suf, u in _PX4_SUFFIX if base.endswith(suf)), "")
 
 
-def parse_ulog(path: str) -> Iterator[Channel]:
+def parse_ulog(path: str, meta: dict | None = None) -> Iterator[Channel]:
     """PX4 ULog: one channel per numeric field per topic instance. Time = boot-relative µs → ns."""
     from pyulog import ULog
 
     log = ULog(path)
+    if meta is not None:
+        meta.update(_ulog_meta(log))
     for d in log.data_list:
         topic = d.name if d.multi_id == 0 else f"{d.name}_{d.multi_id}"
         t_ns = d.data["timestamp"].astype(np.int64) * 1000
@@ -317,9 +321,9 @@ def parse_ulog(path: str) -> Iterator[Channel]:
         yield from _px4_derived(d.name, topic, d.data, t_ns)
 
 
-def parse_ulog_stream(path: str, chunk_rows: int = 500_000) -> Iterator[Channel]:
+def parse_ulog_stream(path: str, chunk_rows: int = 500_000, meta: dict | None = None) -> Iterator[Channel]:
     """Streaming ULog reader: slices oversized topics into <= chunk_rows batches."""
-    for ch in parse_ulog(path):
+    for ch in parse_ulog(path, meta):
         n = len(ch.v)
         if n <= chunk_rows:
             yield ch
@@ -441,7 +445,10 @@ def metadata(path: str, fmt: str, csv_mapping: dict | None = None) -> dict:
         return {}
     from pyulog import ULog
 
-    log = ULog(path)
+    return _ulog_meta(ULog(path, ["vehicle_gps_position", "sensor_gps"]))  # header, params, messages always read
+
+
+def _ulog_meta(log) -> dict:
     keep = ("sys_name", "ver_hw", "ver_hw_subtype", "ver_sw", "ver_sw_branch", "ver_sw_release", "sys_os_name",
             "sys_os_ver", "sys_uuid", "sys_mcu", "sys_toolchain", "sys_airframe")
     info = {k: str(v) for k, v in log.msg_info_dict.items() if k in keep}

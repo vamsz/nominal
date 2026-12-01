@@ -1,5 +1,5 @@
 {
-  "date": "2026-11-30 22:57:13",
+  "date": "2026-12-01 14:43:57",
   "worker_cpus": 8.0,
   "host": "Windows-11-10.0.26300-SP0",
   "single": {
@@ -7,13 +7,13 @@
     "mb": 313.7,
     "channels": 527,
     "samples": 47713613,
-    "upload_s": 3.1,
-    "ingest_s": 37.4,
-    "total_s": 40.5,
-    "run_id": "e9f326e1-2f2e-46ec-92c2-9859ad799f86"
+    "upload_s": 3.5,
+    "ingest_s": 26.9,
+    "total_s": 30.5,
+    "run_id": "e5a3c662-7e89-46bd-aa6e-78e5d2120833"
   },
   "batch": {
-    "wall_s": 89.1,
+    "wall_s": 65.3,
     "mb": 1249.4,
     "samples": 285358006,
     "runs": [
@@ -22,40 +22,40 @@
         "mb": 313.7,
         "channels": 527,
         "samples": 47713613,
-        "upload_s": 8.6,
-        "ingest_s": 59.2,
-        "total_s": 67.7,
-        "run_id": "1145b733-bc88-41be-b789-613ec608e354"
+        "upload_s": 8.4,
+        "ingest_s": 37.9,
+        "total_s": 46.2,
+        "run_id": "cf028c9f-9da0-4a35-8463-e6a371382345"
       },
       {
         "file": "81e8a427-3409-4035-9223-32972b79c951.ulg",
         "mb": 313.6,
         "channels": 2376,
         "samples": 66282479,
-        "upload_s": 8.6,
-        "ingest_s": 67.6,
-        "total_s": 76.2,
-        "run_id": "1f7444dd-a939-4847-8641-f1bea56828ac"
+        "upload_s": 6.6,
+        "ingest_s": 44.7,
+        "total_s": 51.3,
+        "run_id": "06719db4-9aec-44a6-b0f7-b035ad651156"
       },
       {
         "file": "f67cc7c0-3e98-4fab-86e6-8da91ba8b02f.ulg",
         "mb": 313.4,
         "channels": 2062,
         "samples": 103687481,
-        "upload_s": 6.2,
-        "ingest_s": 82.9,
-        "total_s": 89.1,
-        "run_id": "7161d997-30db-466b-99fc-fec629030ab8"
+        "upload_s": 9.1,
+        "ingest_s": 56.2,
+        "total_s": 65.3,
+        "run_id": "f34f78f5-b395-4878-b014-531e57e7ad8a"
       },
       {
         "file": "52011bbb-0bd3-40f7-93b5-95971760fd72.ulg",
         "mb": 308.7,
         "channels": 1922,
         "samples": 67674433,
-        "upload_s": 8.7,
-        "ingest_s": 64.8,
-        "total_s": 73.5,
-        "run_id": "cbf9037e-3586-48d4-b447-ad7c5b6bd194"
+        "upload_s": 8.9,
+        "ingest_s": 43.5,
+        "total_s": 52.3,
+        "run_id": "44bb580e-5917-4149-8354-52ff1f3b42b6"
       }
     ]
   },
