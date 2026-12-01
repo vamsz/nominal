@@ -16,6 +16,8 @@ def upgrade():
 
 
 def downgrade():
+    # Browser uploads have no device and cannot exist in the old schema; they are staging state, not data.
+    op.execute("DELETE FROM chunked_uploads WHERE device_id IS NULL")
     op.drop_column("chunked_uploads", "opts")
     op.drop_column("chunked_uploads", "user_id")
     op.alter_column("chunked_uploads", "device_id", existing_type=sa.Uuid(), nullable=False)
