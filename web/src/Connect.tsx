@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { api } from "./auth";
-import { go, toast } from "./lib";
+import { go, inSector, Sector, toast, useSector } from "./lib";
 import { Feed, PushHelp } from "./Live";
 import { PanelFrame } from "./Workbook";
 
@@ -15,34 +15,34 @@ type Disc = { agent_online: boolean; mavlink_ports: number[]; nmea_ports: number
 type Program = { id: string; name: string; my_role: string | null };
 
 type How = "listen-mavlink" | "listen-nmea" | "pull-adsb" | "pull-ais" | "push" | "link";
-type App = { id: string; name: string; group: string; blurb: string; how: How; steps?: (host: string, port: number) => string[]; link?: string };
+type App = { id: string; name: string; group: string; blurb: string; how: How; only?: Sector[]; steps?: (host: string, port: number) => string[]; link?: string };
 
 /** What a tester / pilot already runs, and the one-time setting that makes it stream into REDline. */
 const APPS: App[] = [
-  { id: "qgc", group: "Flight", name: "QGroundControl", blurb: "PX4 / ArduPilot ground station", how: "listen-mavlink",
+  { id: "qgc", group: "Flight", name: "QGroundControl", blurb: "PX4 / ArduPilot ground station", how: "listen-mavlink", only: ["defense", "maritime"],
     steps: (h, p) => ["Open QGroundControl → Application Settings → MAVLink.", "Tick “Enable MAVLink forwarding”.",
       `Host name: ${h}:${p}`, "Keep flying as usual: REDline picks it up the moment telemetry flows."] },
-  { id: "mp", group: "Flight", name: "Mission Planner", blurb: "ArduPilot ground station (Windows)", how: "listen-mavlink",
+  { id: "mp", group: "Flight", name: "Mission Planner", blurb: "ArduPilot ground station (Windows)", how: "listen-mavlink", only: ["defense", "maritime"],
     steps: (h, p) => ["In Mission Planner press Ctrl+F → “MAVLink Mirror”.", `Outbound UDP · host ${h} · port ${p}`,
       "Leave “Write access” unticked (REDline only listens).", "Click Connect in that dialog."] },
-  { id: "mavproxy", group: "Flight", name: "MAVProxy / mavlink-router", blurb: "telemetry radio or companion computer", how: "listen-mavlink",
+  { id: "mavproxy", group: "Flight", name: "MAVProxy / mavlink-router", blurb: "telemetry radio or companion computer", how: "listen-mavlink", only: ["defense", "maritime"],
     steps: (h, p) => ["MAVProxy:", `mavproxy.py --master=/dev/ttyUSB0 --out=udp:${h}:${p}`, "or mavlink-router (/etc/mavlink-router/main.conf):",
       `[UdpEndpoint redline]\nMode = Normal\nAddress = ${h}\nPort = ${p}`] },
-  { id: "px4", group: "Flight", name: "PX4 autopilot / SITL", blurb: "straight from the flight controller or simulator", how: "listen-mavlink",
+  { id: "px4", group: "Flight", name: "PX4 autopilot / SITL", blurb: "straight from the flight controller or simulator", how: "listen-mavlink", only: ["defense"],
     steps: (h, p) => ["In the PX4 shell (pxh> or MAVLink console):", `mavlink start -u 14590 -o ${p} -t ${h} -m onboard -r 400000`,
       "Make it permanent in etc/extras.txt on the SD card."] },
-  { id: "ardu", group: "Flight", name: "ArduPilot / ArduSub SITL", blurb: "simulator or companion with MAVProxy", how: "listen-mavlink",
+  { id: "ardu", group: "Flight", name: "ArduPilot / ArduSub SITL", blurb: "simulator or companion with MAVProxy", how: "listen-mavlink", only: ["defense", "maritime"],
     steps: (h, p) => [`sim_vehicle.py -v ArduCopter --out=udp:${h}:${p}`, "On a vehicle: SERIALx_PROTOCOL = 2 into a telemetry bridge, then MAVProxy as above."] },
-  { id: "opencpn", group: "Maritime", name: "OpenCPN", blurb: "chart plotter on the bridge laptop", how: "listen-nmea",
+  { id: "opencpn", group: "Maritime", name: "OpenCPN", blurb: "chart plotter on the bridge laptop", how: "listen-nmea", only: ["maritime"],
     steps: (h, p) => ["OpenCPN → Options → Connections → Add Connection.", "Type: Network · Protocol: UDP",
       `Address: ${h} · DataPort: ${p}`, "Tick “Output on this port” (and receive input as usual)."] },
-  { id: "signalk", group: "Maritime", name: "Signal K server", blurb: "boat data hub", how: "listen-nmea",
+  { id: "signalk", group: "Maritime", name: "Signal K server", blurb: "boat data hub", how: "listen-nmea", only: ["maritime"],
     steps: (h, p) => ["Server → Plugin Config → “Signal K to NMEA 0183” (enable the sentences you want).",
       `Server → Data Connections → add NMEA 0183 output over UDP to ${h}:${p}.`] },
-  { id: "ais", group: "Maritime", name: "AIS receiver", blurb: "dAISy, rtl-ais, transponder with network output", how: "listen-nmea",
+  { id: "ais", group: "Maritime", name: "AIS receiver", blurb: "dAISy, rtl-ais, transponder with network output", how: "listen-nmea", only: ["maritime"],
     steps: (h, p) => [`rtl-ais: rtl_ais -h ${h} -P ${p}`, `Network AIS / multiplexer: set UDP output to ${h}:${p}.`] },
-  { id: "adsb", group: "Air picture", name: "ADS-B traffic (OpenSky)", blurb: "live aircraft over the range — no setup", how: "pull-adsb" },
-  { id: "aisnet", group: "Air picture", name: "AIS traffic (Digitraffic)", blurb: "live ships in Finnish / Baltic waters — no setup", how: "pull-ais" },
+  { id: "adsb", group: "Air picture", name: "ADS-B traffic (OpenSky)", blurb: "live aircraft over the range — no setup", how: "pull-adsb", only: ["defense", "space"] },
+  { id: "aisnet", group: "Air picture", name: "AIS traffic (Digitraffic)", blurb: "live ships in Finnish / Baltic waters — no setup", how: "pull-ais", only: ["maritime"] },
   { id: "push", group: "Lab & scripts", name: "Python · LabVIEW · MATLAB · Telegraf", blurb: "anything that can POST a line of data", how: "push" },
   { id: "edge", group: "Files & range", name: "Edge agent", blurb: "range box: folder sync + MAVLink capture, offline-first", how: "link", link: "devices" },
   { id: "pfr", group: "Files & range", name: "PX4 Flight Review / URL", blurb: "pull logs from a review server or link", how: "link", link: "connections" },
@@ -74,6 +74,7 @@ export function Connect() {
     mutationFn: (id: string) => api(`/live/${id}/stop`, { method: "POST" }),
     onSettled: () => qc.invalidateQueries({ queryKey: ["discovered"] }),
   });
+  const sector = useSector();
   const feedOf = (a: App) => d?.feeds.find((f) => f.app === a.id);
   const record = (s: Source) => start.mutateAsync({ kind: s.protocol === "mavlink" ? "mavlink_udp" : "nmea_udp", port: s.port, name: s.what.split(" · ")[0] })
     .then((f) => go(`/live/${f.id}`)).catch(() => {});
@@ -116,11 +117,11 @@ export function Connect() {
         </div>
       </PanelFrame>
 
-      {["Flight", "Maritime", "Air picture", "Lab & scripts", "Files & range"].map((g) => (
+      {["Flight", "Maritime", "Air picture", "Lab & scripts", "Files & range"].filter((g) => APPS.some((a) => a.group === g && inSector(sector, a.only))).map((g) => (
         <section key={g} className="cx-group">
           <h3 className="cx-group-title">{g}</h3>
           <div className="cx-apps">
-            {APPS.filter((a) => a.group === g).map((a) => {
+            {APPS.filter((a) => a.group === g && inSector(sector, a.only)).map((a) => {
               const f = feedOf(a);
               return (
                 <div key={a.id} className={`cx-app${f?.connected ? " on" : ""}`} data-app={a.id}>

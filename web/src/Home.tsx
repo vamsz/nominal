@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "./auth";
-import { ago, fmtDur, go, Me, Run } from "./lib";
+import { ago, fmtDur, go, Me, Run, SECTOR_FORMATS, useSector } from "./lib";
 
 type Alert = { level: "fail" | "pending"; text: string; detail: string; run_id: string; at: string };
 type Health = { program_id: string; program: string; points: number; closed: number; next: string | null; open_findings: number };
@@ -17,6 +17,7 @@ export function Home({ me }: { me?: Me }) {
     refetchInterval: (q) => (q.state.data?.stats.processing || q.state.data?.today.live_now ? 3000 : 15000) });
   const recent = useQuery({ queryKey: ["recent", 15], queryFn: () => api<Recent[]>("/runs/recent?limit=15"), refetchInterval: 15000 });
   const h = home.data;
+  const sector = useSector();
   const empty = h && h.stats.runs === 0;
 
   return (
@@ -29,7 +30,7 @@ export function Home({ me }: { me?: Me }) {
       {empty && (
         <div className="glass card empty">
           <p>No data yet.</p>
-          <p className="muted"><a href="#/import">Import</a> a log (ULog, MAVLink, CSV, NMEA, CAN, GoPro video) or start a <a href="#/live">live feed</a>.</p>
+          <p className="muted"><a href="#/import">Import</a> a log ({SECTOR_FORMATS[sector ?? "all"]}) or start a <a href="#/live">live feed</a>.</p>
         </div>
       )}
       <div className="home-grid">

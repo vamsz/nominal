@@ -807,3 +807,10 @@ main > .wb-panel { margin-bottom: 12px; }
 .cx-warn { color: var(--ink-2); }
 .cx-btns { display: flex; gap: 6px; grid-column: 2; grid-row: 1; }
 .cx-hints { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+
+/* ---------- sector picker (first sign-in) + top-bar switch ---------- */
+.sector-pick { width: min(720px, 92vw); }
+.sector-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 14px; }
+.sector-opt { display: grid; gap: 4px; text-align: left; padding: 14px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--panel); color: inherit; cursor: pointer; }
+.sector-opt:hover, .sector-opt:focus-visible { border-color: var(--ink); background: var(--glass-hover); }
+.sector-switch { font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: 0.06em; padding: 4px 6px; max-width: 150px; }

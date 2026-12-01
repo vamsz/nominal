@@ -12,7 +12,7 @@ import { PanelFrame } from "./Workbook";
 import { Import } from "./Import";
 import { LiveOps, LiveView } from "./Live";
 import { MaritimeOps } from "./Maritime";
-import { ago, go, label, Me, setThemePref, ThemePref, toast, useRoute, useTheme, useToasts } from "./lib";
+import { ago, go, inSector, label, Me, Sector, SECTORS, setSector, setThemePref, ThemePref, toast, useRoute, useSector, useTheme, useToasts } from "./lib";
 import { Analyst } from "./Analyst";
 import { Palette } from "./Palette";
 import { PlanView } from "./Plans";
@@ -112,6 +112,25 @@ function SettingsMenu({ me }: { me?: Me }) {
   );
 }
 
+/** First sign-in: pick the industry, so only its apps show. Changeable any time from the top bar. */
+function SectorPicker() {
+  return (
+    <div className="help-overlay" role="dialog" aria-modal="true" aria-label="Choose your sector">
+      <div className="glass card sector-pick">
+        <h2>What are you testing?</h2>
+        <p className="muted small">REDline shows only the apps for your sector. You can switch any time from the top bar.</p>
+        <div className="sector-grid">
+          {SECTORS.map((s) => (
+            <button key={s.id} className="sector-opt" onClick={() => setSector(s.id)}>
+              <b>{s.name}</b><span className="muted small">{s.blurb}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Logo() {
   return (
     <a className="logo" href="#/">REDline</a>
@@ -144,7 +163,8 @@ function Shell() {
     }
     return isAdmin || ["program_lead", "test_engineer"].includes(p?.my_role ?? "");
   };
-  const RailLink = ({ to, icon, label: text }: { to: string; icon: string; label: string }) =>
+  const sector = useSector();
+  const RailLink = ({ to, icon, label: text, only }: { to: string; icon: string; label: string; only?: Sector[] }) => !inSector(sector, only) ? null :
     <a href={`#/${to}`} className={section === to ? "active" : ""} aria-label={text} title={text}><Icon name={icon} size={19} /></a>;
 
   const [help, setHelp] = useState(false);
@@ -165,6 +185,7 @@ function Shell() {
   return (
     <div className="app">
     <Banner text={me.data?.classification} />
+    {!sector && <SectorPicker />}
     <header className="appbar">
       <a className="mark" href="#/" aria-label="REDline home" title="REDline"><span /></a>
       <div className="crumbs-top">
@@ -181,6 +202,9 @@ function Shell() {
         <Icon name="search" size={16} /><span>Search or type a command</span><kbd>/</kbd>
       </button>
       <div className="appbar-right">
+        <select className="sector-switch" value={sector ?? "all"} onChange={(e) => setSector(e.target.value as Sector)} aria-label="Sector" title="Which sector's apps to show">
+          {SECTORS.map((s) => <option key={s.id} value={s.id}>{s.id === "all" ? "All sectors" : s.name}</option>)}
+        </select>
         <button className="btn ghost small ai-btn" onClick={() => window.dispatchEvent(new Event("redline:ai"))} title="Ask the AI analyst">✦ Ask AI</button>
         <button className="icon-btn" onClick={() => setHelp(true)} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
         <SettingsMenu me={me.data} />
@@ -194,8 +218,8 @@ function Shell() {
           <RailLink to="import" icon="import" label="Import" />
           <RailLink to="live" icon="live" label="Live" />
           <RailLink to="programs" icon="programs" label="Programs" />
-          <RailLink to="autonomy" icon="autonomy" label="Autonomy" />
-          <RailLink to="maritime" icon="maritime" label="Sea & Maritime" />
+          <RailLink to="autonomy" icon="autonomy" label="Autonomy" only={["defense", "maritime"]} />
+          <RailLink to="maritime" icon="maritime" label="Sea & Maritime" only={["maritime"]} />
           <RailLink to="assets" icon="assets" label="Assets & fleet" />
           <RailLink to="shared" icon="share" label="Shared with me" />
           {isAdmin && <>

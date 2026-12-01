@@ -4,13 +4,16 @@ export const USER = process.env.E2E_USER ?? "lead";
 export const PASS = process.env.E2E_PASS ?? "demo-lead";
 export const SHOTS = process.env.E2E_SHOTS ?? "e2e-shots";
 
-export async function login(page: Page, user = USER, pass = PASS) {
+export async function login(page: Page, user = USER, pass = PASS, sector: string | null = "all") {
   await page.goto("/");
   await page.getByRole("button", { name: "Sign in with SSO" }).click();
   await page.locator("#username").fill(user);
   await page.locator("#password").fill(pass);
   await page.locator("#kc-login").click();
   await expect(page.locator("nav").getByRole("link", { name: "Programs" })).toBeVisible();
+  if (sector) { // first sign-in asks for a sector; specs that are not about it see every app
+    await page.evaluate((s) => { localStorage.setItem("redline.sector", s); window.dispatchEvent(new Event("redline:sector")); }, sector);
+  }
 }
 
 /** Layout must never scroll sideways (the bug from the user's screenshot). */

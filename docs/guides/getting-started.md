@@ -54,6 +54,19 @@ The development realm includes four users, one per role:
 Replace them with your directory (LDAP / Active Directory) or SSO before real use. See
 [Users, roles and access](admin/users-access.md).
 
+The first time you sign in, REDline asks **What are you testing?** Pick your sector, and only its apps are shown.
+Switch any time with the sector menu in the top bar. The choice is remembered per browser.
+
+| Sector | Shows | Hides |
+|---|---|---|
+| Defense | Autonomy, avionics ICDs (Ch10 / 1553 / 429), HIL benches, MAVLink ground stations, ADS-B air picture | Sea & Maritime, chart plotters, AIS |
+| Maritime | Sea & Maritime, Autonomy, OpenCPN / Signal K / AIS, ArduSub / Rover ground stations | avionics ICDs, HIL benches, ADS-B |
+| Space | avionics ICDs, HIL benches, ADS-B air picture; static fire analysis on any run with thrust data | Sea & Maritime, Autonomy, drone ground stations |
+| Everything | every app | nothing |
+
+Hiding is only a view: data, links and access rights are the same in every sector, and a run's own tabs (static
+fire, maritime, replay) appear whenever its data calls for them.
+
 ## 4. Create a program
 
 Sign in as `lead`. Open **Programs** in the left rail and create a program, for example `UAS-7 flight test`.

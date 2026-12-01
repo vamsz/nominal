@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useState } from "react";
 
 import { api } from "./auth";
-import { ago, go, label, Me, toast } from "./lib";
+import { ago, go, inSector, label, Me, Sector, toast, useSector } from "./lib";
 import { Connections } from "./Connections";
 import { CalibrationTab, FracasTab, HilBenchesTab, TestCardsTab } from "./DefenseOps";
 import { AutonomyTab } from "./Autonomy";
@@ -26,6 +26,7 @@ export type Finding = {
 type Formula = { id: string; name: string; unit: string; expression: string; inputs: string[]; created_at: string };
 type Workbook = { id: string; name: string; channels: string[]; created_at: string };
 
+const ONLY: Record<string, Sector[]> = { icds: ["defense", "space"], hil: ["defense", "space"], autonomy: ["defense", "maritime"] };
 const MEMBER_ROLES = ["program_lead", "test_engineer", "analyst", "external_viewer"];
 /** Program navigation grouped by application, the way a test campaign flows. URLs stay #/programs/:id/:tab. */
 const GROUPS = [
@@ -43,7 +44,8 @@ export function ProgramDetail({ id, tab, me }: { id: string; tab?: string; me?: 
   const canPlan = isAdmin || role === "program_lead";
   const active = tab ?? "runs";
   const segments = useQuery({ queryKey: ["segments", id], queryFn: () => api<unknown[]>(`/programs/${id}/segments`) });
-  const shown = (k: string) => (k !== "shares" || canPlan) && (k !== "autonomy" || !!segments.data?.length || active === k);
+  const sector = useSector();
+  const shown = (k: string) => (inSector(sector, ONLY[k]) || active === k) && (k !== "shares" || canPlan) && (k !== "autonomy" || !!segments.data?.length || active === k);
   const group = GROUPS.find(([, tabs]) => tabs.some(([k]) => k === active)) ?? GROUPS[0];
 
   if (program.error) return <div className="glass card empty"><h2>Program not found</h2><p className="muted">It doesn't exist or you don't have access. <a href="#/programs">All programs</a></p></div>;

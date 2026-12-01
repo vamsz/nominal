@@ -85,3 +85,31 @@ export function useTheme(): [ThemePref, "light" | "dark"] {
   }, []);
   return [pref, (document.documentElement.dataset.theme as "light" | "dark") || "light"];
 }
+
+// ---------- sector: which industry's apps to show (picked on first sign-in, switchable in the top bar) ----------
+// ponytail: remembered per browser like the theme; move to the user profile / program if teams ask for it
+export type Sector = "defense" | "maritime" | "space" | "all";
+export const SECTORS: { id: Sector; name: string; blurb: string }[] = [
+  { id: "defense", name: "Defense", blurb: "Drones / UAS, missiles, ground autonomy, weapons test ranges" },
+  { id: "maritime", name: "Maritime", blurb: "USV / UUV, vessels, sonar, CTD, NMEA / AIS, sea trials" },
+  { id: "space", name: "Space", blurb: "Launch vehicles, rocket motor static fires, avionics telemetry (Ch10, 1553, 429)" },
+  { id: "all", name: "Everything", blurb: "Show every app" },
+];
+const SECTOR_KEY = "redline.sector";
+const sectorNow = () => (localStorage.getItem(SECTOR_KEY) as Sector | null);
+export function setSector(s: Sector) {
+  localStorage.setItem(SECTOR_KEY, s);
+  window.dispatchEvent(new Event("redline:sector"));
+}
+export const useSector = () => useSyncExternalStore((cb) => {
+  window.addEventListener("redline:sector", cb);
+  return () => window.removeEventListener("redline:sector", cb);
+}, sectorNow);
+/** Is a feature tagged for these sectors visible in the chosen one? Untagged features show everywhere. */
+export const SECTOR_FORMATS: Record<Sector, string> = {
+  defense: "PX4 ULog · MAVLink tlog · IRIG 106 Ch10 (1553 / 429) · STANAG 4609 video · CAN (.log/.blf + .dbc) · ROS 2 bags · CSV",
+  maritime: "NMEA 0183 / 2000 / AIS · Sea-Bird .cnv · Triton .xtf sonar · MAVLink tlog (ArduSub / Rover) · ROS 2 bags · CSV",
+  space: "Static fire DAQ CSV · RASP .eng · IRIG 106 Ch10 (1553 / 429) · CAN (.log/.blf + .dbc) · CSV",
+  all: "PX4 ULog · MAVLink tlog · CSV · NMEA 0183 / 2000 / AIS · Sea-Bird .cnv · Triton .xtf · Ch10 · STANAG 4609 · ROS 2 bags · CAN (.log/.blf + .dbc)",
+};
+export const inSector = (s: Sector | null, tags?: Sector[]) => !tags || !s || s === "all" || tags.includes(s);

@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DragEvent, useRef, useState } from "react";
 
 import { api } from "./auth";
-import { ago, fmtBytes, go, Run } from "./lib";
+import { ago, fmtBytes, go, Run, SECTOR_FORMATS, useSector } from "./lib";
 import { uploadRun } from "./Runs";
 import { Mapping, MappingWizard, needsMapping, Preview } from "./Wizard";
 
@@ -47,6 +47,7 @@ export function Import() {
   const programs = useQuery({ queryKey: ["programs"], queryFn: () => api<Program[]>("/programs") });
   const me = useQuery({ queryKey: ["me"], queryFn: () => api<{ roles: string[] }>("/me") });
   const writable = (programs.data ?? []).filter((p) => me.data?.roles.includes("org_admin") || ["program_lead", "test_engineer"].includes(p.my_role ?? ""));
+  const sector = useSector();
   const [pid, setPid] = useState("");
   const program = pid || writable[0]?.id || "";
   const points = useQuery({ queryKey: ["test-points", program], enabled: !!program, queryFn: () => api<TP[]>(`/programs/${program}/test-points`) });
@@ -152,7 +153,7 @@ export function Import() {
       {!writable.length ? <p className="glass card muted">You need program lead or test engineer rights in a program to import.</p> : (
         <section className={`glass card dropzone big ${drag ? "drag" : ""}`} onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
           <div className="drop-title">Drop files or a folder here</div>
-          <div className="muted small">PX4 ULog · MAVLink tlog · CSV · NMEA 0183 / 2000 / AIS · Sea-Bird .cnv · Triton .xtf · ROS 2 bags (.mcap/.db3) · CAN (.log/.blf + .dbc)</div>
+          <div className="muted small">{SECTOR_FORMATS[sector ?? "all"]}</div>
           <div className="row" style={{ justifyContent: "center", marginTop: 12 }}>
             <label className="btn small">Choose files<input type="file" multiple hidden onChange={(e) => { take(Array.from(e.target.files ?? [])); e.target.value = ""; }} /></label>
             <label className="btn ghost small">Choose folder<input type="file" multiple hidden {...{ webkitdirectory: "" }} onChange={(e) => { take(Array.from(e.target.files ?? [])); e.target.value = ""; }} /></label>
