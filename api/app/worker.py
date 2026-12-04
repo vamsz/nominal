@@ -5,6 +5,7 @@ Idempotent: every attempt first clears the run's previous samples/channels.
 """
 
 import asyncio
+import logging
 import multiprocessing
 import os
 import tempfile
@@ -21,6 +22,8 @@ from sqlalchemy import delete, func, select
 from . import parsers, pipeline, storage
 from .db import SessionLocal
 from .models import AuditLog, Channel, Icd, Run
+
+log = logging.getLogger(__name__)
 
 REDIS = RedisSettings(host=os.environ.get("REDIS_HOST", "localhost"))
 APP_URL = os.environ.get("APP_URL", "http://localhost:3000")
@@ -199,6 +202,14 @@ def refresh(run_id: uuid.UUID) -> None:
             run = db.get(Run, run_id)
             run.error = f"post-processing failed: {type(e).__name__}: {e}"[:2000]
             db.commit()
+        try:  # automatic findings (health.py): after checks, so derived channels are scanned too
+            from . import health
+
+            health.run_scan(db, run)
+            db.commit()
+        except Exception as e:  # noqa: BLE001 - a scan failure never touches the run's data or status
+            db.rollback()
+            log.warning("health scan failed for %s: %s", run_id, e)
 
 
 def _emit_run_events(db, run: Run, summary: dict) -> list:

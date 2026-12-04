@@ -212,6 +212,42 @@ def derive_ulog2csv(dest: pathlib.Path):
         shutil.copy(next(pathlib.Path(d).glob("*.csv")), dest)
 
 
+UAVFD = "https://zenodo.org/api/records/7648996/files/{}.mat/content"
+UAVFD_HEALTHY = {"NO_FAULT1": "8fa683680232dae902d7c906853fb80f5b89ffb6b43ff8e97b708bd8f8473ba5",
+                 "NO_FAULT2": "58846d7e0addcb6100e7efd5ea80ad40dc18f3cfd8a8ac047547b933d1c69ec7",
+                 "NO_FAULT3": "2de0f92a49e660d03d81c7a1821ec7524a500d7c77e6dba229f846fa8e375a1b",
+                 "NO_FAULT4": "2a41050325fb9315cd2fd12429a31d3d7b1b2fef2a4802dada2eaea57ea3fcd3"}
+
+
+def derive_uavfd_fingerprints(dest: pathlib.Path):
+    """health.channel_stats of the 4 healthy UAV-FD flights of the same hexarotor (raw flights: 190 MB, not kept)."""
+    import json
+    import tempfile
+
+    import numpy as np
+
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "api"))
+    from app import health, parsers
+
+    out = {}
+    with tempfile.TemporaryDirectory() as d:
+        for name, sha in UAVFD_HEALTHY.items():
+            src = pathlib.Path(d) / f"{name}.mat"
+            download(f"UAV-FD {name}", UAVFD.format(name), src)
+            if sha and hashlib.sha256(src.read_bytes()).hexdigest() != sha:
+                sys.exit(f"UAV-FD {name}: SHA-256 mismatch")
+            series: dict = {}
+            for c in parsers.parse(str(src), "mat"):
+                ok = np.isfinite(c.v)
+                t, v = c.t_ns[ok], c.v[ok]
+                if c.name in series:
+                    t, v = np.r_[series[c.name][0], t], np.r_[series[c.name][1], v]
+                series[c.name] = (t, v)
+            out[name] = {n: health.channel_stats(t[np.argsort(t, kind="stable")], v[np.argsort(t, kind="stable")])
+                         for n, (t, v) in series.items() if len(v) >= health.MIN_N}
+    dest.write_text(json.dumps(out, sort_keys=True))
+
+
 def derive_blf(dest: pathlib.Path):
     import can
 
@@ -251,7 +287,7 @@ def derive_rosbag(dest: pathlib.Path):
         shutil.copy(next(out.glob(f"*{dest.suffix}")), dest)
 
 
-DERIVED = {"sample_imu.csv": derive_csv, "sample_sensor_combined_0.csv": derive_ulog2csv,"kenworth_t660_60s.blf": derive_blf,
+DERIVED = {"sample_imu.csv": derive_csv, "uavfd_healthy_fingerprints.json": derive_uavfd_fingerprints, "sample_sensor_combined_0.csv": derive_ulog2csv,"kenworth_t660_60s.blf": derive_blf,
            "nuway_shuttle_120s.mcap": derive_rosbag, "nuway_shuttle_120s.db3": derive_rosbag}
 
 

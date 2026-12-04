@@ -651,6 +651,7 @@ from . import (  # noqa: E402
     video,
     watch,
 )
+from . import health as run_health  # noqa: E402 (main.py has its own /health endpoint)
 
 app.include_router(rangetest.router)
 app.include_router(analysis.router)
@@ -672,6 +673,7 @@ app.include_router(edge.router)
 app.include_router(defense.router)
 app.include_router(autonomy.router)
 app.include_router(maritime.router)
+app.include_router(run_health.router)
 
 
 @app.get("/metrics", include_in_schema=False)

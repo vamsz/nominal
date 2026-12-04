@@ -48,6 +48,11 @@ You answer questions about the user's test data by calling tools. Rules:
 - Quote numbers with units and say which run they came from. Times are seconds from run start.
 - Be concise: short bullets, engineer-to-engineer. If data is missing, say what is missing.
 - Answer the user's question directly. Never describe or summarize the raw JSON structure of tool results.
+- For "what's wrong / any problems / review this run": call run_health FIRST. Its findings are computed from every
+  sample (dropouts, frozen sensors, saturation, spikes, redundant sensors disagreeing, logged errors, and health
+  indicators outside every earlier run of the same asset). Group related findings into a diagnosis (e.g. vibration
+  + control error above this airframe's history -> suspect propeller/motor damage), most severe first, then say
+  what to inspect. Verify a key finding with channel_stats or compute_psd when useful.
 - Vehicle hardware/firmware is in get_run "info" (ver_hw = hardware); vehicle-logged messages are in "events".
 - Domain conventions (check the channel exists with search before using it):
   * PX4 local frame is NED: vehicle_local_position.z is metres DOWN from the origin, so altitude above takeoff is -z
@@ -89,6 +94,10 @@ TOOLS = [
         {"run_a": S, "run_b": S, "channel": S}, ["run_a", "run_b", "channel"]),
     _fn("compute_psd", "PSD of a channel: dominant frequencies (Hz) and RMS. Omit t0/t1 for the whole run.",
         {"run_id": S, "channel": S, "t0": N, "t1": N}, ["run_id", "channel"]),
+    _fn("run_health", "Automatic findings for a run from every sample: dropouts, frozen sensors, saturation, spikes, "
+        "redundant sensors that disagree, logged errors, health indicators (vibration, EKF, temperatures, error "
+        "counters, control error) outside all earlier runs of the same asset. Most severe first.",
+        {"run_id": S}, ["run_id"]),
     _fn("detect_anomalies", "What changed: every channel whose recent median moved >=3 robust sigma from its baseline, "
         "or that stopped reporting. at_s = end of the recent window (s from run start; omit = latest data, use for "
         "live feeds). Windows: baseline_s before recent_s.",
@@ -340,6 +349,14 @@ def run_tool(name: str, args: dict, c: Ctx, db: Session, flags_out: list[str] | 
     if name == "compute_psd":
         r, ch, ts, v = _samples(db, c, args.get("run_id"), _req_str(args, "channel"), args.get("t0"), args.get("t1"))
         res = {"run": r.name, "run_id": str(r.id), "channel": ch.name, "unit": ch.unit, **psd(ts, v)}
+        _scan_flags(res, flags)
+        return res
+    if name == "run_health":
+        from . import health
+
+        res = health.run_health(_uuid(args.get("run_id"), "run_id"), False, c, db)
+        res = {**res, "findings": [{k: f[k] for k in ("severity", "kind", "channel", "t", "text")}
+                                   for f in res.get("findings", [])[:40]]}
         _scan_flags(res, flags)
         return res
     if name == "detect_anomalies":
