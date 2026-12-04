@@ -26,6 +26,18 @@ NEEDS_DBC = {"candump", "blf"}
 _UNIT = re.compile(r"^\s*(.*?)\s*[\[(]\s*([^\])]*)\s*[\])]\s*$")  # "alt [m]" or "alt (m)"
 
 
+def split_unit(label: str) -> tuple[str, str]:
+    """"alt [m]" / "alt (m)" -> ("alt", "m"). A bracket holding only a number is an index, not a unit:
+    "gyro_rad[0]" (PX4 ulog2csv, arrays) and "reg(40001)" stay whole, or their axes would merge into one channel."""
+    m = _UNIT.match(label)
+    if not m or not m.group(1):
+        return label.strip(), ""
+    unit = m.group(2).strip()
+    if unit and not re.search(r"[^\d\s.,+-]", unit):
+        return label.strip(), ""
+    return m.group(1), unit
+
+
 def sniff(head: bytes) -> str | None:
     """Format from the first bytes: ULog magic, MAVLink tlog (8-byte µs timestamp then 0xFE/0xFD), IRIG 106 Ch10
     sync 0xEB25, Triton XTF (0x7B + 0xFACE), NMEA 0183 ($/!…*hh), NMEA 2000, Sea-Bird CNV, CSV."""
@@ -284,10 +296,7 @@ def parse_csv_stream(path: str, chunk_rows: int = 200_000) -> Iterator[Channel]:
         if (long_cols := _long_cols(header)) is not None:
             yield from _parse_csv_long(f, long_cols, chunk_rows)
             return
-        specs = []
-        for h in header[1:]:
-            m = _UNIT.match(h)
-            specs.append((m.group(1) if m else h.strip(), m.group(2) if m else ""))
+        specs = [split_unit(h) for h in header[1:]]
         lineno = 2
         while True:
             raw_lines = list(islice(f, chunk_rows))

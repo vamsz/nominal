@@ -408,8 +408,7 @@ def _write(run_id, raw: bytes, ctype: str, c: Ctx, db: Session):
         raise HTTPException(422, str(e)) from None
     batch = {}
     for k, (t, v) in pts.items():  # "accel_x [m/s²]" -> name + unit, as CSV upload does
-        m = parsers._UNIT.match(k)
-        name, unit = (m.group(1), m.group(2)) if m and m.group(1) else (k, "")
+        name, unit = parsers.split_unit(k)
         batch[name] = (np.asarray(t, np.int64), np.asarray(v, np.float64), unit)
     n = push(db, r, batch)
     return {"accepted": n, "channels": len(pts)}

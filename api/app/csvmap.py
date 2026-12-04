@@ -22,9 +22,9 @@ from .access import _can_write, _program
 from .auth import Ctx, ctx
 from .db import get_db
 from .models import CsvTemplate
+from .parsers import split_unit
 
 router = APIRouter()
-_UNIT = re.compile(r"^\s*(.*?)\s*[\[(]\s*([^\])]*)\s*[\])]\s*$")  # "Pressure (Bar)" / "alt [m]"
 _TIMEY = re.compile(r"(^t$|time|date|stamp|^ts$|epoch|zeit|시간)", re.I)
 HEAD = 4 * 1024 * 1024  # bytes peeked for layout + signature (same on preview and every ingest path)
 LINE = 16 * 1024  # ...of which the first 16 KB per line: a transposed export has 600 KB lines
@@ -126,9 +126,8 @@ def guess(head: bytes) -> dict:
         vals = [c for c in data[i][:20] if c.strip()] if i < len(data) else []
         if vals and not any(_num(c) for c in vals):
             continue  # text column (status strings): not a signal
-        m = _UNIT.match(n) if header else None
-        cols.append({"index": i, "name": (m.group(1) if m else n).strip() or f"column {i + 1}",
-                     "unit": (m.group(2).strip() if m else ""), "scale": 1.0, "offset": 0.0})
+        name, unit = split_unit(n) if header else (n.strip(), "")
+        cols.append({"index": i, "name": name or f"column {i + 1}", "unit": unit, "scale": 1.0, "offset": 0.0})
     g = {"delimiter": delim, "header": header, "orientation": "rows" if rows else "columns", "time_index": t_idx,
          "time_format": fmt, "utc_offset_min": 0, "columns": cols}
     tz_known = fmt != "datetime" or (_dt(t_cells[0]) or datetime.now()).tzinfo is not None
