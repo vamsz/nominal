@@ -11,12 +11,15 @@ print("me(lead):", call(lead, "GET", "/me"))
 name = "E2E-" + secrets.token_hex(3)
 s, p = call(lead, "POST", "/programs", {"name": name, "description": "end-to-end check"})
 print("create program:", s, p["name"] if s == 201 else p)
+assert s == 201, p
 s, m = call(lead, "POST", f"/programs/{p['id']}/members", {"email": "analyst@demo.in", "role": "analyst"})
 print("add member:", s, m)
-print("analyst sees:", [x["name"] for x in call(analyst, "GET", "/programs")[1]])
-print("analyst create (expect 403):", call(analyst, "POST", "/programs", {"name": "nope"})[0])
-print("lead reads audit (expect 403):", call(lead, "GET", "/audit")[0])
+assert s in (200, 201), m
+assert name in [x["name"] for x in call(analyst, "GET", "/programs")[1]], "analyst must see the program"
+assert call(analyst, "POST", "/programs", {"name": "nope"})[0] == 403
+assert call(lead, "GET", "/audit")[0] == 403
 audit = call(admin, "GET", "/audit")[1]
+assert {"program.create", "program.member.set"} <= {a["action"] for a in audit[:20]}, "writes must be audited"
 print("audit (latest 8):")
 for a in audit[:8]:
     print(f"  {a['at'][:19]}  {a['actor_email']:<18} {a['action']:<20} ip={a['ip']}")
@@ -61,6 +64,7 @@ for f, dbc_f in [(f, None) for f in sorted(real.glob("*.ulg"))] + [(real / "ardu
     took = time.perf_counter() - t_up
     print(f"{f.name} upload {s} -> {r['status']} in {took:.1f}s: {len(r['channels'])} channels, "
           f"{r['sample_count']:,} samples, {r['duration_s']:.0f}s of data {r['error']}")
+    assert r["status"] == "ready", (f.name, r["error"])
     cid = r["channels"][0]["id"]
     dur = r["duration_s"]
     for t0, t1 in ((None, None), (dur * 0.3, dur * 0.3 + 1), (dur * 0.5, dur * 0.5 + 0.1)):
@@ -74,4 +78,6 @@ print("AI watch on real truck @60 s (ClickHouse):", [f["text"] for f in w])
 assert w and w[0]["channel"] == "CCVS1.WheelBasedVehicleSpeed" and (w[0]["before"], w[0]["after"]) == (7.8515625, 33.8046875)  # same as the numpy reference
 s, dup = upload(lead, p["id"], f, dbc_f)
 print("re-upload same file:", s, "duplicate =", dup["duplicate"])
-print("analyst reads run:", call(analyst, "GET", f"/runs/{run['id']}")[0])
+assert dup["duplicate"]
+assert call(analyst, "GET", f"/runs/{run['id']}")[0] == 200
+print("smoke OK")
