@@ -387,6 +387,8 @@ a.stat:hover { background: var(--glass-hover); }
 .look-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag-check, .tag-error, .tag-critical, .tag-procedure, .tag-redline { color: var(--fail); border-color: rgba(235, 98, 99, 0.4); }
 .tag-warning { color: var(--warn); border-color: rgba(251, 179, 21, 0.35); }
+.tag-diagnosis, .tag-incident, .tag-baseline { color: var(--fail); border-color: rgba(235, 98, 99, 0.4); }
+.tag-stuck, .tag-dropout, .tag-clipping, .tag-disagree, .tag-spikes { color: var(--warn); border-color: rgba(251, 179, 21, 0.35); }
 .chart-caption { color: var(--ink-2); margin: -2px 0 6px; }
 .plot-group { display: grid; gap: 12px; }
 .plot-group + .plot-group { margin-top: 4px; }

@@ -205,8 +205,18 @@ def refresh(run_id: uuid.UUID) -> None:
         try:  # automatic findings (health.py): after checks, so derived channels are scanned too
             from . import health
 
-            health.run_scan(db, run)
+            summary = health.run_scan(db, run)
+            crit = [f for f in summary["findings"] if f["severity"] == "critical"]
+            ids = []
+            if crit:  # alert the program's webhooks / chat now, not when someone opens the run
+                from .connections import emit, enqueue_deliveries
+
+                ids = emit(db, run.program_id, "health.critical", {
+                    "run_id": str(run.id), "run_name": run.name, "program_id": str(run.program_id),
+                    "count": len(crit), "findings": [f["text"][:300] for f in crit[:5]]})
             db.commit()
+            if ids:
+                enqueue_deliveries(ids)
         except Exception as e:  # noqa: BLE001 - a scan failure never touches the run's data or status
             db.rollback()
             log.warning("health scan failed for %s: %s", run_id, e)

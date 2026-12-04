@@ -574,6 +574,13 @@ def _home_ops(db: Session, c: Ctx, pids: list, names: dict) -> dict:
                 alerts.append({"level": "fail" if e["level"] == "REDLINE" else "pending",
                                "text": f"{r.name}: {e['text']}", "detail": e["level"].lower(), "run_id": r.id,
                                "at": r.created_at})
+    for r in db.scalars(select(Run).where(in_scope, Run.created_at >= day_ago, Run.format != "live")
+                        .order_by(Run.created_at.desc()).limit(50)):
+        crit = [f for f in ((r.meta or {}).get("health") or {}).get("findings", []) if f["severity"] == "critical"]
+        if crit:  # automatic findings (health.py): the most severe one, the rest are on the run page
+            more = f" (+{len(crit) - 1} more)" if len(crit) > 1 else ""
+            alerts.append({"level": "fail", "text": f"{r.name}: {crit[0]['text'][:160]}", "run_id": r.id,
+                           "detail": f"automatic finding{more}", "at": r.created_at})
     failed_imports = select(Run).where(in_scope, Run.status == "failed").order_by(Run.created_at.desc()).limit(3)
     for r in db.scalars(failed_imports):
         alerts.append({"level": "fail", "text": f"{r.name}: import failed", "detail": r.error[:200], "run_id": r.id,

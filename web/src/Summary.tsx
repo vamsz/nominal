@@ -7,6 +7,8 @@ import { num } from "./Views";
 
 type Ev = { t: number; level: string; text: string };
 type Check = { test_point: string; test_point_title: string; limit: { channel: string }; passed: boolean | null; detail: string; t0: number | null; t1: number | null };
+type Finding = { severity: "critical" | "warning" | "info"; kind: string; channel: string | null; t: number | null; text: string };
+type Health = { findings?: Finding[]; total?: number; baseline_runs?: string[] };
 type Tile = { label: string; value: string; sub?: string; status?: "good" | "critical" | "warning"; onClick?: () => void; domain?: boolean };
 
 const SEVERE = new Set(["ERROR", "CRITICAL", "ALERT", "EMERGENCY", "REDLINE"]);
@@ -20,6 +22,7 @@ export function RunSummary({ run, chans, onRange, onFocus }: {
 }) {
   const checks = useQuery({ queryKey: ["checks", run.id], queryFn: () => api<Check[]>(`/runs/${run.id}/checks`) });
   const execs = useExecutions(run.id);
+  const health = useQuery({ queryKey: ["health", run.id], queryFn: () => api<Health>(`/runs/${run.id}/health`) });
   const by = new Map(chans.map((c) => [c.name, c]));
   const first = (...names: string[]) => names.map((n) => by.get(n)).find((c) => c && c.sample_count >= 10 && c.v_max !== c.v_min);
   const tiles: Tile[] = [{ label: "Duration", value: fmtDur(run.duration_s) }];
@@ -52,6 +55,11 @@ export function RunSummary({ run, chans, onRange, onFocus }: {
   const warns = run.events.filter((e) => e.level.toUpperCase() === "WARNING");
   if (run.events.length) tiles.push({ label: "Vehicle messages", value: `${severe.length} error${severe.length === 1 ? "" : "s"}`, sub: `${warns.length} warnings · ${run.events.length} total`,
     status: severe.length ? "critical" : warns.length ? "warning" : "good" });
+  const found = health.data?.findings ?? [];
+  const crit = found.filter((f) => f.severity === "critical"), warn = found.filter((f) => f.severity === "warning");
+  if (health.data) tiles.push({ label: "Automatic findings", value: crit.length ? `${crit.length} critical` : warn.length ? `${warn.length} to review` : "none",
+    status: crit.length ? "critical" : warn.length ? "warning" : "good",
+    sub: health.data.baseline_runs?.length ? `vs ${health.data.baseline_runs.length} earlier runs` : "first run: no history yet" });
   const ex = execs.data?.[execs.data.length - 1];
   if (ex) {
     const f = ex.steps.filter((s) => s.result === "fail").length;
@@ -65,6 +73,8 @@ export function RunSummary({ run, chans, onRange, onFocus }: {
 
   // what to look at: failures first, each a jump to its moment
   const look = [
+    ...[...crit, ...warn].filter((f) => f.kind !== "event").slice(0, 6).map((f) => ({ t: f.t, text: f.text, tag: f.kind,
+      go: () => f.channel && onFocus(f.channel, f.t != null ? Math.max(0, f.t - 5) : null, f.t != null ? f.t + 5 : null) })),
     ...failed.map((c) => ({ t: c.t0, text: `${c.test_point} failed: ${c.detail}`, tag: "check", go: () => onFocus(c.limit.channel, c.t0, c.t1) })),
     ...(ex?.steps ?? []).map((s, i) => ({ s, i })).filter(({ s }) => s.result === "fail").map(({ s, i }) => ({ t: s.t0, text: `Step ${i + 1} failed: ${s.title}${s.note ? ` (${s.note})` : ""}`, tag: "procedure", go: () => s.t0 != null && onRange([s.t0, s.t1 ?? s.t0 + 1]) })),
     ...severe.map((e) => ({ t: e.t, text: e.text, tag: e.level.toLowerCase(), go: () => onRange([Math.max(0, e.t - 5), e.t + 5]) })),
@@ -75,7 +85,7 @@ export function RunSummary({ run, chans, onRange, onFocus }: {
     const hit = acc.find((a) => a.text === l.text);
     if (hit) hit.n += 1; else acc.push({ ...l, n: 1 });
     return acc;
-  }, []).slice(0, 6);
+  }, []).slice(0, 10);
 
   return (
     <section className="summary">

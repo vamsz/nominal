@@ -33,7 +33,7 @@ from .models import ApiKey, AuditLog, Import, ProgramMember, User, Webhook, Webh
 
 router = APIRouter()
 EVENTS = ("run.ready", "run.failed", "checks.failed", "finding.created", "testpoint.closed", "import.done",
-          "live.redline")
+          "live.redline", "health.critical")
 INTERNET = os.environ.get("CONNECTORS_INTERNET", "1") == "1"  # 0 on air-gapped installs
 IMPORT_MAX_BYTES = int(os.environ.get("IMPORT_MAX_BYTES", str(4 * 1024 ** 3)))
 PX4_REVIEW = "https://review.px4.io"
