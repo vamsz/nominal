@@ -225,6 +225,47 @@ def _parse_csv_chunk_fallback(lines: list[str], start_lineno: int, ncols: int) -
     return np.asarray(t, dtype=np.int64), [np.asarray(c, dtype=np.float64) for c in cols]
 
 
+# Long format (one row per sample): ESA / NASA telemetry, InfluxDB and Kaggle exports. Columns found by name.
+_LONG = ({"channel", "channel_id", "name", "parameter", "signal", "tag", "metric", "measurement", "sensor"},
+         {"timestamp", "time", "datetime", "t", "ts", "time_s"}, {"value", "val", "reading"})
+
+
+def _long_cols(header: list[str]) -> tuple[int, int, int] | None:
+    low = [h.strip().lower() for h in header]
+    idx = [next((i for i, h in enumerate(low) if h in names), None) for names in _LONG]
+    return (idx[0], idx[1], idx[2]) if None not in idx and len(set(idx)) == 3 else None
+
+
+def _parse_csv_long(f, cols: tuple[int, int, int], chunk_rows: int) -> Iterator[Channel]:
+    """name / time / value columns -> one Channel per name per chunk, time-ordered (ponytail: groups per chunk, so
+    memory stays bounded; a name's chunks are concatenated by the caller). Blank / non-numeric values are skipped."""
+    from itertools import islice
+
+    ni, ti, vi = cols
+    lineno = 2
+    while raw := list(islice(f, chunk_rows)):
+        groups: dict[str, tuple[list[int], list[float]]] = {}
+        for offset, row in enumerate(csv.reader(raw)):
+            if not row:
+                continue
+            try:
+                t = _time_ns(row[ti])
+            except (ValueError, IndexError):
+                cell = row[ti] if ti < len(row) else ""
+                raise ValueError(f"line {lineno + offset}: bad time value {cell!r}") from None
+            try:
+                v = float(row[vi])
+            except (ValueError, IndexError):
+                continue  # not a plottable sample
+            ts, vs = groups.setdefault(row[ni].strip(), ([], []))
+            ts.append(t)
+            vs.append(v)
+        lineno += len(raw)
+        for name, (ts, vs) in groups.items():
+            order = np.argsort(np.asarray(ts, dtype=np.int64), kind="stable")
+            yield Channel(name, "", np.asarray(ts, dtype=np.int64)[order], np.asarray(vs, dtype=np.float64)[order])
+
+
 def parse_csv_stream(path: str, chunk_rows: int = 200_000) -> Iterator[Channel]:
     """Streaming CSV reader with bounded memory: yields Channel chunks of <= chunk_rows rows."""
     from itertools import islice
@@ -236,6 +277,9 @@ def parse_csv_stream(path: str, chunk_rows: int = 200_000) -> Iterator[Channel]:
         header = next(csv.reader([header_line]))
         ncols = len(header)
         if ncols < 2:
+            return
+        if (long_cols := _long_cols(header)) is not None:
+            yield from _parse_csv_long(f, long_cols, chunk_rows)
             return
         specs = []
         for h in header[1:]:
@@ -285,6 +329,9 @@ def parse_csv(path: str) -> Iterator[Channel]:
     for name, (unit, ts_list, vs_list) in chunks.items():
         t_ns = ts_list[0] if len(ts_list) == 1 else np.concatenate(ts_list)
         v = vs_list[0] if len(vs_list) == 1 else np.concatenate(vs_list)
+        if len(ts_list) > 1 and (t_ns[1:] < t_ns[:-1]).any():  # long-format exports list segments out of order
+            order = np.argsort(t_ns, kind="stable")
+            t_ns, v = t_ns[order], v[order]
         yield Channel(name, unit, t_ns, v)
 
 

@@ -20,6 +20,7 @@ Fetch / verify: `python testdata/fetch_real.py` (SHA-256 pinned in `SHA256SUMS`)
 | `sonar_rtsys_001.xtf` | first 500 pings of RTSYS 455 kHz dual-channel side-scan sonar (Delaware Bay) | OverlordFlowers/XTF_Reader |
 | `n2k_susteranna2020.n2k` | real NMEA 2000 capture aboard S/Y Suster Anna (heading, attitude, speed, depth, GNSS, wind, env) | canboat/canboat, GPL-3 |
 | `n2k_canboat_json.json` | real canboat analyzer JSON lines output (GNSS 129029, ROT 127251, engine, AIS) | canboat/canboat, GPL-3 |
+| `opssat_ad_segments.csv` | real telemetry from ESA's OPS-SAT satellite in orbit: 9 channels, 2,123 labelled segments, long format (`channel,timestamp,value`); Zenodo record 15108715 | KP Labs / ESA, CC BY 4.0 |
 
 Derived files are format conversions of the real recordings; no values are invented.
 Have recordings from your own vehicles, rigs or ranges? Add them here and to `SHA256SUMS`.

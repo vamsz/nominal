@@ -110,6 +110,7 @@ SOURCES = {
                             "https://raw.githubusercontent.com/OverlordFlowers/XTF_Reader/main/test_xtf/20240807_143421_RTSYS_001.xtf",
                             1_217_024),
     "n2k_susteranna2020.n2k": "https://raw.githubusercontent.com/canboat/canboat/master/samples/susteranna2020.raw",
+    "opssat_ad_segments.csv": "https://zenodo.org/api/records/15108715/files/segments.csv/content",
     "n2k_canboat_json.json": "https://raw.githubusercontent.com/canboat/canboat/master/analyzer/tests/pgn-test-json.out",
 }
 
