@@ -15,6 +15,12 @@
 - Tests: 233 API.
 - Open: UAV-FD real hexarotor `.mat` (needs scipy = new dep, ask), Signal K connector, space (CCSDS + TLE) slice,
   GUI apps (QGC / Mission Planner / OpenCPN) not yet driven with data; NASA SMAP/MSL bucket is access-denied.
+- **Later the same day**: QGroundControl 5 and OpenCPN 5.14 driven with real data (MAVLink forwarding / NMEA relay into
+  live feeds); `gyro[0]`-style array indices no longer read as units; **DataFlash multi-instance** (ArduPilot 4.x): `IMU`
+  / `IMU[1]`, `XKF1` / `XKF1[1]` (EKF cores), `ESC[2]`... are separate channels instead of one zig-zag line; FMTU units
+  (`m/s²`, `deg`, `°C`, `Pa`); a log with no GPS week no longer claims UTC. Real data: PinPoint ArduPlane 4.6.2 VTOL
+  (Zenodo 23214783, CC BY 4.0), 4 MiB prefix pinned; full 86.8 MB flight on the live stack = 960 ch, ready ~28 s,
+  map at the published site. Tests: 250 API passed / 1 skipped.
 - Gotchas: MAVProxy needs Python <= 3.12 + a Windows console; pymavlink on Windows binds its sending socket to the
   destination port, so same-host MAVProxy -> Docker UDP never arrives (remote senders are fine).
 

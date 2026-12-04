@@ -16,14 +16,14 @@ BIN = REAL / "ardupilot_plane_20170710.bin"
 PARAM = REAL / "ardupilot_plane_20170710.param"
 # DataFlash format letters -> (struct code, scale)
 CODES = {"b": "b", "B": "B", "M": "B", "h": "h", "H": "H", "i": "i", "I": "I", "f": "f", "d": "d", "q": "q", "Q": "Q",
-         "n": "4s", "N": "16s", "Z": "64s", "c": "h", "C": "H", "e": "i", "E": "I", "L": "i"}
+         "n": "4s", "N": "16s", "Z": "64s", "c": "h", "C": "H", "e": "i", "E": "I", "L": "i", "a": "64s"}
 SCALE = {"c": 0.01, "C": 0.01, "e": 0.01, "E": 0.01, "L": 1e-7}
 
 
-def walk(path: Path):
+def walk(path: Path, keep=("GPS", "ATT")):
     """-> counts per message name, rows per name {col: [values]}, only for the messages we compare."""
     b, i, fmts = path.read_bytes(), 0, {128: (89, "FMT", "BBnNZ", ["Type", "Length", "Name", "Format", "Labels"])}
-    counts, rows = Counter(), {"GPS": [], "ATT": []}
+    counts, rows = Counter(), {k: [] for k in keep}
     while i + 3 <= len(b):
         if b[i] != 0xA3 or b[i + 1] != 0x95:
             i += 1
@@ -34,7 +34,7 @@ def walk(path: Path):
         length, name, fmt, cols = fmts[t]
         body = b[i + 3:i + length]
         vals = struct.unpack("<" + "".join(CODES[c] for c in fmt), body)
-        vals = [v.split(b"\0")[0].decode() if isinstance(v, bytes) else v * SCALE.get(c, 1)
+        vals = [v.split(b"\0")[0].decode("latin-1") if isinstance(v, bytes) else v * SCALE.get(c, 1)
                 for v, c in zip(vals, fmt, strict=True)]
         if t == 128:
             ftype, flen, fname, ffmt, flab = vals

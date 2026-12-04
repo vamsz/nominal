@@ -64,9 +64,11 @@ import gzip
 import hashlib
 import io
 import pathlib
+import struct
 import sys
 import urllib.request
 import zipfile
+import zlib
 
 OUT = pathlib.Path(__file__).parent / "real"
 PINS = OUT / "SHA256SUMS"
@@ -117,6 +119,10 @@ SOURCES = {
     "ardupilot_plane_20170710.param": "https://data.mendeley.com/public-files/datasets/yhyfnvp2vd/files/854d015a-ada4-4c9f-8d9e-2065b5487ea7/file_downloaded",
     "ardupilot_plane_20170710.tlog": "https://data.mendeley.com/public-files/datasets/yhyfnvp2vd/files/034a9990-9ae8-48e7-8df6-be48ada65c94/file_downloaded",
     "n2k_canboat_json.json": "https://raw.githubusercontent.com/canboat/canboat/master/analyzer/tests/pgn-test-json.out",
+    # PinPoint (LeftCape), Zenodo 23214783, CC BY 4.0: real ArduPlane 4.6.2 VTOL flight (Spain, 2026-07-05), two IMUs and
+    # two EKF3 cores, FMTU units. First 4 MiB of flight01/test_flight01.BIN (full file sha c78b5c5b…, as published).
+    "ardupilot_vtol_pinpoint_f01.bin": ("zipprefix", "https://zenodo.org/api/records/23214783/files/flight01.zip/content",
+                                        "flight01/test_flight01.BIN", 4 << 20),
 }
 
 
@@ -140,6 +146,21 @@ def download(name: str, url, dest: pathlib.Path):
         with urllib.request.urlopen(req, timeout=600) as r:
             dest.write_bytes(r.read())
         return
+    if isinstance(url, tuple) and url[0] == "zipprefix":  # first n bytes of one entry inside a large public zip
+        _, zurl, entry, n = url
+        req = urllib.request.Request(zurl, headers={"User-Agent": "REDline-testdata", "Range": f"bytes=0-{n * 2}"})
+        with urllib.request.urlopen(req, timeout=600) as r:
+            b = r.read()
+        i = 0
+        while b[i:i + 4] == b"PK\x03\x04":  # walk local headers (sizes are in them: no data descriptors here)
+            _, _, _, meth, _, _, _, csize, _, nlen, elen = struct.unpack("<IHHHHHIIIHH", b[i:i + 30])
+            start = i + 30 + nlen + elen
+            if b[i + 30:i + 30 + nlen].decode() == entry:
+                data = b[start:start + csize]
+                dest.write_bytes(zlib.decompressobj(-15).decompress(data, n) if meth == 8 else data[:n])
+                return
+            i = start + csize
+        raise RuntimeError(f"{entry} not in the first {n * 2} bytes of {zurl}")
     if isinstance(url, tuple):  # API source
         dest.write_bytes(thrustcurve(*url[1:]))
         return

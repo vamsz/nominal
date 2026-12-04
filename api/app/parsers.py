@@ -368,12 +368,13 @@ def px4_unit(field: str) -> str:
 
 
 _DF_NUM = set("bBhHiIfdqQcCeELM")  # DataFlash format letters that are plain numbers (n N Z are text, a is an array)
+_DF_UNITS = {"m/s/s": "m/s²", "degC": "°C", "deglatitude": "deg", "deglongitude": "deg", "degheading": "deg"}
 
 
 def parse_dataflash(path: str, chunk_rows: int = 500_000) -> Iterator[Channel]:
-    """ArduPilot DataFlash (.bin, what Mission Planner downloads): one channel per numeric field per message type,
-    named TYPE.Field. Time = the log's own GPS clock (absolute UTC). Scaling comes from the log's FMT records.
-    ponytail: no FMTU units (logs before ArduPilot 3.8 have none) and no multi-instance split; add with a real log."""
+    """ArduPilot DataFlash (.bin, what Mission Planner downloads): one channel per numeric field per message type and
+    instance, named TYPE.Field (instance 0) or TYPE[n].Field (IMU[1], XKF1[1]: second sensor / EKF core). Time = the
+    log's own GPS clock (absolute UTC) when it has one. Scaling from the log's FMT/MULT, units from FMTU (ArduPilot 3.8+)."""
     from pymavlink import DFReader
 
     log = DFReader.DFReader_binary(path)
@@ -384,15 +385,21 @@ def parse_dataflash(path: str, chunk_rows: int = 500_000) -> Iterator[Channel]:
 
 
 def _df_read(log, chunk_rows: int) -> Iterator[Channel]:
-    cols: dict[str, tuple[list[int], list[str], np.ndarray, list[list[float]], list[float]]] = {}
+    cols: dict[str, tuple[list[int], list[tuple[str, str]], np.ndarray, list[list[float]], list[float]]] = {}
     pending = 0
     while (m := log.recv_msg()) is not None:
         fmt = m.fmt
-        entry = cols.get(fmt.name)
+        key = fmt.name
+        if fmt.instance_field:
+            inst = getattr(m, fmt.instance_field)
+            key = key if inst == 0 else f"{key}[{inst}]"
+        entry = cols.get(key)
         if entry is None:
-            idx = [i for i, c in enumerate(fmt.format) if c in _DF_NUM and fmt.columns[i] not in ("TimeUS", "TimeMS")]
+            skip = ("TimeUS", "TimeMS", fmt.instance_field)
+            idx = [i for i, c in enumerate(fmt.format) if c in _DF_NUM and fmt.columns[i] not in skip]
             mult = np.array([fmt.msg_mults[i] or 1.0 for i in idx])  # scale factors from the log's own FMT/MULT
-            entry = cols[fmt.name] = (idx, [fmt.columns[i] for i in idx], mult, [], [])
+            specs = [(fmt.columns[i], _DF_UNITS.get(u := fmt.get_unit(fmt.columns[i]), u)) for i in idx]
+            entry = cols[key] = (idx, specs, mult, [], [])
         idx, _, _, rows, ts = entry
         if idx:
             el = m._elements
@@ -406,13 +413,13 @@ def _df_read(log, chunk_rows: int) -> Iterator[Channel]:
 
 
 def _df_flush(cols) -> Iterator[Channel]:
-    for name, (_, names, mult, rows, ts) in cols.items():
+    for name, (_, specs, mult, rows, ts) in cols.items():
         if not rows:
             continue
         t_ns = np.rint(np.asarray(ts, dtype=np.float64) * 1e9).astype(np.int64)
         arr = np.asarray(rows, dtype=np.float64) * mult
-        for j, col in enumerate(names):
-            yield Channel(f"{name}.{col}", "", t_ns, arr[:, j])
+        for j, (col, unit) in enumerate(specs):
+            yield Channel(f"{name}.{col}", unit, t_ns, arr[:, j])
         rows.clear()
         ts.clear()
 
@@ -424,7 +431,8 @@ def dataflash_metadata(path: str) -> dict:
     events, info = [], {"sys_name": "ArduPilot"}
     with DFReader.DFReader_binary(path) as log:
         events = _df_events(log, events, info)
-    return {"info": info, "events": events, "utc_offset_ns": 0}
+        utc = log.clock.timebase > 0  # pymavlink anchored the log to a GPS week; else times are seconds since boot
+    return {"info": info, "events": events, **({"utc_offset_ns": 0} if utc else {})}
 
 
 def _df_events(log, events: list, info: dict) -> list:
