@@ -31,6 +31,7 @@ def features(series: dict[str, tuple], t0: int) -> tuple[list[str], np.ndarray]:
     """series: name -> (t_ns sorted, v). Returns (feature names, seconds x features float32)."""
     cols, arrs = [], []
     nb = 0
+    seen_msgs: set[str] = set()
     for name, (t, v, *_) in series.items():
         ok = np.isfinite(v) & (t >= t0)
         t, v = t[ok], v[ok].astype(np.float64)
@@ -53,6 +54,11 @@ def features(series: dict[str, tuple], t0: int) -> tuple[list[str], np.ndarray]:
         std[cnt < 2] = np.nan
         cols += [f"{name}|m", f"{name}|s", f"{name}|d"]
         arrs += [mean + ref, std, np.diff(mean, prepend=np.nan)]
+        msg = name.rsplit(".", 1)[0]  # message rate, once per message (all its fields share it): injected or
+        if msg not in seen_msgs:  # lost messages change it before any value does
+            seen_msgs.add(msg)
+            cols.append(f"{msg}|n")
+            arrs.append(cnt)
         dt = float(np.median(np.diff(t))) if len(t) > 2 else 0.0
         if 0 < dt <= 10_000_000 and len(v) > 400:  # >= 100 Hz: spectrum per ~1 s segment
             # the measured rate jitters between runs (382 vs 376 Hz); segment length and band labels use the rate
@@ -116,29 +122,53 @@ def fit(runs: list[tuple[list[str], np.ndarray]]) -> dict:
     slow = np.array([c.endswith("|m") and np.median([_smooth(x[:, j]) for x in Xs]) > 0.8 for j, c in enumerate(cols)],
                     dtype=bool)
     keep = np.nan_to_num(iqr) > 1e-9
-    # only invariants are evidence: a feature whose level moves between healthy runs by more than 0.3x its spread
-    # inside a run describes the conditions (place, day, payload), not health. 0.3 measured on UAV-FD: 2 (loose)
-    # flagged 4/6 held-out healthy flights, 0.3 flags 2/6 and still finds 5/6 chipped blades.
-    keep &= ~(np.nan_to_num(between) > 0.3 * np.maximum(np.nan_to_num(within), 1e-12)) & ~slow
+    # context: a level that moves between healthy runs far more than inside one (place, day, payload) is not
+    # evidence by itself. Each feature is judged by its partners, which absorb most context, so the cut is loose.
+    keep &= ~(np.nan_to_num(between) > CONTEXT * np.maximum(np.nan_to_num(within), 1e-12)) & ~slow
     cols = [c for c, k in zip(cols, keep, strict=True) if k]
     med, sc = med[keep], iqr[keep] / 1.349
-    Z = np.clip(np.nan_to_num((X[:, keep] - med) / sc), -10, 10)
-    _, S, Vt = np.linalg.svd(Z, full_matrices=False)
-    r = int(np.searchsorted(np.cumsum(S ** 2) / max((S ** 2).sum(), 1e-12), 0.9)) + 1
-    return {"cols": cols, "med": med, "sc": sc, "P": Vt[:r].T}
+    Z = np.clip(np.nan_to_num((X[:, keep] - med) / sc), -10, 10).astype(np.float32)
+    idx, B = _relations(Z, cols)
+    return {"cols": cols, "med": med, "sc": sc, "idx": idx, "B": B}
+
+
+CONTEXT = 2.0
+PARTNERS = 5
+
+
+def _relations(Z: np.ndarray, cols: list[str]) -> tuple[np.ndarray, np.ndarray]:
+    """Each feature's PARTNERS most correlated features on OTHER channels, and ridge weights predicting it from them:
+    what this product's parts do together (command -> actuator, pressure -> thrust, speed -> wheel rpm), learned."""
+    F = Z.shape[1]
+    sd = Z.std(0)
+    Zn = (Z - Z.mean(0)) / np.where(sd > 0, sd, 1)
+    C = np.abs(Zn.T @ Zn) / max(len(Z), 1)
+    ch = np.array([channel_of(c) for c in cols])
+    C[ch[:, None] == ch[None, :]] = -1  # never predict a channel from itself
+    P = min(PARTNERS, max(F - 1, 1))
+    idx = np.argsort(-C, 1)[:, :P]
+    B = np.zeros((F, P), np.float32)
+    lam = 0.05 * len(Z)
+    for j in range(F):
+        A = Z[:, idx[j]]
+        B[j] = np.linalg.solve(A.T @ A + lam * np.eye(P), A.T @ Z[:, j])
+    return idx, B
 
 
 def resid(model: dict, run: tuple[list[str], np.ndarray]) -> np.ndarray:
     X = _align(model["cols"], run)
     with np.errstate(all="ignore"):
-        Z = np.clip(np.nan_to_num((X - model["med"]) / model["sc"]), -10, 10)
-    return Z - Z @ model["P"] @ model["P"].T
+        Z = np.clip(np.nan_to_num((X - model["med"]) / model["sc"]), -10, 10).astype(np.float32)
+    out = np.empty_like(Z)
+    for i in range(0, len(Z), 2000):  # bounded memory: rows x features x partners
+        z = Z[i:i + 2000]
+        out[i:i + 2000] = z - np.einsum("tfp,fp->tf", z[:, model["idx"]], model["B"])
+    return out
 
 
-def assess(history: list[tuple[list[str], np.ndarray]], run: tuple[list[str], np.ndarray]) -> dict:
-    """history: earlier healthy-enough runs of the same asset (features). Returns findings + what was learned."""
-    if len(history) < MIN_HISTORY:
-        return {"findings": [], "learned": {"history": len(history), "needs": MIN_HISTORY}}
+def prepare(history: list[tuple[list[str], np.ndarray]]) -> dict:
+    """Learn the normal once: model + each feature's yardstick (leave-one-out) + the most channels a healthy second
+    ever had jumping at once. Reused for every new run and, live, for every new second."""
     loo = [fit([h for j, h in enumerate(history) if j != i]) for i in range(len(history))]
     R = [resid(m, history[i]) for i, m in enumerate(loo)]
     pool: dict[str, list] = {}
@@ -151,7 +181,31 @@ def assess(history: list[tuple[list[str], np.ndarray]], run: tuple[list[str], np
         frac = (np.abs(r) / np.array([scale[c] for c in m["cols"]]) > 1.5).mean(0)
         for c, f in zip(m["cols"], frac, strict=True):
             tol[c] = max(tol.get(c, 0.0), float(f))
-    model = fit(history)
+    healthy_max = max((int(_strong(np.abs(r) / np.array([scale[c] for c in m["cols"]]), m["cols"]).max(initial=0))
+                       for m, r in zip(loo, R, strict=True)), default=0)
+    return {"model": fit(history), "scale": scale, "tol": tol, "healthy_max": healthy_max, "history": len(history)}
+
+
+def live_seconds(prep: dict, run: tuple[list[str], np.ndarray]) -> list[dict]:
+    """Seconds of a (partial, live) run where more channels jump far than in any healthy second; strongest first."""
+    model = prep["model"]
+    z = np.abs(resid(model, run)) / np.array([prep["scale"].get(c, np.inf) for c in model["cols"]])
+    k = _strong(z, model["cols"])
+    out = []
+    for t in np.flatnonzero(k > prep["healthy_max"]):
+        order = [j for j in np.argsort(-z[t]) if z[t, j] > STRONG]
+        out.append({"t": int(t), "channels": list(dict.fromkeys(channel_of(model["cols"][j]) for j in order)),
+                    "top": [(channel_of(model["cols"][j]), float(z[t, j])) for j in order[:5]]})
+    return out
+
+
+def assess(history: list[tuple[list[str], np.ndarray]], run: tuple[list[str], np.ndarray],
+           prep: dict | None = None) -> dict:
+    """history: earlier healthy-enough runs of the same asset (features). Returns findings + what was learned."""
+    if len(history) < MIN_HISTORY:
+        return {"findings": [], "learned": {"history": len(history), "needs": MIN_HISTORY}}
+    prep = prep or prepare(history)
+    scale, tol, healthy_max, model = prep["scale"], prep["tol"], prep["healthy_max"], prep["model"]
     r = resid(model, run)
     S = np.array([scale.get(c, np.inf) for c in model["cols"]])
     z = np.abs(r) / S
@@ -175,10 +229,15 @@ def assess(history: list[tuple[list[str], np.ndarray]], run: tuple[list[str], np
         for j in grp[:6]:
             c = model["cols"][j]
             sign = np.sign(np.nanmedian(r[M[:, j], j])) if M[:, j].any() else 0
-            what = {"|m": "level", "|s": "fluctuation", "|d": "rate of change"}.get(c[-2:],
-                                                                                   "energy " + c.split("~")[-1])
-            parts.append(f"{channel_of(c)} {what} {'higher' if sign > 0 else 'lower'} "
-                         f"(off {frac[j]:.0%} of the run, healthy max {tol[c]:.0%})")
+            what = {"|m": "level", "|s": "fluctuation", "|d": "rate of change", "|n": "message rate"}.get(
+                c[-2:], "energy " + c.split("~")[-1])
+            follows = ", ".join(dict.fromkeys(channel_of(model["cols"][p]) for p in model["idx"][j][:2]))
+            parts.append(f"{channel_of(c)} {what} {'higher' if sign > 0 else 'lower'} than its partners predict "
+                         f"({follows}; off {frac[j]:.0%} of the run, healthy max {tol[c]:.0%})")
+        order = _onsets(M, grp, model["cols"])
+        if len(order) > 1:  # which channel broke first: the likely origin; the rest follow it
+            parts.insert(0, "first to break: " + ", then ".join(
+                f"{ch} (t={t0:.0f} s)" for ch, t0 in order[:4]))
         n = len(chans)
         findings.append({
             # critical only once the normal rests on >= 5 runs: with 3-4, a new site or payload still looks new
@@ -189,8 +248,48 @@ def assess(history: list[tuple[list[str], np.ndarray]], run: tuple[list[str], np
                      f"{f' from t={t:.0f} s' if t is not None else ''}, never seen in {len(history)} earlier runs: "
                      if n > 1 else f"{chans[0]} outside this asset's learned normal "
                      f"(not seen in {len(history)} earlier runs): ") + "; ".join(parts)})
+    # transient: seconds where more channels jump far (> STRONG x their healthy residual) than in ANY second of any
+    # held-out healthy run. Catches what is too short to move a run-level share: an injected CAN message, a shock,
+    # a seconds-long dropout of a relationship. The same per-second score drives live alerts.
+    k = _strong(z, model["cols"])
+    sec = np.flatnonzero(k > healthy_max)
+    for ep in np.split(sec, np.flatnonzero(np.diff(sec) > 2) + 1) if len(sec) else []:
+        a, b = int(ep[0]), int(ep[-1])
+        peak = z[a:b + 1].max(0)
+        order = [j for j in np.argsort(-peak) if peak[j] > STRONG]
+        chans = list(dict.fromkeys(channel_of(model["cols"][j]) for j in order))
+        n = len(chans)
+        findings.append({
+            "kind": "transient", "severity": "critical" if len(history) >= CONFIDENT and n >= 3 else "warning",
+            "channel": chans[0], "channels": chans[:50], "t": float(a), "score": float(k[a:b + 1].max()),
+            "text": f"t={a}-{b + 1} s: {n} channels jumped together beyond any second of {len(history)} earlier runs "
+                    f"(healthy max {healthy_max} at once): "
+                    + ", ".join(f"{channel_of(model['cols'][j])} {peak[j]:.0f}x" for j in order[:6])})
     return {"findings": findings, "learned": {"history": len(history), "features": len(model["cols"]),
-                                              "components": int(model["P"].shape[1])}}
+                                              "transient_max": healthy_max}}
+
+
+def _onsets(M: np.ndarray, grp: list[int], cols: list[str]) -> list[tuple[str, float]]:
+    """Each channel's first second of a sustained (>= 2 s) abnormal stretch, earliest first."""
+    first: dict[str, float] = {}
+    for j in grp:
+        run2 = M[:-1, j] & M[1:, j]
+        if run2.any():
+            ch = channel_of(cols[j])
+            first[ch] = min(first.get(ch, np.inf), float(np.argmax(run2)))
+    return sorted(first.items(), key=lambda x: x[1])
+
+
+STRONG = 3.0  # x the 99th-percentile healthy residual
+
+
+def _strong(z: np.ndarray, cols: list[str]) -> np.ndarray:
+    """Per second: number of distinct channels with a feature beyond STRONG."""
+    ch = np.array([hash(channel_of(c)) for c in cols])
+    out = np.zeros(len(z), int)
+    for t in np.flatnonzero((z > STRONG).any(1)):
+        out[t] = len(set(ch[z[t] > STRONG]))
+    return out
 
 
 def to_bytes(run: tuple[list[str], np.ndarray]) -> bytes:

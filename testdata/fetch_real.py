@@ -221,11 +221,12 @@ UAVFD_HEALTHY = {"NO_FAULT1": "8fa683680232dae902d7c906853fb80f5b89ffb6b43ff8e97
                  "NO_FAULT6": "fe5d6f3f02fc8a99a076ba5d251f7f341c7ff7c5759bc42283c971b9aff52cab"}
 UAVFD_FAULTY = {"FAULT_M2_10": "45d7889c69fee7349f11c64f4812db33a812db3ad659f6e2d8b3501b71186fa3",
                 "FAULT_M5_10": "503844932d09b0ab8c243e6b986c2f979271843af3de7709f15a172f09a45d53",
-                "FAULT_M6_10": "46d864100721167bf095c291d4319e96b1ff5b9c43d4c65ca0a9ae116a393bd4"}
+                "FAULT_M6_10": "46d864100721167bf095c291d4319e96b1ff5b9c43d4c65ca0a9ae116a393bd4",
+                "FAULT_M6_5": "b636564c0bee711efdc60f570ff5859ad890655ba3e7379a1c6cd7472e9a1602"}
 
 
 def derive_uavfd_features(dest: pathlib.Path):
-    """learned.features of the 6 healthy + 3 chipped-blade UAV-FD flights of one hexarotor (raw: 380 MB, not kept).
+    """learned.features of the 6 healthy + 4 chipped-blade UAV-FD flights of one hexarotor (raw: 380 MB, not kept).
     UAVFD_DIR=<folder with NO_FAULT*.mat> skips the download."""
     import io
     import os

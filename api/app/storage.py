@@ -183,6 +183,22 @@ def fetch_channel(run_id: uuid.UUID, channel_id: uuid.UUID) -> tuple[np.ndarray,
     return rec["t"].copy(), rec["v"].copy()
 
 
+def fetch_window(run_id: uuid.UUID, t0_ns: int, t1_ns: int) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Every channel's samples in [t0, t1) in one query (live scoring of the latest minute)."""
+    raw = ch().raw_query(
+        "SELECT channel_id, toUnixTimestamp64Nano(t), v FROM samples WHERE run_id = {r:UUID} "
+        "AND t >= fromUnixTimestamp64Nano({a:Int64}) AND t < fromUnixTimestamp64Nano({b:Int64}) "
+        "ORDER BY channel_id, t FORMAT RowBinary", parameters={"r": run_id, "a": t0_ns, "b": t1_ns})
+    rec = np.frombuffer(raw, dtype=[("c", "V16"), ("t", "<i8"), ("v", "<f8")])
+    out = {}
+    if len(rec):
+        cut = np.flatnonzero(rec["c"][1:] != rec["c"][:-1]) + 1
+        for part in np.split(rec, cut):
+            b = part["c"][0].tobytes()  # RowBinary UUID: two little-endian halves (see _ch_uuid; its own inverse)
+            out[str(uuid.UUID(bytes=b[7::-1] + b[15:7:-1]))] = (part["t"].copy(), part["v"].copy())
+    return out
+
+
 def delete_channel_samples(run_id: uuid.UUID, channel_ids: list[uuid.UUID]):
     if channel_ids:
         for table in ("samples", "samples_minmax"):

@@ -270,22 +270,28 @@ def _feature_key(run_id) -> str:
 
 
 def _history(db: Session, run: Run) -> tuple[list[tuple], list[str]]:
-    """Earlier runs of the same asset (without an asset: same program and format) that the engine itself did not
-    flag - a faulty run must not become part of 'normal'."""
-    q = select(Run).where(Run.id != run.id, Run.status == "ready", Run.t_start_ns.is_not(None),
-                          Run.created_at < run.created_at)
-    q = q.where(Run.asset_id == run.asset_id) if run.asset_id else q.where(
-        Run.program_id == run.program_id, Run.format == run.format)
-    feats, ids = [], []
-    for r in db.scalars(q.order_by(Run.created_at.desc()).limit(HISTORY_RUNS * 3)):
-        h = (r.meta or {}).get("health") or {}
-        if "learned" not in h or (h["learned"].get("flagged") and not h["learned"].get("accepted_by")):
-            continue
-        data = storage.get_derived(_feature_key(r.id))
-        if data:
-            feats.append(learned.from_bytes(data))
-            ids.append(str(r.id))
-        if len(ids) == HISTORY_RUNS:
+    """Earlier runs of the same asset that the engine itself did not flag (a faulty run must not become part of
+    'normal'). A new unit with too few runs of its own borrows the fleet's normal: same program and format."""
+    base = select(Run).where(Run.id != run.id, Run.status == "ready", Run.t_start_ns.is_not(None),
+                             Run.created_at < run.created_at)
+    feats: list[tuple] = []
+    ids: list[str] = []
+    scopes = [base.where(Run.program_id == run.program_id, Run.format == run.format)]
+    if run.asset_id:
+        scopes.insert(0, base.where(Run.asset_id == run.asset_id))
+    for q in scopes:
+        for r in db.scalars(q.order_by(Run.created_at.desc()).limit(HISTORY_RUNS * 3)):
+            h = (r.meta or {}).get("health") or {}
+            if str(r.id) in ids or "learned" not in h or (
+                    h["learned"].get("flagged") and not h["learned"].get("accepted_by")):
+                continue
+            data = storage.get_derived(_feature_key(r.id))
+            if data:
+                feats.append(learned.from_bytes(data))
+                ids.append(str(r.id))
+            if len(ids) == HISTORY_RUNS:
+                return feats, ids
+        if len(ids) >= learned.MIN_HISTORY:
             break
     return feats, ids
 

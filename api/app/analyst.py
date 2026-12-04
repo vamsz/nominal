@@ -49,7 +49,8 @@ You answer questions about the user's test data by calling tools. Rules:
 - Quote numbers with units and say which run they came from. Times are seconds from run start.
 - Be concise: short bullets, engineer-to-engineer. If data is missing, say what is missing.
 - Answer the user's question directly. Never describe or summarize the raw JSON structure of tool results.
-- For "what's wrong / any problems / review this run": call run_health FIRST. Its findings are computed from every
+- For "what's wrong / why / root cause / safe to fly again": call investigate FIRST (findings + what changed +
+  similar past cases + trends in one call). For a quick list only, run_health. Its findings are computed from every
   sample (dropouts, frozen sensors, saturation, spikes, redundant sensors disagreeing, logged errors, and "learned"
   findings: channels that left this asset's learned normal together, versus its earlier runs). Reason from the
   physics of the channels a finding names to the most likely cause and what to inspect, most severe first; say how
@@ -96,9 +97,19 @@ TOOLS = [
     _fn("compute_psd", "PSD of a channel: dominant frequencies (Hz) and RMS. Omit t0/t1 for the whole run.",
         {"run_id": S, "channel": S, "t0": N, "t1": N}, ["run_id", "channel"]),
     _fn("run_health", "Automatic findings for a run from every sample: dropouts, frozen sensors, saturation, spikes, "
-        "redundant sensors that disagree, logged errors, health indicators (vibration, EKF, temperatures, error "
-        "counters, control error) outside all earlier runs of the same asset. Most severe first.",
+        "redundant sensors that disagree, logged errors, and 'learned' / 'transient' findings: channels that left "
+        "this asset's learned normal (which broke first, which partners they stopped following). Most severe first.",
         {"run_id": S}, ["run_id"]),
+    _fn("investigate", "Full investigation of a run in one call: its findings, what changed vs the previous run "
+        "(firmware/hardware/parameters, values never flown in a clean run), similar earlier cases with what engineers "
+        "recorded (findings, comments, FRACAS root cause/fix), and drifting trends. Use for 'what's wrong', 'why', "
+        "'root cause', 'is it safe to fly again'.", {"run_id": S}, ["run_id"]),
+    _fn("asset_trends", "Learned features of this run's asset drifting run after run (wear / degradation before a "
+        "failure): direction, how monotonic, and how far beyond the early runs.", {"run_id": S}, ["run_id"]),
+    _fn("what_changed", "Configuration changes vs the previous run of the same vehicle and parameter values never "
+        "used in a run the engine found clean (config risk; use before a test too).", {"run_id": S}, ["run_id"]),
+    _fn("similar_cases", "Earlier runs whose automatic findings broke the same channels, with the findings, comments "
+        "and FRACAS root cause / corrective action engineers recorded for them.", {"run_id": S}, ["run_id"]),
     _fn("detect_anomalies", "What changed: every channel whose recent median moved >=3 robust sigma from its baseline, "
         "or that stopped reporting. at_s = end of the recent window (s from run start; omit = latest data, use for "
         "live feeds). Windows: baseline_s before recent_s.",
@@ -358,6 +369,15 @@ def run_tool(name: str, args: dict, c: Ctx, db: Session, flags_out: list[str] | 
         res = health.run_health(_uuid(args.get("run_id"), "run_id"), False, c, db)
         res = {**res, "findings": [{k: f[k] for k in ("severity", "kind", "channel", "t", "text")}
                                    for f in res.get("findings", [])[:40]]}
+        _scan_flags(res, flags)
+        return res
+    if name in ("investigate", "asset_trends", "what_changed", "similar_cases"):
+        from . import insights
+
+        r, _ = _run(db, c, _uuid(args.get("run_id"), "run_id"))
+        res = {"investigate": lambda: insights.investigate(db, c, r), "asset_trends": lambda: insights.trends(db, r),
+               "what_changed": lambda: insights.what_changed(db, r),
+               "similar_cases": lambda: insights.similar_cases(db, c, r)}[name]()
         _scan_flags(res, flags)
         return res
     if name == "detect_anomalies":

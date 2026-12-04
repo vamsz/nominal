@@ -498,6 +498,55 @@ def watch_live(run_ids: list[uuid.UUID]):
                 live.push(db, run, {}, [{"t_ns": run.t_end_ns, "level": "WATCH", "text": f["text"]} for f in fresh])
 
 
+_prep: dict[uuid.UUID, tuple[float, dict | None]] = {}
+_alerted: dict[uuid.UUID, int] = {}
+LEARN_WINDOW_S, LEARN_REFIT_S = 60, 600
+
+
+def learned_live(run_ids: list[uuid.UUID]):
+    """Learned normal, live: every new second of a live run scored against its asset's history (fitted once per
+    run). Seconds where more channels jump far than in any healthy second -> LEARNED event + live.learned."""
+    from . import health, learned
+    from .connections import emit, enqueue_deliveries
+
+    now = time.monotonic()
+    for rid in run_ids:
+        with SessionLocal() as db:
+            run = db.get(Run, rid)
+            if run is None or run.status != "live" or run.t_end_ns is None or run.t_start_ns is None:
+                continue
+            if rid not in _prep or now - _prep[rid][0] > LEARN_REFIT_S:
+                hist, _ = health._history(db, run)
+                _prep[rid] = (now, learned.prepare(hist) if len(hist) >= learned.MIN_HISTORY else None)
+            prep = _prep[rid][1]
+            if prep is None:
+                continue
+            done_s = (run.t_end_ns - run.t_start_ns) // 1_000_000_000  # last complete second
+            a_s = max(0, done_s - LEARN_WINDOW_S)
+            t0 = run.t_start_ns + a_s * 1_000_000_000
+            names = {str(c.id): c.name for c in db.scalars(select(Channel).where(Channel.run_id == rid))}
+            data = storage.fetch_window(rid, t0, run.t_start_ns + done_s * 1_000_000_000)
+            series = {names[k]: tv for k, tv in data.items() if k in names}
+            if not series:
+                continue
+            secs = [s for s in learned.live_seconds(prep, learned.features(series, t0))
+                    if a_s + s["t"] > _alerted.get(rid, -1)]
+            if not secs:
+                continue
+            _alerted[rid] = a_s + max(s["t"] for s in secs)
+            events, hooks = [], []
+            for s in secs[:3]:
+                at = a_s + s["t"]
+                text = (f"learned normal: {len(s['channels'])} channels jumped together at t={at} s, beyond any second "
+                        f"of {prep['history']} earlier runs: " + ", ".join(f"{c} {z:.0f}x" for c, z in s["top"]))
+                events.append({"t_ns": run.t_start_ns + at * 1_000_000_000, "level": "LEARNED", "text": text})
+                hooks += emit(db, run.program_id, "live.learned", {"run_id": str(rid), "run": run.name, "t": at,
+                                                                   "text": text, "channels": s["channels"][:20]})
+            live.push(db, run, {}, events)
+            if hooks:
+                enqueue_deliveries(hooks)
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format='{"level":"%(levelname)s","logger":"%(name)s","msg":"%(message)s"}')
     feeds: dict[uuid.UUID, Feed] = {}
@@ -534,6 +583,7 @@ def main():
             last_watch = time.monotonic()
             try:
                 watch_live(list(wanted))
+                learned_live(list(wanted))
                 for rid in close_idle():
                     log.info("closed idle feed %s", rid)
             except Exception:
