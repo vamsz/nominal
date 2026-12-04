@@ -149,3 +149,15 @@ def test_live_scoring_flags_the_fault_seconds_as_they_arrive():
     assert secs and 2 <= secs[0]["t"] <= 10 and len(secs[0]["channels"]) > prep["healthy_max"]
     quiet = learned.prepare([r for n, r in healthy.items() if n != "NO_FAULT5"])
     assert learned.live_seconds(quiet, healthy["NO_FAULT5"]) == []
+
+
+def test_wear_trend_on_a_real_degrading_airframe():
+    """Same hexarotor flown healthy, then with a 5 % and a 10 % chipped blade on motor 6: vibration drifts away from
+    its learned healthy self run after run. An all-healthy sequence shows no trend."""
+    from app import insights
+
+    u = _uavfd()
+    wear = insights.trend_of([u[n] for n in ("NO_FAULT2", "NO_FAULT3", "NO_FAULT4", "NO_FAULT5", "NO_FAULT6",
+                                             "FAULT_M6_5", "FAULT_M6_10")])
+    assert [t["channel"] for t in wear] == ["VIBE.VibeX"] and wear[0]["latest_x_normal"] > 1
+    assert insights.trend_of([u[f"NO_FAULT{k}"] for k in range(1, 7)]) == []

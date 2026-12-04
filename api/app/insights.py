@@ -34,30 +34,34 @@ def trends(db: Session, run: Run) -> dict:
         data = storage.get_derived(f"features/{r.id}.npz")
         if data:
             feats.append((r, learned.from_bytes(data)))
-    if len(feats) < 4:
-        return {"runs": len(feats), "needs": 4, "trends": []}
-    cols = sorted(set.intersection(*[set(f[1][0]) for f in feats]))
-    with np.errstate(all="ignore"):
-        meds = np.array([np.nanmedian(learned._align(cols, f[1]), 0) for f in feats])  # runs x features
-        spread = np.nanmedian([np.nanpercentile(learned._align(cols, f[1]), 75, 0)
-                               - np.nanpercentile(learned._align(cols, f[1]), 25, 0) for f in feats], 0)
-    n = len(feats)
-    rank = np.arange(n)
-    out = []
-    early = max(2, n // 2)
-    for j, c in enumerate(cols):
-        y = meds[:, j]
-        if not np.isfinite(y).all() or np.ptp(y) == 0 or not spread[j] > 0:
+    if len(feats) < 6:
+        return {"runs": len(feats), "needs": 6, "trends": []}
+    return {"runs": len(feats), "run_names": [f[0].name for f in feats],
+            "trends": trend_of([f[1] for f in feats])}
+
+
+def trend_of(runs: list[tuple[list[str], np.ndarray]], early: int = 3) -> list[dict]:
+    """Runs oldest first. The normal is learned from the first `early` runs; each later run's typical deviation from
+    it (median residual / healthy yardstick, per feature) is followed run by run. A channel drifting away from its
+    own healthy self run after run - and now beyond the healthy yardstick - is wear before it is a failure."""
+    if len(runs) < early + 3:
+        return []
+    prep = learned.prepare(runs[:early])
+    model = prep["model"]
+    S = np.array([prep["scale"].get(c, np.inf) for c in model["cols"]])
+    dev = np.array([np.median(np.abs(learned.resid(model, r)) / S, 0) for r in runs[early:]])  # later runs x feats
+    rank = np.arange(len(dev))
+    out: dict[str, dict] = {}
+    for j, c in enumerate(model["cols"]):
+        y = dev[:, j]
+        if not np.isfinite(y).all() or np.ptp(y) == 0 or y[-1] <= 1:
             continue
-        rho = np.corrcoef(rank, np.argsort(np.argsort(y)))[0, 1]  # Spearman: monotonic, not just linear
-        lo, hi = y[:early].min(), y[:early].max()
-        beyond = (y[-1] - hi) / spread[j] if rho > 0 else (lo - y[-1]) / spread[j]
-        if abs(rho) >= 0.8 and beyond > 1:
-            out.append({"feature": c, "channel": learned.channel_of(c), "direction": "rising" if rho > 0 else "falling",
-                        "monotonic": round(float(rho), 2), "first": float(y[0]), "latest": float(y[-1]),
-                        "beyond_early_runs_x_spread": round(float(beyond), 1)})
-    out.sort(key=lambda x: -x["beyond_early_runs_x_spread"] * abs(x["monotonic"]))
-    return {"runs": n, "run_names": [f[0].name for f in feats], "trends": out[:15]}
+        rho = float(np.corrcoef(rank, np.argsort(np.argsort(y)))[0, 1])
+        ch = learned.channel_of(c)
+        if rho >= 0.8 and (ch not in out or y[-1] > out[ch]["latest_x_normal"]):
+            out[ch] = {"channel": ch, "feature": c, "monotonic": round(rho, 2), "runs": len(y),
+                       "first_x_normal": round(float(y[0]), 2), "latest_x_normal": round(float(y[-1]), 2)}
+    return sorted(out.values(), key=lambda x: -x["latest_x_normal"])[:15]
 
 
 def what_changed(db: Session, run: Run) -> dict:
