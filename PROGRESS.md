@@ -21,6 +21,22 @@
   (`m/s²`, `deg`, `°C`, `Pa`); a log with no GPS week no longer claims UTC. Real data: PinPoint ArduPlane 4.6.2 VTOL
   (Zenodo 23214783, CC BY 4.0), 4 MiB prefix pinned; full 86.8 MB flight on the live stack = 960 ch, ready ~28 s,
   map at the published site. Tests: 250 API passed / 1 skipped.
+- **Every remaining catalog app driven with real data** (scripts in `deploy/integrations/`):
+  - Mission Planner 1.3: AutoConnect (config.xml, restored) takes a real ArduPlane stream, records its own tlog;
+    REDline ingests it, 1844/1844 positions identical. **Bug found + fixed**: pre-GPS-lock positions (lat -0.00003)
+    drew the map track to 0,0; now anything within ~1 km of 0,0 is "no fix".
+  - readsb (wiedehopf `5a43f40`, built in a throwaway image `redline-test/readsb`): real Mode S messages (TU Delft,
+    EZY85MH) -> SBS :30003 -> **new live kind `sbs_tcp`** (dump1090 / readsb / PiAware / VRS) -> aircraft on the map.
+  - AIS-catcher 0.71: real 162 MHz AIS IQ recording (sigidwiki) -> 13 CRC-valid sentences -> UDP -> nmea_udp feed,
+    5 vessels at Aalborg. (Recording is 48 kHz: upsampled x2 + shifted to channel A, signal untouched.)
+  - Edge agent (Rust): real 86.8 MB flight: offline -> kept; killed at chunk 35/83 -> resumed at 37; 32 Mbit/s under a
+    40 Mbit/s cap; sha256 identical; MAVLink UDP capture -> tlog -> 217 ch.
+  - Python SDK from a clean pip venv: upload, idempotent, data extremes, tag/search, TP fails on the real climb (206.6 m
+    > 150), report, live push through a dead link -> fallback file -> resend, 200/200 samples.
+  - PX4 Flight Review + URL connectors against the real services: sha256 identical to the pinned copies.
+  - Tests: API 254 passed / 1 skipped; Playwright 23/23.
+- Not doable: dump1090-fa / readsb `--ifile` exit before serving (0.36 s file) -> fed raw messages instead.
+  Still open (need OK): Signal K connector, space slice (Yamcs / COSMOS / CCSDS / TLE), scipy for `.mat`.
 - Gotchas: MAVProxy needs Python <= 3.12 + a Windows console; pymavlink on Windows binds its sending socket to the
   destination port, so same-host MAVProxy -> Docker UDP never arrives (remote senders are fine).
 
