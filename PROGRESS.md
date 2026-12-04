@@ -2,6 +2,22 @@
 
 ## Current phase: P0–P12 done; ROS 2 bags added; 1 GB ULog re-measured → next: see 2026-12-01 (3)+(4) open items
 
+## 2026-12-05 — Quick fixes, CI smoke, pinned deps
+- **Raw PX4 `ulog2csv` CSVs**: `timestamp` (boot µs) was read as seconds (times x10^6). Now µs; `time [ms]`, `t_us`,
+  `*_ns` scale too. Real pyulog output pinned (`sample_sensor_combined_0.csv`); times == the ULog's exactly.
+- **ADS-B callsigns**: `sbs_tcp` saves MSG,1 callsigns to run meta; map shows `EZY85MH (406B90)`.
+- **Map**: ArduPilot CMD (waypoints), TERR / TERRAIN_REPORT, ORGN (EKF origin), HOME_POSITION no longer drawn as tracks.
+- **CI `smoke` job**: compose up the real stack, Keycloak login, RBAC, audit, real-file ingest (`deploy/smoke.py` now
+  asserts). Needs repo secret `REDLINE_LICENSE` (`python deploy/licence.py issue "CI" 365 50`); skipped until set.
+- **Bug found by cache cleanup**: unpinned rebuild pulled fastapi 0.165.1 + opentelemetry-api 1.46 -> every request 500.
+  Fixed: `api/constraints.txt` pins all deps (image + CI). Upgrade = bump, rebuild, pytest + smoke + Playwright.
+- Docker: dangling images + build cache pruned (~65 GB inside the VM; volumes + other projects untouched).
+- Step 9 (Yamcs/COSMOS): no real CCSDS packets found yet. ccsdspy files = simulated / constant fixtures; SatNOGS DB
+  telemetry needs a token. Open: token from user, or search SatNOGS Network for a CCSDS-framing satellite.
+- Tests: API 279 passed / 1 skipped; Playwright 23/23; smoke OK.
+- Open (need user): drop demo accounts from site installs? installer format? Chrome uninstall (admin);
+  move Docker disk image to K:.
+
 ## 2026-12-04 — Real third-party apps + real online data (integration testbed)
 - Installed on K:/C: (`redline-tools/`): MAVProxy, Telegraf, Signal K (npm), QGroundControl, Mission Planner, OpenCPN.
   Scripts in `deploy/integrations/` (MAVProxy live relay, Telegraf push, Signal K decode cross-check, upload reporter).
