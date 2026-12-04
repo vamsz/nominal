@@ -2,6 +2,22 @@
 
 ## Current phase: P0–P12 done; ROS 2 bags added; 1 GB ULog re-measured → next: see 2026-12-01 (3)+(4) open items
 
+## 2026-12-04 — Real third-party apps + real online data (integration testbed)
+- Installed on K:/C: (`redline-tools/`): MAVProxy, Telegraf, Signal K (npm), QGroundControl, Mission Planner, OpenCPN.
+  Scripts in `deploy/integrations/` (MAVProxy live relay, Telegraf push, Signal K decode cross-check, upload reporter).
+- **Verified with the real apps**: MAVProxy -> live MAVLink feed; Telegraf -> HTTP push (6 ch x 17,070 samples = CSV rows);
+  REDline's NMEA decode == Signal K's own decode on position/depth (0 mismatches on 3 real receiver captures).
+- **Fixed**: push feeds dropped units (`accel_x [m/s²]` now name + unit); long-format CSV (`channel,timestamp,value`)
+  rejected -> real ESA OPS-SAT telemetry (9 ch, 303,493 samples) ingests; **ArduPilot DataFlash `.bin` import**
+  (pymavlink DFReader, GPS-clock UTC, FMT scaling; verified vs an independent byte walker) on a real ArduPlane flight
+  (UnATRaP/NTUA, CC BY 4.0): full 38.8 MB = 374 ch, 9.5 M samples, 14 s; map track + mission waypoints.
+- New real data: `opssat_ad_segments.csv`, `ardupilot_plane_20170710.{bin,param,tlog}` (pinned in `fetch_real.py`).
+- Tests: 233 API.
+- Open: UAV-FD real hexarotor `.mat` (needs scipy = new dep, ask), Signal K connector, space (CCSDS + TLE) slice,
+  GUI apps (QGC / Mission Planner / OpenCPN) not yet driven with data; NASA SMAP/MSL bucket is access-denied.
+- Gotchas: MAVProxy needs Python <= 3.12 + a Windows console; pymavlink on Windows binds its sending socket to the
+  destination port, so same-host MAVProxy -> Docker UDP never arrives (remote senders are fine).
+
 ## 2026-12-02 — ROS 2 bags + 1 GB ULog re-measured
 - **ROS 2 bag import** (`parsers.parse_ros2`, format `ros2`): `.mcap` and `.db3` single files via `rosbags`
   (new dep, pure Python, Apache-2.0). Every numeric field → `<topic>.<field.path>`, custom message types from the

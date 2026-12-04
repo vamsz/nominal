@@ -25,3 +25,9 @@ print(f"{path.name}: {run['status']} in {time.time() - t0:.1f}s | format={run.ge
       f"samples={run.get('sample_count'):,} | duration={run.get('duration_s')}s | error={run.get('error')}")
 for c in run["channels"][:12]:
     print(f"   {c['name']:<28} n={c['sample_count']:<8} min={c['v_min']:.6g} max={c['v_max']:.6g} unit={c['unit']!r}")
+tr = call(tok, "GET", f"/runs/{rid}/tracks")[1]
+if isinstance(tr, dict) and tr.get("tracks"):
+    for t in tr["tracks"][:3]:
+        print(f"   map track {t.get('name') or t.get('source')}: {len(t['lat'])} points, lat {min(t['lat']):.5f}..{max(t['lat']):.5f}, lon {min(t['lon']):.5f}..{max(t['lon']):.5f}")
+else:
+    print("   map track: none")

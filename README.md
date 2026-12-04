@@ -19,7 +19,7 @@ Smoke test (stack running): `api/.venv/Scripts/python deploy/smoke.py`
 
 
 Real flight logs to upload: `testdata/real/` (genuine PX4 logs, SHA-256 pinned; `python testdata/fetch_real.py` re-verifies).
-Formats: CSV, PX4 `.ulg`, MAVLink `.tlog`, CAN candump `.log` / Vector `.blf` + `.dbc`
+Formats: CSV (wide, or long `channel,timestamp,value`), PX4 `.ulg`, ArduPilot DataFlash `.bin`, MAVLink `.tlog`, CAN candump `.log` / Vector `.blf` + `.dbc`
 
 ## Where everything runs
 | What | URL | Login |

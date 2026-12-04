@@ -87,3 +87,18 @@ def test_values_at_cursor_on_real_flight(client, as_user, org, stores):  # noqa:
     assert v["values"][alt["id"]]["v"] == pytest.approx(float(d["alt"][i]))
     assert 0 <= v["values"][alt["id"]]["age_s"] < 1
     assert client.get(f"/runs/{rid}/values", params={"t": t, "channels": "nope"}, headers=lead).status_code == 422
+
+
+def test_ardupilot_dataflash_track_on_real_flight():
+    """Real ArduPlane log: the map gets the EKF position (POS), then AHR2, then raw GPS (fields Lat, Lng, Alt)."""
+    import numpy as np
+
+    from app import parsers
+
+    chans = {c.name: c for c in parsers.parse(str(REAL / "ardupilot_plane_20170710.bin"), "dataflash")}
+    got = tracks.find_sources(list(chans))
+    assert [g[0] for g in got[:3]] == ["POS", "AHR2", "GPS"]
+    assert got[0][1:] == ("POS.Lat", "POS.Lng", "POS.Alt")
+    lat, lon = chans["POS.Lat"].v, chans["POS.Lng"].v
+    assert 38.46 < np.nanmin(lat) <= np.nanmax(lat) < 38.49  # Euboea, Greece
+    assert 23.14 < np.nanmin(lon) <= np.nanmax(lon) < 23.17
