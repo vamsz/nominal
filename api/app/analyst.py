@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -644,8 +645,15 @@ def _llm(messages: list[dict], tools: list[dict]) -> dict:
     req = urllib.request.Request(
         f"{LLM_URL.rstrip('/')}/chat/completions", data=body, headers={"content-type": "application/json"}
     )
-    with urllib.request.urlopen(req, timeout=180) as r:
-        out = json.load(r)
+    for attempt in range(3):  # a model server that is still loading the weights answers 5xx for a few seconds
+        try:
+            with urllib.request.urlopen(req, timeout=180) as r:
+                out = json.load(r)
+            break
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or attempt == 2:
+                raise
+            time.sleep(5 * (attempt + 1))
     used = (out.get("usage") or {}).get("prompt_tokens")
     if used and len(body) / 4 > used * 1.5:  # JSON runs ~3 chars/token, so /4 under-counts: no false alarms
         # Ollama keeps only the last num_ctx tokens and says nothing: the question and system prompt are dropped and

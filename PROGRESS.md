@@ -12,8 +12,8 @@
 - Verified on real data: PX4 baro error; PX4 failsafe -> impact 18.6 s later (28 ch at t=459 s); UAV-FD chipped
   blade -> prop diagnosis, 0 of 4 healthy flights; nUWAy GNSS freeze 43.6 s; GoPro GPS loss 12 s; ArduPlane servos
   at travel limit; zero findings on parked truck, CTD, ISS, Ch10, ArduSub bench.
-- AI eval (`deploy/integrations/ai_eval.py`, qwen3:8b local): 5/7 before incidents/diagnoses; re-run blocked (below).
-- Blocker: C: 0.25 GB free -> Docker engine crashed on rebuild; host port forwarding down. Needs space on C:
+- AI eval (`deploy/integrations/ai_eval.py`, qwen3:8b local, offline): 5/7 -> **7/7** after incidents, diagnoses, and a retry while the model server loads (cold start 500 was a real user-facing bug).
+- C: freed (pip/npm caches, LM Studio + Cursor leftovers, old temp): 0.25 -> 27 GB; Docker restarted. C: still shrinks with every rebuild (Docker disk image on C:) -> move it to K:.
   (old Claude scratch dirs in %TEMP%\claude ~2.5 GB, or move Docker disk image to K:) + Docker Desktop restart.
 - Tests: API 285 passed / 4 skipped (3 = ClickHouse unreachable after the crash).
 
