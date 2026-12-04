@@ -262,6 +262,7 @@ def assess(history: list[tuple[list[str], np.ndarray]], run: tuple[list[str], np
         findings.append({
             "kind": "transient", "severity": "critical" if len(history) >= CONFIDENT and n >= 3 else "warning",
             "channel": chans[0], "channels": chans[:50], "t": float(a), "score": float(k[a:b + 1].max()),
+            "peak": float(peak.max()),
             "text": f"t={a}-{b + 1} s: {n} channels jumped together beyond any second of {len(history)} earlier runs "
                     f"(healthy max {healthy_max} at once): "
                     + ", ".join(f"{channel_of(model['cols'][j])} {peak[j]:.0f}x" for j in order[:6])})
@@ -290,6 +291,35 @@ def _strong(z: np.ndarray, cols: list[str]) -> np.ndarray:
     for t in np.flatnonzero((z > STRONG).any(1)):
         out[t] = len(set(ch[z[t] > STRONG]))
     return out
+
+
+RECUR = 2  # same channels broke together in >= this many recent runs -> a known recurring event, not a new fault
+
+
+def _size(f: dict) -> float:
+    return f.get("peak") or f.get("score") or 0.0
+
+
+def signature(findings: list[dict]) -> list[tuple[set[str], float]]:
+    """(channels, size) of a run's learned/transient findings (including ones already marked recurring)."""
+    return [(set(f["channels"]), _size(f)) for f in findings if f.get("kind") in ("learned", "transient")
+            and (f.get("severity") != "info" or f.get("recurring"))]
+
+
+def mark_recurring(findings: list[dict], past: list[list]) -> list[dict]:
+    """A finding whose channels broke the same way (Jaccard >= 0.5, at most 2x as hard) in RECUR+ of the recent runs
+    is something this asset does routinely (a daily manoeuvre, a mode switch): downgraded to info and labelled, so
+    the run can join the normal. The same channels breaking far harder stays a fault.
+    ponytail: a real fault repeating at the same size is downgraded on its 3rd run; trends + 'mark normal' cover it."""
+    for f in findings:
+        if f.get("kind") not in ("learned", "transient") or f["severity"] == "info":
+            continue
+        s, size = set(f["channels"]), _size(f)
+        n = sum(any(len(s & p) / len(s | p) >= 0.5 and size <= 2 * ps for p, ps in sig) for sig in past)
+        if n >= RECUR:
+            f.update(severity="info", recurring=n,
+                     text=f"recurring, seen in {n} of the last {len(past)} runs: {f['text']}")
+    return findings
 
 
 def to_bytes(run: tuple[list[str], np.ndarray]) -> bytes:

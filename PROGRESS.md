@@ -2,6 +2,44 @@
 
 ## Current phase: P0–P12 done; ROS 2 bags added; 1 GB ULog re-measured → next: see 2026-12-01 (3)+(4) open items
 
+## 2026-12-05 (3) — Learned-normal findings engine (no hard-coded fault lists) + Ask AI investigations
+- User rule: findings must be learned from data, never from lists of errors / channel names / cause rules; show new
+  results only through Ask AI (no UI changes for now).
+- `learned.py`: per-second features (level, spread, rate, message rate, 8 spectrum bands for >= 100 Hz channels);
+  each feature predicted from its 5 most related features on other channels (learned "what drives what");
+  yardsticks from leave-one-out healthy runs; findings = channels breaking their relationships together, with
+  "first to break" (likely origin) and which partners they stopped following. Transient detector: seconds where more
+  channels jump than in any healthy second. Removed from health.py: HEALTH regex, subsystem/diagnosis rules.
+- Runs the engine flags never join "normal"; `POST /runs/{id}/health/normal` (audited) teaches a new condition; a new
+  unit with < 3 runs borrows the fleet normal (same program + format). Critical only with >= 5 runs of history.
+- **Live**: liveagent scores each new second of a live run against its asset's history -> LEARNED event +
+  `live.learned` connection event.
+- **Ask AI tools**: `investigate` (findings + what changed + similar past cases + trends, one call), `asset_trends`
+  (drift away from the learned normal, run by run), `what_changed` (config diff + parameter values never flown in a
+  clean run = pre-test risk), `similar_cases` (earlier runs that broke the same channels + findings / comments /
+  FRACAS root cause and fix engineers recorded).
+- Real-data scorecard (`deploy/integrations/benchmarks/`, held out = judged only against earlier runs):
+  - UAV-FD hexarotor (Zenodo 7648996): 10 % chipped blade 6/6, 5 % 5/6; healthy 2/6 quiet (5 x 73 s history; the
+    rest carry real novelty: another site, a battery-voltage step). Wear trend healthy->5 %->10 % (motor 6):
+    VIBE.VibeX only; all-healthy sequence: none.
+  - ROAD CAN intrusion (ORNL, Zenodo 10462796, CC BY 4.0): **12/29** labelled attacks caught, each within ~1 s and
+    naming the attacked ID (correlated-signal incl. masquerade 6/6, fuzzing 3/3, speedometer 3/6), was 6/29;
+    8/9 normal drives quiet. Missed: coolant temp, reverse lights (binary), masquerade speedometer.
+    (Commit 3582305's message says 15/30: miscounted; 12/29 is right.)
+  - ESA-AD Mission1 (real satellite, Zenodo 12528696, 2001-2002, 1 day = 1 run, 1 min windows):
+    - before recurrence: 13/14 anomalies "caught" but 712/730 days flagged (612 false-alarm days) - meaningless.
+      A routine daily event (channel_1/2/3 jump ~61x) was always flagged, so no day ever joined the normal.
+    - **recurrence** (`learned.mark_recurring`, product + benchmark): same channels broke together in >= 2 of the
+      last 10 runs, at most 2x as hard -> info "recurring, seen in N of the last 10 runs", run joins the normal.
+      Real anomalies on the same channels at ~300x stay faults.
+    - after: **5/14 caught, 33 false-alarm days in 730 (1.4/month)**. The 9 missed produce no finding at all
+      (slow multi-hour drifts: 1-min window + 10-day normal is too short-sighted) -> next: auto feature window.
+- Ask AI with local qwen3:8b on a real faulty flight: calls `investigate`, answers in ~30 s; with only 3 runs of
+  history the lead evidence is location, not vibration, and the 8B model stays generic. More history / a larger
+  model sharpen it.
+- Not done yet: within-run baseline when there is no history at all; maritime fault data (none public found yet);
+  rocket data (needs a partner); feature window is 1 s (satellite benchmark scales time; product needs an auto window).
+
 ## 2026-12-05 (2) — AI insights: automatic run health
 - Gap found: the AI had one detector ("did a level change near time T"). It could not find damaged props, frozen
   sensors, GPS loss, saturation, IMU disagreement. The 8B local model only reports what tools give it.

@@ -94,6 +94,24 @@ def test_finding_names_the_channel_that_broke_first():
     assert "first to break: VIBE.VibeY" in top["text"] and "than its partners predict" in top["text"], top["text"]
 
 
+def test_recurring_break_is_known_behaviour_not_a_new_fault():
+    """The chipped-blade break, seen in 2 of the last runs, is downgraded to 'recurring' (ESA's daily events);
+    once only, or on other channels, it stays a fault."""
+    runs = _uavfd()
+    healthy = [r for n, r in runs.items() if n.startswith("NO_FAULT")]
+    fresh = lambda: learned.assess(healthy, runs["FAULT_M6_10"])["findings"]  # noqa: E731
+    sig = learned.signature(fresh())
+    assert _flags({"findings": learned.mark_recurring(fresh(), [sig, []])})  # seen once: still a fault
+    assert _flags({"findings": learned.mark_recurring(fresh(), [[({"other.x"}, 1e9)], [({"other.y"}, 1e9)]])})
+    small = [[(s, size / 5) for s, size in sig]] * 2  # same channels, but they broke 5x softer before
+    assert _flags({"findings": learned.mark_recurring(fresh(), small)})
+    done = learned.mark_recurring(fresh(), [sig, [], sig])
+    assert not _flags({"findings": done})
+    f = next(x for x in done if x.get("recurring"))
+    assert f["recurring"] == 2 and f["text"].startswith("recurring, seen in 2 of the last 3 runs")
+    assert learned.signature(done)  # still counts toward the next run's recurrence
+
+
 def test_features_from_raw_flight():
     s = _series("uavfd_fault_m4_10.mat", "mat")
     cols, X = learned.features(s, min(int(t[0]) for t, _, _ in s.values() if len(t)))

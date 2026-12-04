@@ -51,13 +51,19 @@ def day_feats(d0):
 start = ns(f"{Y0}-01-01T00:00:00Z")
 end = ns(f"{Y1 + 1}-01-01T00:00:00Z")
 hist: list = []
+prep, prep_day = None, None  # the normal is relearned weekly (as a ground station would), not every day
 flags = {}  # day -> list of (abs time ns, text)
+sigs: list = []  # per assessed day, its finding signature (as the product reads from the last 10 runs)
 for d0 in range(start - 10 * DAY, end, DAY):
     run = day_feats(d0)
     if not run[0]:
         continue
     if d0 >= start and len(hist) >= 3:
-        res = learned.assess(hist[-10:], run)
+        if prep is None or d0 - prep_day >= 7 * DAY:
+            prep, prep_day = learned.prepare(hist[-10:]), d0
+        res = learned.assess(hist[-10:], run, prep)
+        learned.mark_recurring(res["findings"], sigs[-10:][::-1])
+        sigs.append(learned.signature(res["findings"]))
         fs = [f for f in res["findings"] if f["severity"] != "info" and f["t"] is not None]
         if fs:
             flags[d0] = [(d0 + int(f["t"] * SCALE * 1e9), f["text"][:160]) for f in fs]

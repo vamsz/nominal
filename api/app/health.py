@@ -18,7 +18,7 @@ from collections import defaultdict
 import numpy as np
 from fastapi import APIRouter, Depends, HTTPException
 from scipy.ndimage import median_filter
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
 from . import learned, storage
@@ -311,6 +311,12 @@ def run_scan(db: Session, run: Run) -> dict:
         used += len(v)
     history, hist_ids = _history(db, run)
     res = scan(series, (run.meta or {}).get("events", []), history, run.t_start_ns)
+    scope = Run.asset_id == run.asset_id if run.asset_id else and_(Run.program_id == run.program_id,
+                                                                    Run.format == run.format)
+    recent = db.scalars(select(Run).where(scope, Run.id != run.id, Run.created_at < run.created_at)
+                        .order_by(Run.created_at.desc()).limit(HISTORY_RUNS))
+    past = [learned.signature(((r.meta or {}).get("health") or {}).get("findings", [])) for r in recent]
+    learned.mark_recurring(res["findings"], past)
     storage.put_derived(_feature_key(run.id), learned.to_bytes(res["features"]))
     flagged = any(f["kind"] == "learned" and f["severity"] != "info" for f in res["findings"])
     summary = {"findings": res["findings"][:200], "total": len(res["findings"]), "channels": len(series),
