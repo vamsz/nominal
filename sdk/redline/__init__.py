@@ -238,7 +238,7 @@ class Client:
 
     # ---- live feeds (Live Ops) ----
     def start_live(self, program_id: str, kind: str = "push", name: str = "", **opts):
-        """kind: push | mavlink_udp (port=) | opensky (bbox=[lat0, lon0, lat1, lon1]) | replay (source_run_id=, speed=)."""
+        """kind: push | mavlink_udp (port=) | sbs_tcp (host=, port=30003) | opensky (bbox=[lat0, lon0, lat1, lon1]) | replay (source_run_id=, speed=)."""
         return self.post(f"/programs/{program_id}/live", {"kind": kind, "name": name, **opts})
 
     def stop_live(self, run_id: str):

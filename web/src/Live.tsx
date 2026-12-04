@@ -15,7 +15,7 @@ type Alert = { test_point: string; title: string; channel: string; observed: num
 type Ev = { t: number; level: string; text: string };
 type Program = { id: string; name: string; my_role: string | null };
 
-const KIND_LABEL: Record<string, string> = { push: "HTTP push", mavlink_udp: "MAVLink UDP", nmea_udp: "NMEA 0183 UDP", opensky: "ADS-B · OpenSky", ais_digitraffic: "AIS · Digitraffic", replay: "Replay" };
+const KIND_LABEL: Record<string, string> = { push: "HTTP push", mavlink_udp: "MAVLink UDP", nmea_udp: "NMEA 0183 UDP", sbs_tcp: "ADS-B receiver", opensky: "ADS-B · OpenSky", ais_digitraffic: "AIS · Digitraffic", replay: "Replay" };
 const HEADLINE = ["DBT.depth_m", "RMC.sog_kn", "vehicle_local_position.z", "VFR_HUD.alt", "GLOBAL_POSITION_INT.relative_alt", "vehicle_attitude.roll_deg", "battery_status.voltage_v"];
 
 /** One WebSocket per live run. Token goes as the first message (never in the URL). Reconnects while the feed is live. */
@@ -137,6 +137,7 @@ function StartFeed({ resp }: { resp?: LiveResp }) {
   const [bbox, setBbox] = useState("12.80, 77.40, 13.40, 78.00"); // Bengaluru: HAL Airport + Kempegowda (BLR)
   const [seaBox, setSeaBox] = useState("59.40, 22.50, 60.60, 27.50"); // Gulf of Finland: Helsinki ↔ Tallinn lanes
   const [nmeaPort, setNmeaPort] = useState(10110);
+  const [rx, setRx] = useState("piaware.local:30003");
   const [src, setSrc] = useState("");
   const [speed, setSpeed] = useState(1);
   const [created, setCreated] = useState<Feed | null>(null);
@@ -145,6 +146,7 @@ function StartFeed({ resp }: { resp?: LiveResp }) {
   const start = useMutation({
     mutationFn: () => api<Feed>(`/programs/${program}/live`, { method: "POST", body: JSON.stringify({
       kind, name, ...(kind === "mavlink_udp" ? { port } : {}), ...(kind === "nmea_udp" ? { port: nmeaPort } : {}),
+      ...(kind === "sbs_tcp" ? { host: rx.split(":")[0].trim(), port: Number(rx.split(":")[1] || 30003) } : {}),
       ...(kind === "opensky" ? { bbox: bbox.split(",").map(Number) } : {}), ...(kind === "ais_digitraffic" ? { bbox: seaBox.split(",").map(Number) } : {}),
       ...(kind === "replay" ? { source_run_id: src, speed } : {}) }) }),
     onSuccess: (f) => { qc.invalidateQueries({ queryKey: ["live"] }); setCreated(f); if (f.source.kind !== "push") go(`/live/${f.id}`); },
@@ -161,6 +163,7 @@ function StartFeed({ resp }: { resp?: LiveResp }) {
           <option value="mavlink_udp">MAVLink UDP: vehicle, QGC, MAVProxy, SITL</option>
           <option value="push">HTTP push: Telegraf, LabVIEW, Node-RED, scripts</option>
           <option value="nmea_udp">NMEA 0183 UDP: vessel instruments, OpenCPN, Signal K, AIS receiver</option>
+          <option value="sbs_tcp">ADS-B receiver: dump1090, readsb, PiAware (SBS port)</option>
           <option value="opensky">ADS-B air picture (OpenSky)</option>
           <option value="ais_digitraffic">AIS ship traffic (Digitraffic, Baltic)</option>
           <option value="replay">Replay a recorded run in real time</option>
@@ -168,6 +171,7 @@ function StartFeed({ resp }: { resp?: LiveResp }) {
         {kind === "mavlink_udp" && <input type="number" min={resp?.mavlink_ports[0]} max={resp?.mavlink_ports[1]} value={port} onChange={(e) => setPort(Number(e.target.value))} aria-label="UDP port" style={{ width: 110 }} />}
         {kind === "nmea_udp" && <input type="number" min={resp?.nmea_ports[0]} max={resp?.nmea_ports[1]} value={nmeaPort} onChange={(e) => setNmeaPort(Number(e.target.value))} aria-label="NMEA UDP port" style={{ width: 110 }} />}
         {kind === "ais_digitraffic" && <input value={seaBox} onChange={(e) => setSeaBox(e.target.value)} placeholder="lat_min, lon_min, lat_max, lon_max" style={{ width: 260 }} aria-label="Sea area" />}
+        {kind === "sbs_tcp" && <input value={rx} onChange={(e) => setRx(e.target.value)} placeholder="receiver-host:30003" style={{ width: 220 }} aria-label="ADS-B receiver" />}
         {kind === "opensky" && <input value={bbox} onChange={(e) => setBbox(e.target.value)} placeholder="lat_min, lon_min, lat_max, lon_max" style={{ width: 260 }} aria-label="Bounding box" />}
         {kind === "replay" && <>
           <select value={src} onChange={(e) => setSrc(e.target.value)} aria-label="Run to replay"><option value="">Run to replay…</option>

@@ -92,7 +92,7 @@ Paths are relative to `/api`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/programs/{id}/live` | Start a feed: `mavlink_udp`, `nmea_udp`, `push`, `replay`, `opensky`, `ais_digitraffic`; optional `test_points` whose redlines go live |
+| POST | `/programs/{id}/live` | Start a feed: `mavlink_udp`, `nmea_udp`, `sbs_tcp` (host, port: ADS-B receiver), `push`, `replay`, `opensky`, `ais_digitraffic`; optional `test_points` whose redlines go live |
 | POST | `/live/{id}/write` | Push samples: InfluxDB line protocol (`text/plain`) or JSON |
 | POST | `/live/{id}/stop` | Stop and save |
 | WS | `/live/{id}/ws` | Live updates; send the bearer token as the first message |

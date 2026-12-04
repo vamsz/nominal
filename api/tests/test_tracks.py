@@ -39,6 +39,15 @@ def test_no_fix_means_no_track(client, as_user, org, stores):  # noqa: F811
     assert client.get(f"/runs/{rid}/tracks", headers=lead).json()["tracks"] == []
 
 
+def test_pre_fix_positions_near_zero_are_not_on_the_map(client, as_user, org, stores):  # noqa: F811
+    """Real ArduPlane tlog: before GPS lock, GLOBAL_POSITION_INT reads a few metres off 0,0 (lat -0.00003); the map
+    must not draw the flight from the Gulf of Guinea to Greece (found relaying this flight through Mission Planner)."""
+    lead, pid = _setup(client, as_user, org)
+    rid = _ingest(client, lead, pid, stores, "ardupilot_plane_20170710.tlog")
+    tr = next(t for t in client.get(f"/runs/{rid}/tracks", headers=lead).json()["tracks"] if t["kind"] == "vehicle")
+    assert 38.47 < min(tr["lat"]) and max(tr["lat"]) < 38.49 and 23.15 < min(tr["lon"]) and max(tr["lon"]) < 23.17
+
+
 def test_adsb_live_feed_tracks_every_aircraft(client, as_user, org, stores, monkeypatch):  # noqa: F811
     monkeypatch.setattr(live, "publish", lambda *a: None)
     doc = json.loads((REAL / "opensky_bengaluru.json").read_text())

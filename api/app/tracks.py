@@ -61,7 +61,9 @@ def build_track(run_id: uuid.UUID, lat: Channel, lon: Channel, alt: Channel | No
     if not len(t) or len(t2) != len(t):
         return None
     la, lo = _scale(la, lat.unit, "deg"), _scale(lo, lon.unit, "deg")
-    ok = np.isfinite(la) & np.isfinite(lo) & ~((la == 0) & (lo == 0)) & (np.abs(la) <= 90) & (np.abs(lo) <= 180)
+    # no fix = within ~1 km of 0,0 (autopilots report EKF noise there before GPS lock; nobody tests at Null Island)
+    ok = (np.isfinite(la) & np.isfinite(lo) & ~((np.abs(la) < 0.01) & (np.abs(lo) < 0.01))
+          & (np.abs(la) <= 90) & (np.abs(lo) <= 180))
     if t_from_ns is not None:
         ok &= t >= t_from_ns
     if not ok.any():

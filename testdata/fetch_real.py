@@ -119,6 +119,8 @@ SOURCES = {
     "ardupilot_plane_20170710.param": "https://data.mendeley.com/public-files/datasets/yhyfnvp2vd/files/854d015a-ada4-4c9f-8d9e-2065b5487ea7/file_downloaded",
     "ardupilot_plane_20170710.tlog": "https://data.mendeley.com/public-files/datasets/yhyfnvp2vd/files/034a9990-9ae8-48e7-8df6-be48ada65c94/file_downloaded",
     "n2k_canboat_json.json": "https://raw.githubusercontent.com/canboat/canboat/master/analyzer/tests/pgn-test-json.out",
+    # Real recorded Mode S / ADS-B messages (TU Delft receiver, 2016-03-14), pyModeS test data (GPL-3)
+    "adsb_pymodes_delft.csv": "https://raw.githubusercontent.com/junzis/pyModeS/master/tests/data/sample_data_adsb.csv",
     # PinPoint (LeftCape), Zenodo 23214783, CC BY 4.0: real ArduPlane 4.6.2 VTOL flight (Spain, 2026-07-05), two IMUs and
     # two EKF3 cores, FMTU units. First 4 MiB of flight01/test_flight01.BIN (full file sha c78b5c5b…, as published).
     "ardupilot_vtol_pinpoint_f01.bin": ("zipprefix", "https://zenodo.org/api/records/23214783/files/flight01.zip/content",

@@ -247,6 +247,64 @@ def opensky(feed: Feed):
         feed.stop.wait(OPENSKY_POLL_S)
 
 
+# SBS/BaseStation MSG field -> (channel, unit, scale): altitude ft, ground speed kt, vertical rate ft/min -> SI
+_SBS_FIELDS = ((11, "baro_alt", "m", 0.3048), (12, "speed", "m/s", 0.514444), (13, "track", "deg", 1.0),
+               (14, "lat", "deg", 1.0), (15, "lon", "deg", 1.0), (16, "vrate", "m/s", 0.3048 / 60),
+               (21, "on_ground", "", 1.0))
+
+
+def sbs_samples(line: str, t_ns: int) -> list[tuple[str, str, int, float]]:
+    """One SBS line ("MSG,3,1,1,406B90,...") -> adsb.<ICAO hex>.<field> samples, stamped on arrival.
+    ponytail: keyed by ICAO address; the callsign (MSG,1) is not attached yet, add it to run meta like AIS names."""
+    f = line.strip().split(",")
+    if len(f) < 22 or f[0] != "MSG" or not f[4]:
+        return []
+    out = []
+    for i, name, unit, k in _SBS_FIELDS:
+        if f[i]:
+            try:
+                out.append((f"adsb.{f[4].upper()}.{name}", unit, t_ns, float(f[i]) * k))
+            except ValueError:
+                pass
+    return out if any(n.endswith((".lat", ".baro_alt", ".speed", ".track", ".vrate")) for n, *_ in out) else []
+
+
+def sbs_tcp(feed: Feed):
+    """An ADS-B receiver on the range network: dump1090 / readsb / PiAware / Virtual Radar Server SBS output port."""
+    import socket
+
+    host, port = feed.source["host"], feed.source["port"]
+    last_err = None
+    while not feed.stop.is_set():
+        try:
+            with socket.create_connection((host, port), timeout=5) as s:
+                s.settimeout(0.2)
+                last_err = None
+                feed.events.append({"t_ns": time.time_ns(), "level": "INFO", "text": f"connected to {host}:{port}"})
+                buf = b""
+                while not feed.stop.is_set():
+                    try:
+                        chunk = s.recv(65536)
+                        if not chunk:
+                            break  # receiver closed: reconnect
+                        buf += chunk
+                    except TimeoutError:
+                        pass
+                    *lines, buf = buf.split(b"\n")
+                    t = time.time_ns()
+                    for ln in lines:
+                        for name, unit, ts, v in sbs_samples(ln.decode("ascii", "replace"), t):
+                            feed.add(name, unit, ts, v)
+                    feed.maybe_flush()
+        except OSError as e:
+            if str(e) != last_err:  # a receiver that stays down is noted once, not every retry
+                last_err = str(e)
+                feed.events.append({"t_ns": time.time_ns(), "level": "WARNING",
+                                    "text": f"ADS-B receiver {host}:{port}: {e}"[:300]})
+                feed.flush()
+        feed.stop.wait(5)
+
+
 def _topic(name: str) -> str:
     return name.split(".")[0].rstrip("_0123456789")
 
@@ -316,7 +374,7 @@ def replay(feed: Feed):
 
 
 SOURCES = {"mavlink_udp": mavlink_udp, "nmea_udp": nmea_udp, "opensky": opensky, "ais_digitraffic": ais_digitraffic,
-           "replay": replay}
+           "sbs_tcp": sbs_tcp, "replay": replay}
 
 
 IDLE_STOP_S = int(os.environ.get("LIVE_IDLE_STOP_S", "1800"))  # quiet feeds close (saved as runs) after 30 min
