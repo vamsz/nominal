@@ -2,6 +2,21 @@
 
 ## Current phase: P0–P12 done; ROS 2 bags added; 1 GB ULog re-measured → next: see 2026-12-01 (3)+(4) open items
 
+## 2026-12-05 (2) — AI insights: automatic run health
+- Gap found: the AI had one detector ("did a level change near time T"). It could not find damaged props, frozen
+  sensors, GPS loss, saturation, IMU disagreement. The 8B local model only reports what tools give it.
+- Built `health.py`, runs after every ingest + `GET /runs/{id}/health` + analyst tool `run_health`:
+  logged errors, dropouts, frozen sensors, saturation, spikes, redundant-sensor disagreement (angle-aware),
+  health indicators vs the asset's earlier runs, **incidents** (channels failing together + the event before),
+  **diagnoses** (vibration + control error above history -> prop/motor damage).
+- Verified on real data: PX4 baro error; PX4 failsafe -> impact 18.6 s later (28 ch at t=459 s); UAV-FD chipped
+  blade -> prop diagnosis, 0 of 4 healthy flights; nUWAy GNSS freeze 43.6 s; GoPro GPS loss 12 s; ArduPlane servos
+  at travel limit; zero findings on parked truck, CTD, ISS, Ch10, ArduSub bench.
+- AI eval (`deploy/integrations/ai_eval.py`, qwen3:8b local): 5/7 before incidents/diagnoses; re-run blocked (below).
+- Blocker: C: 0.25 GB free -> Docker engine crashed on rebuild; host port forwarding down. Needs space on C:
+  (old Claude scratch dirs in %TEMP%\claude ~2.5 GB, or move Docker disk image to K:) + Docker Desktop restart.
+- Tests: API 285 passed / 4 skipped (3 = ClickHouse unreachable after the crash).
+
 ## 2026-12-05 — Quick fixes, CI smoke, pinned deps
 - **Raw PX4 `ulog2csv` CSVs**: `timestamp` (boot µs) was read as seconds (times x10^6). Now µs; `time [ms]`, `t_us`,
   `*_ns` scale too. Real pyulog output pinned (`sample_sensor_combined_0.csv`); times == the ULog's exactly.
