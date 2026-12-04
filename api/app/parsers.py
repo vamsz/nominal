@@ -376,7 +376,8 @@ _DF_UNITS = {"m/s/s": "m/s²", "degC": "°C", "deglatitude": "deg", "deglongitud
 def parse_dataflash(path: str, chunk_rows: int = 500_000) -> Iterator[Channel]:
     """ArduPilot DataFlash (.bin, what Mission Planner downloads): one channel per numeric field per message type and
     instance, named TYPE.Field (instance 0) or TYPE[n].Field (IMU[1], XKF1[1]: second sensor / EKF core). Time = the
-    log's own GPS clock (absolute UTC) when it has one. Scaling from the log's FMT/MULT, units from FMTU (ArduPilot 3.8+)."""
+    log's own GPS clock (absolute UTC) when it has one. Scaling from the log's FMT/MULT, units from FMTU
+    (ArduPilot 3.8+)."""
     from pymavlink import DFReader
 
     log = DFReader.DFReader_binary(path)
@@ -504,7 +505,8 @@ def parse_mat(path: str) -> Iterator[Channel]:
         return
     tname = next((k for k in _MAT_TIME if k in num and 1 in num[k].shape), None)
     if tname is None:
-        raise ValueError("no time base in this .mat: expected a `time`/`t` vector (s) or Mission Planner TimeUS columns")
+        raise ValueError("no time base in this .mat: expected a `time`/`t` vector (s) "
+                         "or Mission Planner TimeUS columns")
     t = num.pop(tname).ravel().astype(np.float64)
     t_ns = np.rint(t * 1e9).astype(np.int64)
     for k in sorted(num):

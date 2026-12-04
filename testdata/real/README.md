@@ -24,6 +24,7 @@ Fetch / verify: `python testdata/fetch_real.py` (SHA-256 pinned in `SHA256SUMS`)
 | `ardupilot_plane_20170710.bin` | real ArduPlane 3.7.1 DataFlash log, first 12 MB of the 13-18-22 flight (ground, take-off, climb), Euboea Greece; byte-exact prefix | UnATRaP, NTUA, CC BY 4.0, doi 10.17632/yhyfnvp2vd.1 |
 | `ardupilot_plane_20170710.param` | parameters of that flight | same |
 | `ardupilot_plane_20170710.tlog` | real ArduPlane MAVLink tlog of the 13-10-41 flight (same day, same aircraft) | same |
+| `signalk_deltas.jsonl` | the TCP delta stream (port 8375, `context:"*"` subscription) of the real Signal K server 2.38.0 fed `nmea_furuno_gnss`, `nmea_hemisphere_compass` and `nmea_sounder_dbt` over its UDP NMEA input; arrival times 2026-12-04 | derived from those captures |
 | `uavfd_fault_m4_10.mat` | real hexarotor flight (CubeBlack, ArduCopter 4.4-dev) with a 10 % chipped blade on motor 4, Ancona 2022-10-14, Mission Planner DataFlash->MATLAB export (3 IMUs at ~376 Hz, 6 ESC RPMs, fault label) | UAV-FD, Univ. Politecnica delle Marche, Zenodo 7648996, CC BY 4.0 |
 | `adsb_pymodes_delft.csv` | 2,000 real recorded Mode S / ADS-B messages (epoch s, hex), easyJet EZY85MH (406B90) over Germany/Netherlands, 2016-03-14 | TU Delft, pyModeS test data, GPL-3 |
 | `adsb_readsb_delft.sbs` | SBS/BaseStation output of the real readsb decoder (wiedehopf/readsb `5a43f40`) fed those messages on its raw port at 10x (`deploy/integrations/readsb_feed.py --capture`); arrival times are the capture's own (2026-12-04) | derived from the above |

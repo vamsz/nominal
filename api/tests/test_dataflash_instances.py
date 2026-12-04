@@ -1,6 +1,7 @@
 """Modern ArduPilot (4.x) logs several sensors under one message type with an instance column: IMU I=0,1, EKF3 cores
 XKF1 C=0,1. Each instance must be its own channel, or two sensors interleave into one zig-zag line. Real data: PinPoint
-ArduPlane 4.6.2 VTOL flight (Zenodo 23214783, CC BY 4.0), first 4 MiB. Expected values from the independent byte walker."""
+ArduPlane 4.6.2 VTOL flight (Zenodo 23214783, CC BY 4.0), first 4 MiB. Expected values from the independent byte
+walker."""
 import numpy as np
 import pytest
 from test_dataflash import REAL, walk

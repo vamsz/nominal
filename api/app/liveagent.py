@@ -8,6 +8,7 @@ Each thread buffers samples and hands them to live.push every FLUSH_S → ClickH
 import json
 import logging
 import os
+import re
 import threading
 import time
 import urllib.request
@@ -271,6 +272,68 @@ def sbs_samples(line: str, t_ns: int) -> list[tuple[str, str, int, float]]:
 
 def sbs_tcp(feed: Feed):
     """An ADS-B receiver on the range network: dump1090 / readsb / PiAware / Virtual Radar Server SBS output port."""
+    _tcp_lines(feed, "ADS-B receiver", b"", lambda: sbs_samples)
+
+
+# Signal K paths are SI (spec): unit by the first keyword the path contains
+_SK_UNITS = (("latitude", "deg"), ("longitude", "deg"), ("rateOfTurn", "rad/s"), ("speed", "m/s"), ("Speed", "m/s"),
+             ("velocity", "m/s"), ("course", "rad"), ("Course", "rad"), ("heading", "rad"), ("Heading", "rad"),
+             ("Variation", "rad"), ("angle", "rad"), ("Angle", "rad"), ("attitude", "rad"), ("emperature", "K"),
+             ("ressure", "Pa"), ("oltage", "V"), ("current", "A"), ("depth", "m"), ("Altitude", "m"),
+             ("altitude", "m"), ("Separation", "m"), ("distance", "m"), ("log", "m"))
+_SK_SKIP = ("providers.", "notifications.", "navigation.datetime", "navigation.gnss.differential")
+_MMSI = re.compile(r"mmsi:(\d+)$")
+_AIS_POS = {"navigation.position.latitude": "lat", "navigation.position.longitude": "lon"}
+
+
+def signalk_samples(line: str, state: dict, t_ns: int) -> list[tuple[str, str, int, float]]:
+    """One Signal K delta (JSON line) -> samples. Own vessel: channel = Signal K path (navigation.speedOverGround,
+    navigation.position.latitude); other vessels (AIS targets): ais.<mmsi>.lat/lon + ais.<mmsi>.<path>.
+    `state` remembers the server's own-vessel context from its hello line."""
+    try:
+        d = json.loads(line)
+    except ValueError:
+        return []
+    if not isinstance(d, dict):
+        return []
+    if "self" in d and "updates" not in d:  # hello
+        state["self"] = d["self"]
+        return []
+    ctx = d.get("context") or state.get("self", "")
+    own = ctx in (state.get("self"), "vessels.self")
+    m = _MMSI.search(ctx)
+    if not own and not m:
+        return []
+    out = []
+    for u in d.get("updates") or []:
+        for pv in u.get("values") or []:
+            path, val = pv.get("path") or "", pv.get("value")
+            if not path or path.startswith(_SK_SKIP):
+                continue
+            items = val.items() if isinstance(val, dict) else [("", val)]
+            for k, v in items:
+                if isinstance(v, bool) or not isinstance(v, int | float):
+                    continue
+                name = f"{path}.{k}" if k else path
+                unit = next((un for kw, un in _SK_UNITS if kw in name), "")
+                if not own:
+                    name = _AIS_POS.get(name, name)
+                    name = f"ais.{m.group(1)}.{name}"
+                out.append((name, unit, t_ns, float(v)))
+    return out
+
+
+def signalk_tcp(feed: Feed):
+    """A vessel's Signal K server (OpenPlotter, Victron Cerbo, signalk-server): TCP delta stream, every vessel."""
+    def handler():
+        state: dict = {}  # per connection: the server's self context
+        return lambda ln, t: signalk_samples(ln, state, t)
+
+    _tcp_lines(feed, "Signal K server", b'{"context":"*","subscribe":[{"path":"*","policy":"instant"}]}\r\n', handler)
+
+
+def _tcp_lines(feed: Feed, what: str, hello: bytes, make_handler):
+    """Dial a line-oriented TCP source, reconnect when it drops; each line -> handler(line, arrival_ns) samples."""
     import socket
 
     host, port = feed.source["host"], feed.source["port"]
@@ -279,6 +342,9 @@ def sbs_tcp(feed: Feed):
         try:
             with socket.create_connection((host, port), timeout=5) as s:
                 s.settimeout(0.2)
+                if hello:
+                    s.sendall(hello)
+                handle = make_handler()
                 last_err = None
                 feed.events.append({"t_ns": time.time_ns(), "level": "INFO", "text": f"connected to {host}:{port}"})
                 buf = b""
@@ -291,16 +357,17 @@ def sbs_tcp(feed: Feed):
                     except TimeoutError:
                         pass
                     *lines, buf = buf.split(b"\n")
+                    buf = buf[-1_000_000:]  # a sender that never ends a line cannot grow memory
                     t = time.time_ns()
                     for ln in lines:
-                        for name, unit, ts, v in sbs_samples(ln.decode("ascii", "replace"), t):
+                        for name, unit, ts, v in handle(ln.decode("utf-8", "replace"), t):
                             feed.add(name, unit, ts, v)
                     feed.maybe_flush()
         except OSError as e:
-            if str(e) != last_err:  # a receiver that stays down is noted once, not every retry
+            if str(e) != last_err:  # a source that stays down is noted once, not every retry
                 last_err = str(e)
                 feed.events.append({"t_ns": time.time_ns(), "level": "WARNING",
-                                    "text": f"ADS-B receiver {host}:{port}: {e}"[:300]})
+                                    "text": f"{what} {host}:{port}: {e}"[:300]})
                 feed.flush()
         feed.stop.wait(5)
 
@@ -374,7 +441,8 @@ def replay(feed: Feed):
 
 
 SOURCES = {"mavlink_udp": mavlink_udp, "nmea_udp": nmea_udp, "opensky": opensky, "ais_digitraffic": ais_digitraffic,
-           "sbs_tcp": sbs_tcp, "replay": replay}
+           "sbs_tcp": sbs_tcp, "signalk_tcp": signalk_tcp,
+           "replay": replay}
 
 
 IDLE_STOP_S = int(os.environ.get("LIVE_IDLE_STOP_S", "1800"))  # quiet feeds close (saved as runs) after 30 min

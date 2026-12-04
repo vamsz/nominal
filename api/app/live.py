@@ -7,6 +7,7 @@ Sources
   push         HTTP POST of InfluxDB line protocol or JSON → Telegraf (300+ inputs: Modbus, OPC UA, MQTT, SNMP,
                serial…), LabVIEW, Node-RED, scripts, the Python SDK. Goes straight through the API.
   mavlink_udp  vehicle / GCS / SITL / MAVProxy forwards MAVLink to the live agent's UDP port.
+  signalk_tcp  live Signal K deltas from a boat's server (TCP 8375: OpenPlotter, Cerbo GX, signalk-server).
   sbs_tcp      live ADS-B from a receiver's SBS/BaseStation TCP port (dump1090, readsb, PiAware: 30003).
   opensky      live ADS-B traffic over a bounding box (OpenSky Network; internet connector).
   replay       a stored run re-streamed at real time (procedure rehearsal, conductor training, demos).
@@ -296,7 +297,7 @@ def finish(db: Session, run: Run, reason: str = "stopped"):
 # ---------- routes ----------
 
 class LiveIn(BaseModel):
-    kind: Literal["push", "mavlink_udp", "nmea_udp", "sbs_tcp", "opensky", "ais_digitraffic", "replay"]
+    kind: Literal["push", "mavlink_udp", "nmea_udp", "sbs_tcp", "signalk_tcp", "opensky", "ais_digitraffic", "replay"]
     name: str = Field("", max_length=200)
     port: int | None = Field(None, ge=1, le=65535)
     host: str | None = Field(None, max_length=253, pattern=r"^[A-Za-z0-9.:-]+$",
@@ -335,10 +336,10 @@ def start_live(program_id: uuid.UUID, body: LiveIn, c: Ctx = Depends(ctx), db: S
         if port in busy:
             raise HTTPException(409, f"UDP port {port} is already used by another live feed")
         src["port"] = port
-    elif body.kind == "sbs_tcp":  # we dial the receiver on the range network (it serves, we read)
+    elif body.kind in ("sbs_tcp", "signalk_tcp"):  # we dial the receiver / boat server (it serves, we read)
         if not body.host:
-            raise HTTPException(422, "host of the ADS-B receiver is required")
-        src.update(host=body.host, port=body.port or 30003)
+            raise HTTPException(422, "host of the receiver / Signal K server is required")
+        src.update(host=body.host, port=body.port or (30003 if body.kind == "sbs_tcp" else 8375))
     elif body.kind in ("opensky", "ais_digitraffic"):
         from .connections import INTERNET
 
@@ -361,7 +362,9 @@ def start_live(program_id: uuid.UUID, body: LiveIn, c: Ctx = Depends(ctx), db: S
     rid = uuid.uuid4()
     label = {"push": "HTTP push", "mavlink_udp": f"MAVLink UDP :{src.get('port')}", "opensky": "ADS-B (OpenSky)",
              "nmea_udp": f"NMEA 0183 UDP :{src.get('port')}",
-             "sbs_tcp": f"ADS-B receiver {src.get('host')}:{src.get('port')}", "ais_digitraffic": "AIS ships (Digitraffic)",
+             "sbs_tcp": f"ADS-B receiver {src.get('host')}:{src.get('port')}",
+             "signalk_tcp": f"Signal K {src.get('host')}:{src.get('port')}",
+             "ais_digitraffic": "AIS ships (Digitraffic)",
              "replay": f"Replay of {src.get('source_run', '')}"}[body.kind]
     run = Run(id=rid, org_id=c.org.id, program_id=p.id, name=body.name or f"Live · {label}", status="live",
               filename=f"live:{body.kind}", format="live", sha256=hashlib.sha256(rid.bytes).hexdigest(),

@@ -19,7 +19,8 @@ router = APIRouter()
 # One position source per vehicle, best first: fused estimate beats raw GPS.
 VEHICLE_SOURCES = (
     "vehicle_global_position", "vehicle_gps_position", "sensor_gps", "GLOBAL_POSITION_INT",
-    "GPS_RAW_INT", "POS", "AHR2", "GPS", "GGA", "RMC", "GNS", "GLL", "GNSS", "sonar", "gps", "sensor",
+    "GPS_RAW_INT", "POS", "AHR2", "GPS", "navigation.position", "GGA", "RMC", "GNS", "GLL", "GNSS", "sonar", "gps",
+    "sensor",
 )  # PX4·MAVLink·ArduPilot DataFlash (EKF POS, AHRS, raw GPS)·NMEA·N2K·XTF·GoPro·0601
 LAT = ("lat", "latitude", "latitude_deg", "lat_deg", "Lat")
 LON = ("lon", "longitude", "longitude_deg", "lon_deg", "Lng")

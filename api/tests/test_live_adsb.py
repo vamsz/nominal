@@ -32,7 +32,8 @@ def test_sbs_lines_to_samples_with_si_units():
     unit, _, alt = out["adsb.406B90.baro_alt"][0]
     assert unit == "m" and alt == pytest.approx(int(_fields("3")[0][11]) * 0.3048)  # feet -> metres
     vel = _fields("4")[0]
-    assert out["adsb.406B90.speed"][0][2] == pytest.approx(float(vel[12]) * 0.514444) and out["adsb.406B90.speed"][0][0] == "m/s"
+    unit, _, spd = out["adsb.406B90.speed"][0]
+    assert unit == "m/s" and spd == pytest.approx(float(vel[12]) * 0.514444)
     assert out["adsb.406B90.track"][0][2] == float(vel[13])
     assert liveagent.sbs_samples("MSG,1,1,1,406B90,1,,,,,EZY85MH ,,,,,,,,,,,0", t) == []  # identity only: no numbers
     assert liveagent.sbs_samples("garbage", t) == [] and liveagent.sbs_samples("", t) == []
@@ -52,8 +53,9 @@ def test_sbs_tcp_feed_reads_a_real_receiver_stream(monkeypatch):
     threading.Thread(target=receiver, daemon=True).start()
     feed = liveagent.Feed(uuid.uuid4(), {"kind": "sbs_tcp", "host": "127.0.0.1", "port": port})
     got: dict = {}
-    monkeypatch.setattr(feed, "flush", lambda arrays=None: ([got.setdefault(k, []).extend(v[1]) for k, v in feed.buf.items()],
-                                                            feed.buf.clear()))
+    monkeypatch.setattr(feed, "flush", lambda arrays=None: (
+        [got.setdefault(k, []).extend(v[1]) for k, v in feed.buf.items()],
+        feed.buf.clear()))
     th = threading.Thread(target=liveagent.sbs_tcp, args=(feed,), daemon=True)
     th.start()
     time.sleep(1.5)
@@ -66,7 +68,9 @@ def test_sbs_tcp_feed_reads_a_real_receiver_stream(monkeypatch):
 def test_sbs_start_rules(client, as_user, org):
     lead = as_user(org, "lead", "program_lead")
     pid = client.post("/programs", json={"name": "Range air picture"}, headers=lead).json()["id"]
-    assert client.post(f"/programs/{pid}/live", json={"kind": "sbs_tcp"}, headers=lead).status_code == 422  # host needed
-    assert client.post(f"/programs/{pid}/live", json={"kind": "sbs_tcp", "host": "a b;rm"}, headers=lead).status_code == 422
+    assert client.post(f"/programs/{pid}/live", json={"kind": "sbs_tcp"},
+                       headers=lead).status_code == 422  # host needed
+    bad = client.post(f"/programs/{pid}/live", json={"kind": "sbs_tcp", "host": "a b;rm"}, headers=lead)
+    assert bad.status_code == 422
     r = client.post(f"/programs/{pid}/live", json={"kind": "sbs_tcp", "host": "piaware.local"}, headers=lead)
     assert r.status_code == 201 and r.json()["source"] == {**r.json()["source"], "host": "piaware.local", "port": 30003}
