@@ -35,6 +35,19 @@
     > 150), report, live push through a dead link -> fallback file -> resend, 200/200 samples.
   - PX4 Flight Review + URL connectors against the real services: sha256 identical to the pinned copies.
   - Tests: API 254 passed / 1 skipped; Playwright 23/23.
+- **Approved + built (scipy, Signal K, space)**:
+  - `.mat` import (scipy): Mission Planner's ArduPilot export (IMU_0 + IMU_label -> IMU.AccX / IMU[1].AccX, GPS-week
+    UTC, MSG events) + plain workspace vectors with `time`. Real: UAV-FD hexarotor, chipped blade (Zenodo 7648996).
+    Verified against a MAT v5 reader written from the spec. Upload picker now lists `.bin` + `.mat` (was missing).
+  - Live `signalk_tcp`: subscribes to a boat's Signal K server (TCP 8375), SI units, own vessel + AIS targets on the
+    map. Real signalk-server 2.38 fed real NMEA. Start it: `cd redline-tools/signalk && TCPSTREAMPORT=8375 node
+    node_modules/signalk-server/bin/signalk-server -c K:/redline-tools/signalk-cfg`, then `signalk_feed.py`.
+  - Space: CCSDS OEM (KVN) + TLE/SGP4 (`sgp4` dep), satellites on the map at orbit altitude. NASA JSC ISS
+    ephemeris vs CelesTrak TLE agree within 2 km (EME2000/TEME -> ECEF -> WGS84).
+  - Tests: API 276 passed / 1 skipped; lint clean. Playwright 22/23 then the Docker engine went down (below).
+- **Blocker: C: disk full** (2 GB free). Docker Desktop's disk image is 154 GB on C: (all ClickHouse/MinIO data +
+  images); the engine now answers 500. Fix: Docker Desktop -> Settings -> Resources -> Advanced -> Disk image location
+  -> K:\ (moves it), then restart. Then re-run Playwright (resumable.spec passed alone, failed in the full run).
 - Not doable: dump1090-fa / readsb `--ifile` exit before serving (0.36 s file) -> fed raw messages instead.
   Still open (need OK): Signal K connector, space slice (Yamcs / COSMOS / CCSDS / TLE), scipy for `.mat`.
 - Gotchas: MAVProxy needs Python <= 3.12 + a Windows console; pymavlink on Windows binds its sending socket to the
