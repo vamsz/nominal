@@ -117,8 +117,11 @@ def get_raw(key: str, path: str):
 
 
 def delete_run_samples(run_id: uuid.UUID):
+    """Re-ingest starts clean. A first ingest has nothing to delete, and a lightweight DELETE costs 1-6 s on a large
+    table even when nothing matches, so check first (primary-key lookup, milliseconds)."""
     for table in ("samples", "samples_minmax"):
-        ch().command(f"DELETE FROM {table} WHERE run_id = {{r:UUID}}", parameters={"r": run_id})
+        if ch().query(f"SELECT 1 FROM {table} WHERE run_id = {{r:UUID}} LIMIT 1", parameters={"r": run_id}).result_rows:
+            ch().command(f"DELETE FROM {table} WHERE run_id = {{r:UUID}}", parameters={"r": run_id})
 
 
 def insert_samples(run_id: uuid.UUID, channel_id: uuid.UUID, t_ns: np.ndarray, v: np.ndarray):
