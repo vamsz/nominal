@@ -219,6 +219,9 @@ HEALTH = re.compile(
     r"vcc|vservo|voltage_?ripple)", re.I)
 
 
+_LOWER_WORSE = re.compile(r"(nsats|satellites|rssi)", re.I)
+
+
 def baseline(stats: dict[str, dict], history: list[dict[str, dict]], units: dict[str, str]) -> list[dict]:
     """Each health indicator's fingerprint vs the same channel in earlier runs of this asset. Needs >= 2 earlier
     runs. Flagged when outside the whole historical range by more than that range's width (and by >= 15 %)."""
@@ -227,20 +230,46 @@ def baseline(stats: dict[str, dict], history: list[dict[str, dict]], units: dict
         hist = [h[name] for h in history if name in h]
         if len(hist) < 2 or _SKIP.search(name) or not HEALTH.search(name):
             continue
-        for key, label in (("p95", "95th percentile"), ("p05", "5th percentile"), ("noise", "noise")):
+        # Only the worse direction counts: higher vibration / temperature / error, fewer satellites / weaker RSSI.
+        # Not the 5th percentile: it is the idle level and moves with how long the vehicle sat before the test.
+        lower_worse = bool(_LOWER_WORSE.search(name))
+        for key, label in (("p05", "5th percentile"),) if lower_worse else (("p95", "95th percentile"),
+                                                                             ("noise", "noise")):
             h = np.array([x[key] for x in hist], dtype=float)
             x = s[key]
             hi, lo = h.max(), h.min()
             width = max(hi - lo, 0.02 * max(abs(hi), abs(lo), abs(x)), 1e-9)  # constant history: 2 % of the value
             above, below = (x - hi) / width, (lo - x) / width
+            if lower_worse:
+                above = -1.0
+            else:
+                below = -1.0
             rel = abs(x - (hi if above > 0 else lo)) / max(abs(hi), abs(lo), abs(x), 1e-9)
-            if max(above, below) > 1.0 and rel >= 0.15 and not (key == "noise" and below > 0):
+            if max(above, below) > 1.0 and rel >= 0.15:
                 u = f" {units.get(name, '')}" if units.get(name) else ""
                 verb = "above" if above > 0 else "below"
                 out.append({"kind": "baseline", "severity": "warning", "channel": name, "t": None,
                             "score": float(min(max(above, below), 50.0)),
                             "text": f"{name} {label} {x:.4g}{u} is {verb} every one of the {len(hist)} earlier runs "
                                     f"({lo:.4g}-{hi:.4g}{u})"})
+    return out
+
+
+def baseline_groups(per_channel: list[dict]) -> list[dict]:
+    """One finding per subsystem (VIBE, XKF4, ESC[2]...). Several channels of one subsystem outside their history at
+    once is the strongest evidence a run has: critical, ranked above single-channel oddities."""
+    fam: dict[str, list[dict]] = defaultdict(list)
+    for f in per_channel:
+        fam[f["channel"].split(".")[0]].append(f)
+    out = []
+    for name, fs in fam.items():
+        fs.sort(key=lambda f: -f["score"])
+        chans = sorted({f["channel"] for f in fs})
+        out.append({"kind": "baseline", "severity": "critical" if len(chans) >= 2 else "warning",
+                    "channel": fs[0]["channel"], "channels": chans, "t": None,
+                    "score": float(sum(f["score"] for f in fs)),
+                    "text": f"{name}: {len(chans)} channel{'s' * (len(chans) > 1)} outside every earlier run - "
+                            + "; ".join(f["text"] for f in fs[:3]) + ("; ..." if len(fs) > 3 else "")})
     return out
 
 
@@ -259,13 +288,78 @@ def event_findings(events: list[dict], t0: int) -> list[dict]:
     return out
 
 
+def incidents(found: list[dict], events: list[dict], t0: int, window_s: float = 2.0) -> list[dict]:
+    """Problems in different channels within the same 2 s are one incident (an impact shows as gyro + accel +
+    estimator spikes together). The logged event just before it (<= 60 s) is named as the likely trigger."""
+    timed = sorted((f for f in found if f.get("t") is not None and f["kind"] in ("spikes", "disagree", "clipping")),
+                   key=lambda f: f["t"])
+    out, i = [], 0
+    while i < len(timed):
+        j = i
+        while j + 1 < len(timed) and timed[j + 1]["t"] - timed[i]["t"] <= window_s:
+            j += 1
+        group = timed[i:j + 1]
+        chans = sorted({f["channel"] for f in group})
+        if len(chans) >= 3:
+            t = group[0]["t"]
+            before = [e for e in events if 0 <= t - (e["t_ns"] - t0) / 1e9 <= 60
+                      and str(e.get("level", "")).upper() not in ("INFO", "DEBUG")]
+            cause = ""
+            if before:
+                e = before[-1]
+                cause = f", {t - (e['t_ns'] - t0) / 1e9:.1f} s after logged \"{e['text'][:80]}\""
+            imu = sum(bool(re.search(r"gyr|acc|imu", c, re.I)) for c in chans)
+            what = "consistent with an impact / hard landing or a mechanical shock" if imu >= 2 else \
+                "several signals misbehaving at once: look for one common cause"
+            out.append({"kind": "incident", "severity": "critical", "channel": chans[0], "channels": chans[:50],
+                        "t": t, "score": float(len(chans)),
+                        "text": f"t={t:.1f} s: {len(chans)} channels at once ({', '.join(chans[:5])}"
+                                f"{'...' if len(chans) > 5 else ''}){cause} - {what}"})
+        i = j + 1
+    return out
+
+
+# Subsystems out of their history together -> what it usually means and what to inspect (explainable rules).
+_SUBSYS = (("vibration", r"^vibe|vibration"), ("control error", r"^ctrl|^pid|rms|^att\.err|^rate\."),
+           ("estimator", r"^xkf|^nkf|estimator|innov|test_ratio"), ("thermal", r"temp|heat"),
+           ("gnss", r"^gp[sa]|hdop|nsats|satellites|eph"), ("radio", r"^rad|rssi"), ("power", r"volt|curr|batt"))
+_DIAG = (({"vibration", "control error"}, "airframe vibration and control-tracking error are both above every earlier "
+          "run: suspect propeller or motor damage / imbalance - inspect props, motors and mounts before the next "
+          "flight"),
+         ({"vibration"}, "vibration above every earlier run: check propellers, motor bearings and the "
+          "flight-controller mount"),
+         ({"estimator", "gnss"}, "estimator and GNSS quality both worse than before: check GNSS antenna / "
+          "interference"),
+         ({"thermal"}, "temperatures above every earlier run: check cooling, load and ambient conditions"),
+         ({"radio"}, "radio link worse than every earlier run: check antennas and range"))
+
+
+def diagnose(groups: list[dict]) -> list[dict]:
+    subs: dict[str, list[str]] = defaultdict(list)
+    for g in groups:
+        if g["severity"] != "critical":  # one odd channel is not a subsystem-level change
+            continue
+        for c in g["channels"]:
+            for s, pat in _SUBSYS:
+                if re.search(pat, c, re.I):
+                    subs[s].append(c)
+    for need, text in _DIAG:
+        if need <= set(subs):
+            ev = sorted({c for s in need for c in subs[s]})
+            return [{"kind": "diagnosis", "severity": "critical", "channel": ev[0], "channels": ev[:50], "t": None,
+                     "score": 1e6, "text": f"{text} (evidence: {', '.join(ev[:6])}{'...' if len(ev) > 6 else ''})"}]
+    return []
+
+
 _ORDER = {"critical": 0, "warning": 1, "info": 2}
 
 
-def scan(series: dict[str, tuple], events: list[dict], history: list[dict[str, dict]]) -> dict:
-    """series: name -> (t_ns, v, unit). history: earlier runs' `stats`. Pure numpy; the runner fetches the data."""
+def scan(series: dict[str, tuple], events: list[dict], history: list[dict[str, dict]], t0: int | None = None) -> dict:
+    """series: name -> (t_ns, v, unit). history: earlier runs' `stats`. t0: the run's start (every time in a finding
+    is seconds from it, like the rest of the app). Pure numpy; the runner fetches the data."""
+    if t0 is None:
+        t0 = min((int(s[0][0]) for s in series.values() if len(s[0])), default=0)
     series = {n: s for n, s in series.items() if len(s[1]) and not _SKIP.search(n)}
-    t0 = min((int(s[0][0]) for s in series.values()), default=0)
     stats = {n: channel_stats(t, v) for n, (t, v, _) in series.items() if len(v) >= MIN_N}
     found: list[dict] = []
     gaps: list[tuple] = []
@@ -275,8 +369,8 @@ def scan(series: dict[str, tuple], events: list[dict], history: list[dict[str, d
         gaps += g
     found += group_gaps(gaps, t0)
     found += disagreement(series, t0)
-    found += baseline(stats, history, {n: s[2] for n, s in series.items()})
-    found += event_findings(events, t0)
+    groups = baseline_groups(baseline(stats, history, {n: s[2] for n, s in series.items()}))
+    found += incidents(found, events, t0) + diagnose(groups) + groups + event_findings(events, t0)
     found.sort(key=lambda f: (_ORDER[f["severity"]], -f["score"]))
     return {"findings": found, "stats": stats}
 
@@ -308,7 +402,7 @@ def run_scan(db: Session, run: Run) -> dict:
         series[c.name] = (t, v, c.unit)
         used += len(v)
     history, hist_ids = _history(db, run)
-    res = scan(series, (run.meta or {}).get("events", []), history)
+    res = scan(series, (run.meta or {}).get("events", []), history, run.t_start_ns)
     summary = {"findings": res["findings"][:200], "total": len(res["findings"]), "channels": len(series),
                "skipped_channels": skipped, "baseline_runs": hist_ids,
                "basis": "asset" if run.asset_id else "program+format",
