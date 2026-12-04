@@ -146,3 +146,33 @@ def investigate(db: Session, c, run: Run) -> dict:
                            "quality context.",
             "findings": top, "what_changed": what_changed(db, run),
             "similar_cases": similar_cases(db, c, run)["cases"][:5], "trends": trends(db, run)["trends"][:8]}
+
+
+def daily_brief(db: Session, c, hours: float = 24) -> dict:
+    """Every run (all programs the user can read) ingested in the last `hours`, worst first: its lead finding, what
+    changed, similar past cases with engineer records, trends, and whether anyone has reviewed it yet."""
+    from datetime import UTC, datetime, timedelta
+
+    since = datetime.now(UTC) - timedelta(hours=hours)
+    runs = list(db.scalars(select(Run).where(
+        Run.org_id == c.org.id, Run.program_id.in_(_readable_programs(db, c)), Run.status == "ready",
+        Run.created_at >= since).order_by(Run.created_at.desc()).limit(200)))
+    rank = {"critical": 0, "warning": 1}
+    out, quiet, recurring = [], 0, 0
+    for r in runs:
+        fs = ((r.meta or {}).get("health") or {}).get("findings", [])
+        recurring += sum(1 for f in fs if f.get("recurring"))
+        bad = sorted((f for f in fs if f.get("severity") in rank), key=lambda f: rank[f["severity"]])
+        if not bad:
+            quiet += 1
+            continue
+        reviewed = db.scalar(select(Finding.id).where(Finding.run_id == r.id).limit(1)) is not None
+        out.append({"run_id": str(r.id), "run": r.name, "severity": bad[0]["severity"], "reviewed": reviewed,
+                    "findings": [f["text"][:300] for f in bad[:3]],
+                    "changed": what_changed(db, r).get("changed", [])[:5],
+                    "similar_cases": [{"run": x["run"], "engineer_records": x["engineer_records"][:2]}
+                                      for x in similar_cases(db, c, r)["cases"][:2]],
+                    "trends": trends(db, r)["trends"][:3]})
+    out.sort(key=lambda x: (rank[x["severity"]], x["reviewed"]))
+    return {"hours": hours, "runs": len(runs), "quiet_runs": quiet, "recurring_findings": recurring,
+            "needs_attention": out[:20]}

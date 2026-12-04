@@ -40,6 +40,32 @@ def test_what_changed_and_investigate_on_two_real_boards(client, as_user, org, s
     assert inv["trends"] == []  # 2 runs: no trend claimed
 
 
+def test_daily_brief_ranks_what_needs_attention(client, as_user, org, stores, monkeypatch):  # noqa: F811
+    """Two real logs ingested today: the PX4 flight with a logged barometer error leads and is unreviewed; once an
+    engineer records a finding on it, it is marked reviewed."""
+    lead, pid = _setup(client, as_user, org)
+    bad = _ingest(client, lead, pid, stores, "sample.ulg")
+    _ingest(client, lead, pid, stores, "seabird_sta0860.cnv")  # clean CTD cast: counted quiet
+
+    def brief():
+        def scripted(messages, tools):
+            done = [m for m in messages if m["role"] == "tool"]
+            return {"content": done[-1]["content"]} if done else {"content": "", "tool_calls": [
+                {"id": "1", "function": {"name": "daily_brief", "arguments": "{}"}}]}
+        monkeypatch.setattr(analyst, "LLM_URL", "http://model.local/v1")
+        monkeypatch.setattr(analyst, "_llm", scripted)
+        return json.loads(client.post("/analyst/chat", headers=lead, json={"messages": [
+            {"role": "user", "content": "what needs doing today?"}]}).json()["reply"])
+
+    b = brief()
+    top = b["needs_attention"][0]
+    assert b["runs"] == 2 and b["quiet_runs"] == 1
+    assert top["run_id"] == bad and top["severity"] == "critical" and not top["reviewed"]
+    assert any("no barometer found" in t for t in top["findings"])
+    client.post(f"/programs/{pid}/findings", headers=lead, json={"title": "Baro missing", "run_id": bad})
+    assert brief()["needs_attention"][0]["reviewed"]
+
+
 def test_similar_cases_bring_back_what_engineers_recorded(client, as_user, org, stores, monkeypatch):  # noqa: F811
     """Real PX4 hexa flight with its impact incident; an engineer recorded the cause on it. A later run breaking the
     same channels gets that record back."""

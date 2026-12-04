@@ -54,7 +54,8 @@ You answer questions about the user's test data by calling tools. Rules:
   sample (dropouts, frozen sensors, saturation, spikes, redundant sensors disagreeing, logged errors, and "learned"
   findings: channels that left this asset's learned normal together, versus its earlier runs). Reason from the
   physics of the channels a finding names to the most likely cause and what to inspect, most severe first; say how
-  sure you are. Verify a key finding with channel_stats or compute_psd when useful.
+  sure you are. For "what's new / what should we do today": call daily_brief and give a short prioritised to-do
+  (unreviewed critical first). Verify a key finding with channel_stats or compute_psd when useful.
 - Vehicle hardware/firmware is in get_run "info" (ver_hw = hardware); vehicle-logged messages are in "events".
 - Domain conventions (check the channel exists with search before using it):
   * PX4 local frame is NED: vehicle_local_position.z is metres DOWN from the origin, so altitude above takeoff is -z
@@ -104,6 +105,9 @@ TOOLS = [
         "(firmware/hardware/parameters, values never flown in a clean run), similar earlier cases with what engineers "
         "recorded (findings, comments, FRACAS root cause/fix), and drifting trends. Use for 'what's wrong', 'why', "
         "'root cause', 'is it safe to fly again'.", {"run_id": S}, ["run_id"]),
+    _fn("daily_brief", "What needs attention today: every run ingested in the last `hours` (default 24) across all "
+        "programs the user can read, worst first, with lead findings, what changed, similar past cases with engineer "
+        "records, trends, and whether anyone reviewed it yet.", {"hours": N}),
     _fn("asset_trends", "Learned features of this run's asset drifting run after run (wear / degradation before a "
         "failure): direction, how monotonic, and how far beyond the early runs.", {"run_id": S}, ["run_id"]),
     _fn("what_changed", "Configuration changes vs the previous run of the same vehicle and parameter values never "
@@ -369,6 +373,12 @@ def run_tool(name: str, args: dict, c: Ctx, db: Session, flags_out: list[str] | 
         res = health.run_health(_uuid(args.get("run_id"), "run_id"), False, c, db)
         res = {**res, "findings": [{k: f[k] for k in ("severity", "kind", "channel", "t", "text")}
                                    for f in res.get("findings", [])[:40]]}
+        _scan_flags(res, flags)
+        return res
+    if name == "daily_brief":
+        from . import insights
+
+        res = insights.daily_brief(db, c, min(float(args.get("hours") or 24), 24 * 31))
         _scan_flags(res, flags)
         return res
     if name in ("investigate", "asset_trends", "what_changed", "similar_cases"):
