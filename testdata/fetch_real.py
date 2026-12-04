@@ -52,6 +52,7 @@ Sources (all public):
                             canboat/canboat analyzer tests (GPL-3)
 Derived only from the real files above (format conversions, no values invented):
   sample_imu.csv            sensor_combined of sample.ulg as CSV (what pyulog's ulog2csv produces)
+  sample_sensor_combined_0.csv  pyulog ulog2csv output of sample.ulg, untouched (timestamp in µs)
   kenworth_t660_60s.blf     first 60 s of the real Kenworth capture in Vector BLF
   nuway_shuttle_120s.{mcap,db3}  first 120 s of a real ROS 2 bag from the nUWAy2 autonomous shuttle bus (2024-09-03,
                             SBG INS: sensor_msgs/Imu, NavSatFix, nav_msgs/Odometry, custom sbg_driver messages),
@@ -199,6 +200,18 @@ def derive_csv(dest: pathlib.Path):
             w.writerow([f"{d['timestamp'][i] / 1e6:.6f}"] + [repr(float(d[k][i])) for k, _ in cols])
 
 
+def derive_ulog2csv(dest: pathlib.Path):
+    """pyulog's own ulog2csv output, untouched: first column `timestamp` in boot µs."""
+    import shutil
+    import tempfile
+
+    from pyulog.ulog2csv import convert_ulog2csv
+
+    with tempfile.TemporaryDirectory() as d:
+        convert_ulog2csv(str(OUT / "sample.ulg"), "sensor_combined", d, ",", None, None)
+        shutil.copy(next(pathlib.Path(d).glob("*.csv")), dest)
+
+
 def derive_blf(dest: pathlib.Path):
     import can
 
@@ -238,7 +251,7 @@ def derive_rosbag(dest: pathlib.Path):
         shutil.copy(next(out.glob(f"*{dest.suffix}")), dest)
 
 
-DERIVED = {"sample_imu.csv": derive_csv, "kenworth_t660_60s.blf": derive_blf,
+DERIVED = {"sample_imu.csv": derive_csv, "sample_sensor_combined_0.csv": derive_ulog2csv,"kenworth_t660_60s.blf": derive_blf,
            "nuway_shuttle_120s.mcap": derive_rosbag, "nuway_shuttle_120s.db3": derive_rosbag}
 
 

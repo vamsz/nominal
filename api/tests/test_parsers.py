@@ -31,6 +31,14 @@ def test_csv_real_px4_imu_export():
     assert z.v.min() == pytest.approx(-14.108567) and z.v.max() == pytest.approx(-6.247772)
 
 
+def test_csv_raw_ulog2csv_timestamp_is_microseconds():
+    """pyulog's ulog2csv output as-is: `timestamp` column is boot µs, not seconds. Times must equal the ULog's."""
+    chans = {c.name: c for c in parsers.parse(str(REAL / "sample_sensor_combined_0.csv"), "csv")}
+    ulog = {c.name: c for c in parsers.parse(str(REAL / "sample.ulg"), "ulog")}
+    z, uz = chans["accelerometer_m_s2[2]"], ulog["sensor_combined.accelerometer_m_s2[2]"]
+    assert np.array_equal(z.t_ns, uz.t_ns) and np.allclose(z.v, uz.v)
+
+
 def test_csv_matches_ulog_it_came_from():
     csv_z = {c.name: c for c in parsers.parse(str(REAL / "sample_imu.csv"), "csv")}["accel_z"]
     ulog = {c.name: c for c in parsers.parse(str(REAL / "sample.ulg"), "ulog")}

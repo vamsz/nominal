@@ -43,7 +43,8 @@ def find_sources(names: list[str]) -> list[tuple[str, str, str, str | None]]:
     vehicle = [s for s in found if s[0] in VEHICLE_SOURCES]
     vehicle.sort(key=lambda s: VEHICLE_SOURCES.index(s[0]))
     others = [s for s in found if s[0] not in VEHICLE_SOURCES and not s[0].startswith(
-        ("estimator_", "home_position", "position_setpoint", "frame_center", "target"))]  # footprints, not vehicles
+        ("estimator_", "home_position", "position_setpoint", "frame_center", "target",  # footprints, not vehicles
+         "CMD", "TERR", "ORGN", "HOME_POSITION", "TERRAIN_REPORT"))]  # ArduPilot waypoints, terrain, EKF origin
     return vehicle + others
 
 
@@ -101,7 +102,9 @@ def run_tracks(run_id: uuid.UUID, window_s: float | None = Query(None, gt=0, le=
         kind = ("vehicle" if is_vehicle else "aircraft" if prefix.startswith("adsb.")
                 else "vessel" if prefix.startswith("ais.") else "satellite" if prefix.startswith("sat.") else "feed")
         if kind in ("aircraft", "satellite"):
-            name = prefix.split(".", 1)[1]
+            name = prefix.split(".", 1)[1]  # ADS-B receiver feeds key by ICAO: callsign from MSG,1 when known
+            cs = (r.meta or {}).get("aircraft", {}).get(name, {}).get("callsign")
+            name = f"{cs} ({name})" if kind == "aircraft" and cs else name
         elif kind == "vessel":  # AIS: MMSI → ship name from static reports when known
             mmsi = prefix.removeprefix("ais.")
             name = ((r.meta or {}).get("vessels", {}).get(mmsi, {}).get("name") or f"MMSI {mmsi}")

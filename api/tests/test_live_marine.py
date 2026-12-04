@@ -25,7 +25,7 @@ def test_nmea_udp_listener_with_real_fishfinder_stream(monkeypatch):
     feed = liveagent.Feed(uuid.uuid4(), {"kind": "nmea_udp", "port": port})
     got: list = []
     monkeypatch.setattr(feed, "flush", lambda arrays=None: (got.extend(feed.buf.items()), feed.buf.clear()))
-    monkeypatch.setattr(liveagent, "_save_vessels", lambda *a: None)
+    monkeypatch.setattr(liveagent, "_save_meta", lambda *a: None)
     th = threading.Thread(target=liveagent.nmea_udp, args=(feed,), daemon=True)
     th.start()
     time.sleep(0.3)

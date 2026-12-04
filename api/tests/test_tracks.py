@@ -67,6 +67,34 @@ def test_adsb_live_feed_tracks_every_aircraft(client, as_user, org, stores, monk
     assert (akasa["lat"][0], akasa["lon"][0]) == (13.1902, 77.6263) and akasa["alt"][0] == pytest.approx(1203.96)
 
 
+def test_receiver_feed_aircraft_named_by_callsign(client, as_user, org, stores, monkeypatch):  # noqa: F811
+    """readsb's real SBS output keys aircraft by ICAO; the map shows the MSG,1 callsign once it was heard."""
+    monkeypatch.setattr(live, "publish", lambda *a: None)
+    lines = (REAL / "adsb_readsb_delft.sbs").read_text().splitlines()
+    lead, pid = _setup(client, as_user, org)
+    rid = client.post(f"/programs/{pid}/live", json={"kind": "push", "name": "range ADS-B"}, headers=lead).json()["id"]
+    pts = [{"t_ns": 10**18 + i, "values": {n: v}} for i, ln in enumerate(lines) for n, _, _, v in
+           liveagent.sbs_samples(ln, 0)]
+    assert client.post(f"/live/{rid}/write", json=pts, headers=lead).status_code == 200
+    (tr,) = client.get(f"/runs/{rid}/tracks", headers=lead).json()["tracks"]
+    assert tr["name"] == "406B90"  # no identity heard yet
+    import uuid
+    liveagent._save_meta(uuid.UUID(rid), "aircraft", {"406B90": {"callsign": "EZY85MH"}})
+    (tr,) = client.get(f"/runs/{rid}/tracks", headers=lead).json()["tracks"]
+    assert tr["name"] == "EZY85MH (406B90)" and tr["kind"] == "aircraft"
+
+
+def test_reference_points_are_not_tracks():
+    """Real ArduPilot logs carry lat/lon that are not the vehicle: mission items (CMD), terrain lookups (TERR /
+    TERRAIN_REPORT), EKF origins (ORGN, ORGN[1]) and home (HOME_POSITION). Only the vehicle goes on the map."""
+    from app import parsers
+
+    for f, kind, want in [("ardupilot_vtol_pinpoint_f01.bin", "dataflash", ["POS", "AHR2", "GPS"]),
+                          ("ardupilot_plane_20170710.tlog", "tlog", ["GLOBAL_POSITION_INT", "GPS_RAW_INT"])]:
+        names = [c.name for c in parsers.parse(str(REAL / f), kind)]
+        assert [g[0] for g in tracks.find_sources(names)] == want, f
+
+
 def test_find_sources_prefers_fused_vehicle_and_keeps_aircraft():
     names = ["sensor_gps.latitude_deg", "sensor_gps.longitude_deg", "vehicle_global_position.lat",
              "vehicle_global_position.lon", "vehicle_global_position.alt", "estimator_global_position.lat",
@@ -106,7 +134,7 @@ def test_ardupilot_dataflash_track_on_real_flight():
 
     chans = {c.name: c for c in parsers.parse(str(REAL / "ardupilot_plane_20170710.bin"), "dataflash")}
     got = tracks.find_sources(list(chans))
-    assert [g[0] for g in got[:3]] == ["POS", "AHR2", "GPS"]
+    assert [g[0] for g in got] == ["POS", "AHR2", "GPS"]  # CMD waypoints / TERR lookups are not vehicle tracks
     assert got[0][1:] == ("POS.Lat", "POS.Lng", "POS.Alt")
     lat, lon = chans["POS.Lat"].v, chans["POS.Lng"].v
     assert 38.46 < np.nanmin(lat) <= np.nanmax(lat) < 38.49  # Euboea, Greece

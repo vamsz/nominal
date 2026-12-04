@@ -225,15 +225,33 @@ class _Acc:
             yield Channel(name, self.units[name], np.asarray(ts, dtype=np.int64), np.asarray(vs, dtype=np.float64))
 
 
-def _time_ns(cell: str) -> int:
+_TIME_SCALE = {"s": 1e9, "ms": 1e6, "us": 1e3, "µs": 1e3, "ns": 1.0}
+
+
+def _time_scale(label: str, first_cell: str) -> float:
+    """ns per unit of the time column. "time [ms]" / "t_us" → by unit; a bare `timestamp` of whole numbers is PX4
+    ulog2csv boot µs. ponytail: a unix-seconds integer column named exactly `timestamp` would read as µs; name it
+    `time` / `time_s` (or give a unit) for that."""
+    name, unit = split_unit(label)
+    if unit in _TIME_SCALE:
+        return _TIME_SCALE[unit]
+    low = name.strip().lower()
+    for suffix in ("_ms", "_us", "_ns"):
+        if low.endswith(suffix):
+            return _TIME_SCALE[suffix[1:]]
+    return 1e3 if name.strip() == "timestamp" and first_cell.strip().isdigit() else 1e9
+
+
+def _time_ns(cell: str, scale: float = 1e9) -> int:
     try:
-        return round(float(cell) * 1e9)  # seconds (relative or unix)
+        return round(float(cell) * scale)  # seconds (relative or unix) unless the column says otherwise
     except ValueError:
         dt = datetime.fromisoformat(cell.replace("Z", "+00:00"))
         return int(dt.timestamp()) * 1_000_000_000 + dt.microsecond * 1000
 
 
-def _parse_csv_chunk_fallback(lines: list[str], start_lineno: int, ncols: int) -> tuple[np.ndarray, list[np.ndarray]]:
+def _parse_csv_chunk_fallback(lines: list[str], start_lineno: int, ncols: int,
+                              scale: float = 1e9) -> tuple[np.ndarray, list[np.ndarray]]:
     t: list[int] = []
     cols: list[list[float]] = [[] for _ in range(ncols - 1)]
     for offset, row in enumerate(csv.reader(lines)):
@@ -241,7 +259,7 @@ def _parse_csv_chunk_fallback(lines: list[str], start_lineno: int, ncols: int) -
             continue
         lineno = start_lineno + offset
         try:
-            t.append(_time_ns(row[0]))
+            t.append(_time_ns(row[0], scale))
         except ValueError:
             raise ValueError(f"line {lineno}: bad time value {row[0]!r}") from None
         for i, col in enumerate(cols):
@@ -311,6 +329,7 @@ def parse_csv_stream(path: str, chunk_rows: int = 200_000) -> Iterator[Channel]:
             return
         specs = [split_unit(h) for h in header[1:]]
         lineno = 2
+        scale = None
         while True:
             raw_lines = list(islice(f, chunk_rows))
             if not raw_lines:
@@ -319,6 +338,8 @@ def parse_csv_stream(path: str, chunk_rows: int = 200_000) -> Iterator[Channel]:
             if not nonempty:
                 lineno += len(raw_lines)
                 continue
+            if scale is None:
+                scale = _time_scale(header[0], next(csv.reader(nonempty[:1]))[0])
             t_ns = None
             cols_arr: list[np.ndarray] | None = None
             joined = "".join(nonempty)
@@ -330,10 +351,10 @@ def parse_csv_stream(path: str, chunk_rows: int = 200_000) -> Iterator[Channel]:
                 if arr.size == len(nonempty) * ncols:
                     mat = arr.reshape(len(nonempty), ncols)
                     if np.isfinite(mat[:, 0]).all():
-                        t_ns = np.rint(mat[:, 0] * 1e9).astype(np.int64)
+                        t_ns = np.rint(mat[:, 0] * scale).astype(np.int64)
                         cols_arr = [mat[:, i + 1] for i in range(ncols - 1)]
             if t_ns is None or cols_arr is None:
-                t_ns, cols_arr = _parse_csv_chunk_fallback(raw_lines, lineno, ncols)
+                t_ns, cols_arr = _parse_csv_chunk_fallback(raw_lines, lineno, ncols, scale)
             for (name, unit), v in zip(specs, cols_arr, strict=True):
                 ok = ~np.isnan(v)
                 if ok.any():

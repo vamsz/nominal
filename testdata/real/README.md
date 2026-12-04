@@ -13,6 +13,7 @@ Fetch / verify: `python testdata/fetch_real.py` (SHA-256 pinned in `SHA256SUMS`)
 | `j1939_demo.dbc` | SAE J1939 DBC: EEC1 engine speed, CCVS1 wheel speed (matched by PGN) | CSS-Electronics/api-examples, MIT |
 | `px4_review_search.json` | real PX4 Flight Review search response ("hexarotor") | review.px4.io |
 | `sample_imu.csv` | `sensor_combined` of `sample.ulg` as CSV (ulog2csv layout) | derived from `sample.ulg` |
+| `sample_sensor_combined_0.csv` | pyulog `ulog2csv` output of `sample.ulg`, untouched (`timestamp` = boot µs) | derived from `sample.ulg` |
 | `kenworth_t660_60s.blf` | first 60 s of the Kenworth capture in Vector BLF | derived from `kenworth_t660_drive.log` |
 
 | `seabird_sta0860.cnv` | Sea-Bird CTD cast from R/V "Dr. Fridtjof Nansen" (25°27.85'S 44°15.34'E) | castelao/seabird, BSD-3 |

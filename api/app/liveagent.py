@@ -127,17 +127,18 @@ def mavlink_udp(feed: Feed):
         m.close()
 
 
-def _save_vessels(run_id: uuid.UUID, vessels: dict):
-    """AIS static data (names, call signs) on the run, so maps and exports show ship names, not just MMSIs."""
-    if not vessels:
+def _save_meta(run_id: uuid.UUID, key: str, items: dict):
+    """Identity data on the run (AIS ship names under "vessels", ADS-B callsigns under "aircraft"), so maps and
+    exports show names, not just MMSIs / ICAO addresses."""
+    if not items:
         return
     with SessionLocal() as db:
         run = db.get(Run, run_id)
         if run is not None:
             meta = dict(run.meta or {})
-            known = dict(meta.get("vessels", {}))
-            known.update({str(k): {**known.get(str(k), {}), **v} for k, v in vessels.items()})
-            meta["vessels"] = known
+            known = dict(meta.get(key, {}))
+            known.update({str(k): {**known.get(str(k), {}), **v} for k, v in items.items()})
+            meta[key] = known
             run.meta = meta
             db.commit()
 
@@ -164,7 +165,7 @@ def nmea_udp(feed: Feed):
                 for name, unit, t, v in p.feed(line, now_ns=time.time_ns()):  # arrival time unless a tag block
                     feed.add(name, unit, t, v)
             if len(p.vessels) != sent:
-                _save_vessels(feed.run_id, p.vessels)
+                _save_meta(feed.run_id, "vessels", p.vessels)
                 sent = len(p.vessels)
             feed.maybe_flush()
     finally:
@@ -219,7 +220,7 @@ def ais_digitraffic(feed: Feed):
                 vessels = {v["mmsi"]: {"name": (v.get("name") or "").strip() or None, "callsign": v.get("callSign"),
                                        "ship_type": v.get("shipType"), "destination": v.get("destination")}
                            for v in get("vessels") if v.get("mmsi") in seen}
-                _save_vessels(feed.run_id, vessels)
+                _save_meta(feed.run_id, "vessels", vessels)
             feed.flush()
         except Exception as e:
             log.warning("digitraffic poll failed: %s", e)
@@ -256,7 +257,7 @@ _SBS_FIELDS = ((11, "baro_alt", "m", 0.3048), (12, "speed", "m/s", 0.514444), (1
 
 def sbs_samples(line: str, t_ns: int) -> list[tuple[str, str, int, float]]:
     """One SBS line ("MSG,3,1,1,406B90,...") -> adsb.<ICAO hex>.<field> samples, stamped on arrival.
-    ponytail: keyed by ICAO address; the callsign (MSG,1) is not attached yet, add it to run meta like AIS names."""
+    Keyed by ICAO address; callsigns (MSG,1) go to run meta via sbs_tcp."""
     f = line.strip().split(",")
     if len(f) < 22 or f[0] != "MSG" or not f[4]:
         return []
@@ -272,7 +273,18 @@ def sbs_samples(line: str, t_ns: int) -> list[tuple[str, str, int, float]]:
 
 def sbs_tcp(feed: Feed):
     """An ADS-B receiver on the range network: dump1090 / readsb / PiAware / Virtual Radar Server SBS output port."""
-    _tcp_lines(feed, "ADS-B receiver", b"", lambda: sbs_samples)
+    known: dict[str, str] = {}  # ICAO -> callsign already saved (a callsign change is saved again)
+
+    def handle(ln: str, t: int):
+        f = ln.strip().split(",")
+        if len(f) > 10 and f[:2] == ["MSG", "1"] and f[4] and f[10].strip():
+            icao, cs = f[4].upper(), f[10].strip()
+            if known.get(icao) != cs:
+                known[icao] = cs
+                _save_meta(feed.run_id, "aircraft", {icao: {"callsign": cs}})
+        return sbs_samples(ln, t)
+
+    _tcp_lines(feed, "ADS-B receiver", b"", lambda: handle)
 
 
 # Signal K paths are SI (spec): unit by the first keyword the path contains

@@ -56,6 +56,8 @@ def test_sbs_tcp_feed_reads_a_real_receiver_stream(monkeypatch):
     monkeypatch.setattr(feed, "flush", lambda arrays=None: (
         [got.setdefault(k, []).extend(v[1]) for k, v in feed.buf.items()],
         feed.buf.clear()))
+    saved: dict = {}
+    monkeypatch.setattr(liveagent, "_save_meta", lambda run_id, key, items: saved.setdefault(key, {}).update(items))
     th = threading.Thread(target=liveagent.sbs_tcp, args=(feed,), daemon=True)
     th.start()
     time.sleep(1.5)
@@ -63,6 +65,7 @@ def test_sbs_tcp_feed_reads_a_real_receiver_stream(monkeypatch):
     th.join(3)
     feed.flush()
     assert len(got["adsb.406B90.lat"]) == 832 and len(got["adsb.406B90.speed"]) == len(_fields("4"))
+    assert saved == {"aircraft": {"406B90": {"callsign": "EZY85MH"}}}  # MSG,1 identity, saved once
 
 
 def test_sbs_start_rules(client, as_user, org):
