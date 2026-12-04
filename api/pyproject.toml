@@ -20,6 +20,8 @@ dependencies = [
     "cantools>=39",
     "rosbags>=0.11",  # ROS 2 bags (.mcap / .db3), pure Python, Apache-2.0
     "python-can>=4.4",
+    "scipy>=1.13",  # MATLAB .mat import (v4-v7.2; v7.3 is HDF5)
+    "sgp4>=2.23",  # TLE orbit propagation (Vallado SGP4, the reference implementation)
     "anthropic>=2.15",  # optional cloud AI Analyst; only used when ANTHROPIC_API_KEY is set
 ]
 

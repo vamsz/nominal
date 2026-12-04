@@ -21,7 +21,7 @@ class Channel(NamedTuple):
 FORMATS = {".csv": "csv", ".ulg": "ulog", ".tlog": "tlog", ".log": "candump", ".blf": "blf", ".nmea": "nmea",
            ".txt": "nmea", ".mp4": "gopro", ".eng": "rasp",
            ".ch10": "ch10", ".c10": "ch10", ".ts": "mpegts", ".mpg": "mpegts", ".m2ts": "mpegts",
-           ".cnv": "cnv", ".xtf": "xtf", ".n2k": "n2k", ".mcap": "ros2", ".db3": "ros2"}
+           ".cnv": "cnv", ".xtf": "xtf", ".n2k": "n2k", ".mcap": "ros2", ".db3": "ros2", ".mat": "mat"}
 NEEDS_DBC = {"candump", "blf"}
 _UNIT = re.compile(r"^\s*(.*?)\s*[\[(]\s*([^\])]*)\s*[\])]\s*$")  # "alt [m]" or "alt (m)"
 
@@ -46,6 +46,8 @@ def sniff(head: bytes) -> str | None:
 
     if head.startswith(b"\x89MCAP0\r\n"):  # ROS 2 bag, MCAP storage
         return "ros2"
+    if head.startswith((b"MATLAB 5.0 MAT-file", b"MATLAB 7.3 MAT-file")):
+        return "mat"
     if head.startswith(b"ULog\x01\x12\x35"):
         return "ulog"
     if len(head) > 9 and head[0] == 0 and head[8] in (0xFE, 0xFD):
@@ -109,7 +111,7 @@ def parse(path: str, fmt: str, dbc_path: str | None = None, csv_mapping: dict | 
 
     readers = {"csv": parse_csv, "ulog": parse_ulog, "tlog": parse_tlog, "nmea": parse_nmea, "gopro": parse_gopro,
                "rasp": parse_rasp, "cnv": parse_cnv, "xtf": parse_xtf, "n2k": parse_n2k, "ros2": parse_ros2,
-               "dataflash": parse_dataflash}
+               "dataflash": parse_dataflash, "mat": parse_mat}
     return readers[fmt](path)
 
 
@@ -451,6 +453,97 @@ def _df_events(log, events: list, info: dict) -> list:
     return events
 
 
+_MAT_TIME = ("time", "t", "Time", "T", "timestamp", "tout")
+_MAT_SKIP = {"LineNo", "TimeUS", "TimeMS"}
+_MAT_INST = {"I", "C", "Instance", "Inst", "IMU", "Id"}
+
+
+def _mat_load(path: str) -> dict:
+    from scipy.io import loadmat
+
+    try:
+        return loadmat(path, squeeze_me=False)
+    except NotImplementedError:  # v7.3 = HDF5
+        raise ValueError("MATLAB v7.3 (HDF5) .mat is not supported yet: save with -v7 in MATLAB") from None
+
+
+def _mat_labels(m: dict, k: str) -> tuple[str, str, list[str]] | None:
+    """Mission Planner's DataFlash -> .mat export: matrix X (or X_<instance>) + cell X_label of column names."""
+    base, inst = k, ""
+    if f"{k}_label" not in m and (mm := re.fullmatch(r"(.+)_(\d+)", k)) and f"{mm.group(1)}_label" in m:
+        base, inst = mm.group(1), mm.group(2)
+    lab = m.get(f"{base}_label")
+    if lab is None:
+        return None
+    return base, inst, [str(np.asarray(x).ravel()[0]) if np.asarray(x).size else "" for x in lab.ravel()]
+
+
+def parse_mat(path: str) -> Iterator[Channel]:
+    """MATLAB .mat (v4-v7.2). Two shapes: Mission Planner's ArduPilot export (IMU_0 + IMU_label, TimeUS column) ->
+    the same names as a .bin import (IMU.AccX, IMU[1].AccX); or workspace vectors + a `time`/`t` vector (seconds).
+    ponytail: no Simulink timeseries / struct signals; add with a real file that has them."""
+    m = _mat_load(path)
+    num = {k: v for k, v in m.items() if not k.startswith("__") and isinstance(v, np.ndarray)
+           and v.dtype.kind in "iuf" and v.ndim == 2 and v.size}
+    found = False
+    for k in sorted(num):
+        spec = _mat_labels(m, k)
+        if not spec or len(spec[2]) != num[k].shape[1] or not {"TimeUS", "TimeMS"} & set(spec[2]):
+            continue
+        base, inst, labels = spec
+        a = num[k].astype(np.float64)
+        tcol = "TimeUS" if "TimeUS" in labels else "TimeMS"
+        t_ns = (a[:, labels.index(tcol)] * (1000 if tcol == "TimeUS" else 1_000_000)).astype(np.int64)
+        name = base if inst in ("", "0") else f"{base}[{inst}]"
+        for j, col in enumerate(labels):
+            if col in _MAT_SKIP or (inst and col in _MAT_INST and (a[:, j] == int(inst)).all()):
+                continue
+            found = True
+            yield Channel(f"{name}.{col}", "", t_ns, a[:, j])
+    if found:
+        return
+    tname = next((k for k in _MAT_TIME if k in num and 1 in num[k].shape), None)
+    if tname is None:
+        raise ValueError("no time base in this .mat: expected a `time`/`t` vector (s) or Mission Planner TimeUS columns")
+    t = num.pop(tname).ravel().astype(np.float64)
+    t_ns = np.rint(t * 1e9).astype(np.int64)
+    for k in sorted(num):
+        a = num[k]
+        a = a.T if a.shape[0] != len(t) and a.shape[1] == len(t) else a
+        if a.shape[0] != len(t):
+            continue
+        for j in range(a.shape[1]):
+            yield Channel(k if a.shape[1] == 1 else f"{k}[{j}]", "", t_ns, a[:, j].astype(np.float64))
+
+
+def mat_metadata(path: str) -> dict:
+    m = _mat_load(path)
+    out: dict = {"info": {}, "events": []}
+    for msg in (m["MSG1"].ravel() if "MSG1" in m else []):  # Mission Planner export: ['MSG', TimeUS, text]
+        cells = []
+        for x in np.asarray(msg).ravel():
+            while isinstance(x, np.ndarray) and x.size:
+                x = x.ravel()[0]  # cells nest object arrays: unwrap to the scalar / string
+            cells.append(x)
+        try:
+            t_us, text = int(cells[1]), str(cells[2])
+        except (IndexError, TypeError, ValueError):
+            continue
+        out["events"].append({"t_ns": t_us * 1000, "level": "INFO", "text": text[:300]})
+        if text.startswith("Ardu") and "ver_sw" not in out["info"]:
+            out["info"].update(sys_name="ArduPilot", ver_sw=text, vehicle=text.split()[0])
+    gps = next((m[k] for k in ("GPS_0", "GPS") if k in m), None)
+    spec = _mat_labels(m, "GPS_0" if "GPS_0" in m else "GPS") if gps is not None else None
+    if spec and {"GWk", "GMS", "TimeUS"} <= set(spec[2]):
+        c = {n: spec[2].index(n) for n in ("GWk", "GMS", "TimeUS")}
+        ok = gps[gps[:, c["GWk"]] > 0]
+        if len(ok):  # GPS week + ms -> UTC (18 leap s since 2017), minus the boot clock at that sample
+            g = ok[0].astype(np.float64)
+            utc = 315964800 + g[c["GWk"]] * 604800 + g[c["GMS"]] / 1000 - 18
+            out["utc_offset_ns"] = int(round(utc * 1e9 - g[c["TimeUS"]] * 1000))
+    return out
+
+
 def parse_ulog(path: str, meta: dict | None = None) -> Iterator[Channel]:
     """PX4 ULog: one channel per numeric field per topic instance. Time = boot-relative µs → ns."""
     from pyulog import ULog
@@ -569,6 +662,8 @@ def metadata(path: str, fmt: str, csv_mapping: dict | None = None) -> dict:
         return ros2_metadata(path)
     if fmt == "dataflash":
         return dataflash_metadata(path)
+    if fmt == "mat":
+        return mat_metadata(path)
     if fmt == "mpegts":
         from . import klv
 

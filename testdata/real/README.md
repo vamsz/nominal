@@ -24,6 +24,7 @@ Fetch / verify: `python testdata/fetch_real.py` (SHA-256 pinned in `SHA256SUMS`)
 | `ardupilot_plane_20170710.bin` | real ArduPlane 3.7.1 DataFlash log, first 12 MB of the 13-18-22 flight (ground, take-off, climb), Euboea Greece; byte-exact prefix | UnATRaP, NTUA, CC BY 4.0, doi 10.17632/yhyfnvp2vd.1 |
 | `ardupilot_plane_20170710.param` | parameters of that flight | same |
 | `ardupilot_plane_20170710.tlog` | real ArduPlane MAVLink tlog of the 13-10-41 flight (same day, same aircraft) | same |
+| `uavfd_fault_m4_10.mat` | real hexarotor flight (CubeBlack, ArduCopter 4.4-dev) with a 10 % chipped blade on motor 4, Ancona 2022-10-14, Mission Planner DataFlash->MATLAB export (3 IMUs at ~376 Hz, 6 ESC RPMs, fault label) | UAV-FD, Univ. Politecnica delle Marche, Zenodo 7648996, CC BY 4.0 |
 | `adsb_pymodes_delft.csv` | 2,000 real recorded Mode S / ADS-B messages (epoch s, hex), easyJet EZY85MH (406B90) over Germany/Netherlands, 2016-03-14 | TU Delft, pyModeS test data, GPL-3 |
 | `adsb_readsb_delft.sbs` | SBS/BaseStation output of the real readsb decoder (wiedehopf/readsb `5a43f40`) fed those messages on its raw port at 10x (`deploy/integrations/readsb_feed.py --capture`); arrival times are the capture's own (2026-12-04) | derived from the above |
 | `ardupilot_vtol_pinpoint_f01.bin` | real ArduPlane 4.6.2 DataFlash log (Matek H743 VTOL, 2 IMUs, 2 EKF3 cores, FMTU units), Spain 2026-07-05; first 4 MiB of `flight01/test_flight01.BIN` inflated from the Zenodo zip | PinPoint / LeftCape, Zenodo 23214783, CC BY 4.0 |
