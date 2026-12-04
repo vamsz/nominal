@@ -34,7 +34,7 @@ from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import checks, pipeline, storage, worker
+from . import checks, parsers, pipeline, storage, worker
 from .access import _can_write, _program, _readable_programs, _run, _run_out
 from .auth import Ctx, ctx, resolve
 from .db import SessionLocal, get_db
@@ -406,7 +406,12 @@ def _write(run_id, raw: bytes, ctype: str, c: Ctx, db: Session):
                else parse_line_protocol(raw.decode("utf-8"), now))
     except (ValueError, UnicodeDecodeError) as e:
         raise HTTPException(422, str(e)) from None
-    n = push(db, r, {k: (np.asarray(t, np.int64), np.asarray(v, np.float64), "") for k, (t, v) in pts.items()})
+    batch = {}
+    for k, (t, v) in pts.items():  # "accel_x [m/s²]" -> name + unit, as CSV upload does
+        m = parsers._UNIT.match(k)
+        name, unit = (m.group(1), m.group(2)) if m and m.group(1) else (k, "")
+        batch[name] = (np.asarray(t, np.int64), np.asarray(v, np.float64), unit)
+    n = push(db, r, batch)
     return {"accepted": n, "channels": len(pts)}
 
 

@@ -236,3 +236,17 @@ def test_udp_datagrams_from_another_host_are_dropped_before_parsing():
     finally:
         rx.close()
         tx.close()
+
+
+def test_push_reads_units_from_channel_names(client, as_user, org, stores, published):  # noqa: F811
+    """Telegraf / SDK clients send `accel_x [m/s²]` (what a CSV header carries); CSV upload already splits it."""
+    imu = next(c for c in parsers.parse(str(REAL / "sample_imu.csv"), "csv") if c.name == "accel_x")
+    lead, pid = _program(client, as_user, org)
+    rid = client.post(f"/programs/{pid}/live", json={"kind": "push", "name": "IMU"}, headers=lead).json()["id"]
+    body = "\n".join(f"imu accel_x\\ [m/s²]={float(imu.v[i])!r} {imu.t_ns[i]}" for i in range(50))  # Telegraf escaping
+    r = client.post(f"/live/{rid}/write", content=body, headers={**lead, "content-type": "text/plain"})
+    assert r.json()["accepted"] == 50
+    via_json = {"t_ns": int(imu.t_ns[50]), "values": {"imu.gyro_x [rad/s]": 0.5, "no_unit": 1.0}}
+    assert client.post(f"/live/{rid}/write", json=via_json, headers=lead).status_code == 200
+    got = {c["name"]: c["unit"] for c in client.get(f"/runs/{rid}", headers=lead).json()["channels"]}
+    assert got == {"imu.accel_x": "m/s²", "imu.gyro_x": "rad/s", "no_unit": ""}
