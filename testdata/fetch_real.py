@@ -111,6 +111,11 @@ SOURCES = {
                             1_217_024),
     "n2k_susteranna2020.n2k": "https://raw.githubusercontent.com/canboat/canboat/master/samples/susteranna2020.raw",
     "opssat_ad_segments.csv": "https://zenodo.org/api/records/15108715/files/segments.csv/content",
+    # UnATRaP, NTUA: three real ArduPlane 3.7.1 flights (Greece, 2017-07-10), CC BY 4.0, doi 10.17632/yhyfnvp2vd.1.
+    # The DataFlash log is the first 12 MB of the 13-18-22 flight (ground, take-off, climb): a byte-exact prefix.
+    "ardupilot_plane_20170710.bin": ("range", "https://data.mendeley.com/public-files/datasets/yhyfnvp2vd/files/fd42c326-8a9a-421d-8dc7-51a7624173e9/file_downloaded", 12_000_000),
+    "ardupilot_plane_20170710.param": "https://data.mendeley.com/public-files/datasets/yhyfnvp2vd/files/854d015a-ada4-4c9f-8d9e-2065b5487ea7/file_downloaded",
+    "ardupilot_plane_20170710.tlog": "https://data.mendeley.com/public-files/datasets/yhyfnvp2vd/files/034a9990-9ae8-48e7-8df6-be48ada65c94/file_downloaded",
     "n2k_canboat_json.json": "https://raw.githubusercontent.com/canboat/canboat/master/analyzer/tests/pgn-test-json.out",
 }
 

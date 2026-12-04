@@ -21,6 +21,9 @@ Fetch / verify: `python testdata/fetch_real.py` (SHA-256 pinned in `SHA256SUMS`)
 | `n2k_susteranna2020.n2k` | real NMEA 2000 capture aboard S/Y Suster Anna (heading, attitude, speed, depth, GNSS, wind, env) | canboat/canboat, GPL-3 |
 | `n2k_canboat_json.json` | real canboat analyzer JSON lines output (GNSS 129029, ROT 127251, engine, AIS) | canboat/canboat, GPL-3 |
 | `opssat_ad_segments.csv` | real telemetry from ESA's OPS-SAT satellite in orbit: 9 channels, 2,123 labelled segments, long format (`channel,timestamp,value`); Zenodo record 15108715 | KP Labs / ESA, CC BY 4.0 |
+| `ardupilot_plane_20170710.bin` | real ArduPlane 3.7.1 DataFlash log, first 12 MB of the 13-18-22 flight (ground, take-off, climb), Euboea Greece; byte-exact prefix | UnATRaP, NTUA, CC BY 4.0, doi 10.17632/yhyfnvp2vd.1 |
+| `ardupilot_plane_20170710.param` | parameters of that flight | same |
+| `ardupilot_plane_20170710.tlog` | real ArduPlane MAVLink tlog of the 13-10-41 flight (same day, same aircraft) | same |
 
 Derived files are format conversions of the real recordings; no values are invented.
 Have recordings from your own vehicles, rigs or ranges? Add them here and to `SHA256SUMS`.

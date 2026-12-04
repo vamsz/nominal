@@ -38,6 +38,8 @@ def sniff(head: bytes) -> str | None:
         return "ulog"
     if len(head) > 9 and head[0] == 0 and head[8] in (0xFE, 0xFD):
         return "tlog"
+    if head[:3] == b"\xa3\x95\x80":  # ArduPilot DataFlash: first record is the FMT message that describes FMT
+        return "dataflash"
     if len(head) >= 3 * 188 and all(head[k * 188] == 0x47 for k in range(3)):  # MPEG-2 TS (STANAG 4609)
         return "mpegts"
     if len(head) >= 12 and head[4:8] == b"ftyp":  # MP4: GoPro camera with GPMF telemetry (the video plays too)
@@ -94,7 +96,8 @@ def parse(path: str, fmt: str, dbc_path: str | None = None, csv_mapping: dict | 
     from .maritime_parsers import parse_cnv, parse_n2k, parse_xtf
 
     readers = {"csv": parse_csv, "ulog": parse_ulog, "tlog": parse_tlog, "nmea": parse_nmea, "gopro": parse_gopro,
-               "rasp": parse_rasp, "cnv": parse_cnv, "xtf": parse_xtf, "n2k": parse_n2k, "ros2": parse_ros2}
+               "rasp": parse_rasp, "cnv": parse_cnv, "xtf": parse_xtf, "n2k": parse_n2k, "ros2": parse_ros2,
+               "dataflash": parse_dataflash}
     return readers[fmt](path)
 
 
@@ -355,6 +358,82 @@ def px4_unit(field: str) -> str:
     return next((u for suf, u in _PX4_SUFFIX if base.endswith(suf)), "")
 
 
+_DF_NUM = set("bBhHiIfdqQcCeELM")  # DataFlash format letters that are plain numbers (n N Z are text, a is an array)
+
+
+def parse_dataflash(path: str, chunk_rows: int = 500_000) -> Iterator[Channel]:
+    """ArduPilot DataFlash (.bin, what Mission Planner downloads): one channel per numeric field per message type,
+    named TYPE.Field. Time = the log's own GPS clock (absolute UTC). Scaling comes from the log's FMT records.
+    ponytail: no FMTU units (logs before ArduPilot 3.8 have none) and no multi-instance split; add with a real log."""
+    from pymavlink import DFReader
+
+    log = DFReader.DFReader_binary(path)
+    try:  # the reader memory-maps the file: release it, or Windows cannot delete the worker's temp copy
+        yield from _df_read(log, chunk_rows)
+    finally:
+        log.close()
+
+
+def _df_read(log, chunk_rows: int) -> Iterator[Channel]:
+    cols: dict[str, tuple[list[int], list[str], np.ndarray, list[list[float]], list[float]]] = {}
+    pending = 0
+    while (m := log.recv_msg()) is not None:
+        fmt = m.fmt
+        entry = cols.get(fmt.name)
+        if entry is None:
+            idx = [i for i, c in enumerate(fmt.format) if c in _DF_NUM and fmt.columns[i] not in ("TimeUS", "TimeMS")]
+            mult = np.array([fmt.msg_mults[i] or 1.0 for i in idx])  # scale factors from the log's own FMT/MULT
+            entry = cols[fmt.name] = (idx, [fmt.columns[i] for i in idx], mult, [], [])
+        idx, _, _, rows, ts = entry
+        if idx:
+            el = m._elements
+            rows.append([el[i] for i in idx])
+            ts.append(m._timestamp)
+            pending += 1
+        if pending >= chunk_rows:
+            yield from _df_flush(cols)
+            pending = 0
+    yield from _df_flush(cols)
+
+
+def _df_flush(cols) -> Iterator[Channel]:
+    for name, (_, names, mult, rows, ts) in cols.items():
+        if not rows:
+            continue
+        t_ns = np.rint(np.asarray(ts, dtype=np.float64) * 1e9).astype(np.int64)
+        arr = np.asarray(rows, dtype=np.float64) * mult
+        for j, col in enumerate(names):
+            yield Channel(f"{name}.{col}", "", t_ns, arr[:, j])
+        rows.clear()
+        ts.clear()
+
+
+def dataflash_metadata(path: str) -> dict:
+    """Firmware banner, parameter-independent facts and events (MSG text, mode changes, errors)."""
+    from pymavlink import DFReader
+
+    events, info = [], {"sys_name": "ArduPilot"}
+    with DFReader.DFReader_binary(path) as log:
+        events = _df_events(log, events, info)
+    return {"info": info, "events": events, "utc_offset_ns": 0}
+
+
+def _df_events(log, events: list, info: dict) -> list:
+    while (m := log.recv_match(type=["MSG", "MODE", "ERR"])) is not None and len(events) < 500:
+        t_ns = int(m._timestamp * 1e9)
+        kind = m.get_type()
+        if kind == "MSG":
+            text = str(m.Message)
+            if text.startswith("Ardu") and "ver_sw" not in info:
+                info["ver_sw"], info["vehicle"] = text, text.split()[0]
+            events.append({"t_ns": t_ns, "level": "INFO", "text": text[:300]})
+        elif kind == "MODE":
+            events.append({"t_ns": t_ns, "level": "INFO", "text": f"mode {getattr(m, 'Mode', '?')}"})
+        else:
+            events.append({"t_ns": t_ns, "level": "ERROR", "text": f"error subsystem {m.Subsys} code {m.ECode}"})
+    return events
+
+
 def parse_ulog(path: str, meta: dict | None = None) -> Iterator[Channel]:
     """PX4 ULog: one channel per numeric field per topic instance. Time = boot-relative µs → ns."""
     from pyulog import ULog
@@ -471,6 +550,8 @@ def metadata(path: str, fmt: str, csv_mapping: dict | None = None) -> dict:
         return {"info": _rasp(path)[0], "events": []}
     if fmt == "ros2":
         return ros2_metadata(path)
+    if fmt == "dataflash":
+        return dataflash_metadata(path)
     if fmt == "mpegts":
         from . import klv
 
