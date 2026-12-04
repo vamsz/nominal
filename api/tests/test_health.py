@@ -1,11 +1,9 @@
 """Automatic run findings on real recordings: true problems found, no false alarms on healthy / parked data."""
-import json
-
 import numpy as np
 import pytest
 from test_runs import REAL, _setup, stores  # noqa: F401
 
-from app import health, parsers, worker
+from app import health, learned, parsers, worker
 
 
 def _series(name, fmt):
@@ -56,24 +54,51 @@ def test_truck_at_rest_and_heading_wrap_are_not_findings():
     assert not [x for x in f if x["kind"] == "disagree" and "Yaw" in x["channel"]]  # 359 vs 1 deg is 2 apart
 
 
-def test_chipped_blade_against_the_airframes_healthy_flights():
-    """UAV-FD: same hexarotor, 4 healthy flights (fingerprints) vs the flight with a 10 % chipped blade on motor 4.
-    Vibration is above every healthy flight; the healthy flights' own spread is the yardstick."""
-    hist = list(json.loads((REAL / "uavfd_healthy_fingerprints.json").read_text()).values())
+def _uavfd():
+    z = np.load(REAL / "uavfd_features.npz")
+    names = sorted({k.split(".")[0] for k in z.files})
+    return {n: ([str(c) for c in z[f"{n}.cols"]], z[f"{n}.X"]) for n in names}
+
+
+def _flags(res):
+    return [f for f in res["findings"] if f["severity"] != "info"]
+
+
+def test_learned_normal_finds_chipped_blades_from_six_healthy_flights():
+    """UAV-FD hexarotor: normal learned from its 6 healthy flights, no channel names given. A 10 % chipped blade on
+    motor 2 / 5 / 6 shows as channels breaking their usual relationships together, vibration among them."""
+    runs = _uavfd()
+    healthy = [r for n, r in runs.items() if n.startswith("NO_FAULT")]
+    for name in ("FAULT_M2_10", "FAULT_M5_10", "FAULT_M6_10"):
+        top = _flags(learned.assess(healthy, runs[name]))
+        assert top and top[0]["kind"] == "learned" and len(top[0]["channels"]) >= 2, name
+        assert any(c.startswith("VIBE.") for f in top for c in f["channels"]), (name, top[0]["text"])
+        assert "never seen in 6 earlier runs" in top[0]["text"] and top[0]["t"] is not None
+    m2 = _flags(learned.assess(healthy, runs["FAULT_M2_10"]))[0]
+    assert m2["severity"] == "critical" and "VIBE.VibeY level higher" in m2["text"]
+
+
+def test_learned_normal_on_held_out_healthy_flights():
+    """Each healthy flight judged against the other five (what the product sees). Measured: 4 of 6 quiet. NO_FAULT1
+    was flown at another site (its position and estimator states never occurred before) and NO_FAULT3's position
+    estimate sits elsewhere: new conditions the engineer confirms with 'mark as normal'."""
+    runs = {n: r for n, r in _uavfd().items() if n.startswith("NO_FAULT")}
+    loud = {n for n, r in runs.items() if _flags(learned.assess([x for m, x in runs.items() if m != n], r))}
+    assert loud <= {"NO_FAULT1", "NO_FAULT3"}, loud
+
+
+def test_features_from_raw_flight():
     s = _series("uavfd_fault_m4_10.mat", "mat")
-    stats = {n: health.channel_stats(t, v) for n, (t, v, _) in s.items() if len(v) >= health.MIN_N}
-    found = health.baseline(stats, hist, {})
-    vibe = [x for x in found if x["channel"].startswith("VIBE.Vibe")]
-    assert vibe and all("above every one of the 4 earlier runs" in x["text"] for x in vibe)
-    assert any(x["channel"] == "VIBE.VibeX" for x in vibe)
-    assert not [x for x in found if not health.HEALTH.search(x["channel"])]  # attitude/position never compared
-    vib = next(g for g in health.baseline_groups(found) if g["channel"].startswith("VIBE."))
-    assert vib["severity"] == "critical" and vib["text"].startswith("VIBE: ")  # one subsystem, ranked first
+    cols, X = learned.features(s, min(int(t[0]) for t, _, _ in s.values() if len(t)))
+    ref = _uavfd()["NO_FAULT2"][0]
+    assert set(cols) <= set(ref) and X.shape[1] == len(cols)  # same airframe: every feature lines up with history
+    assert any("~" in c and c.endswith("Hz") for c in cols)  # spectrum bands of the fast IMU channels
+    assert learned.from_bytes(learned.to_bytes((cols, X)))[1].shape == X.shape
 
 
-def test_baseline_needs_two_earlier_runs():
-    s = {"VIBE.VibeX": {"n": 100, "p05": 1, "p50": 5, "p95": 50, "noise": 1}}
-    assert health.baseline(s, [s], {}) == []
+def test_learned_normal_needs_three_earlier_runs():
+    runs = list(_uavfd().values())
+    assert learned.assess(runs[:2], runs[2]) == {"findings": [], "learned": {"history": 2, "needs": 3}}
 
 
 def test_health_after_ingest_and_via_api(client, as_user, org, stores):  # noqa: F811
@@ -88,6 +113,12 @@ def test_health_after_ingest_and_via_api(client, as_user, org, stores):  # noqa:
     ev = next(e for e in r["events"] if "no barometer found" in e["text"])
     assert h["findings"][0]["t"] == pytest.approx(ev["t"], abs=1e-6)
     assert client.get(f"/runs/{run['id']}/health").status_code == 401
+    assert h["learned"] == {"history": 0, "needs": 3, "flagged": False}  # first run of this program: nothing learned
+    ok = client.post(f"/runs/{run['id']}/health/normal", headers=lead).json()
+    assert ok["learned"]["accepted_by"]
+    analyst = as_user(org, "ana", "analyst")
+    client.post(f"/programs/{pid}/members", json={"email": f"ana@{org}.in", "role": "analyst"}, headers=lead)
+    assert client.post(f"/runs/{run['id']}/health/normal", headers=analyst).status_code == 403
 
 
 def test_impact_after_failsafe_is_one_incident():
@@ -95,21 +126,5 @@ def test_impact_after_failsafe_is_one_incident():
     f = _scan("px4_v6x_hexa_flight.ulg", "ulog")["findings"]
     inc = [x for x in f if x["kind"] == "incident" and 458.5 < x["t"] < 460]
     assert inc and inc[0]["severity"] == "critical"
-    assert "after logged \"[failsafe] Failsafe activated\"" in inc[0]["text"] and "impact" in inc[0]["text"]
+    assert "after logged \"[failsafe] Failsafe activated\"" in inc[0]["text"]
     assert len(inc[0]["channels"]) >= 20
-
-
-def test_diagnosis_damaged_prop_vs_healthy_flights():
-    """Propeller/motor diagnosis on the chipped-blade flight; never on a healthy flight judged against the other
-    three (leave-one-out). The one healthy-flight diagnosis is true: NO_FAULT2 saw 9 satellites (others 13-16)."""
-    fp = json.loads((REAL / "uavfd_healthy_fingerprints.json").read_text())
-    s = _series("uavfd_fault_m4_10.mat", "mat")
-    stats = {n: health.channel_stats(t, v) for n, (t, v, _) in s.items() if len(v) >= health.MIN_N}
-    d = health.diagnose(health.baseline_groups(health.baseline(stats, list(fp.values()), {})))
-    assert d and "propeller or motor damage" in d[0]["text"] and "VIBE" in d[0]["text"]
-    for name in fp:
-        others = [v for k, v in fp.items() if k != name]
-        d = health.diagnose(health.baseline_groups(health.baseline(fp[name], others, {})))
-        assert not any("propeller" in x["text"] for x in d), name
-        if d:
-            assert name == "NO_FAULT2" and "GNSS" in d[0]["text"] and "GPS.NSats" in d[0]["text"]

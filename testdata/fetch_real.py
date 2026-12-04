@@ -216,36 +216,48 @@ UAVFD = "https://zenodo.org/api/records/7648996/files/{}.mat/content"
 UAVFD_HEALTHY = {"NO_FAULT1": "8fa683680232dae902d7c906853fb80f5b89ffb6b43ff8e97b708bd8f8473ba5",
                  "NO_FAULT2": "58846d7e0addcb6100e7efd5ea80ad40dc18f3cfd8a8ac047547b933d1c69ec7",
                  "NO_FAULT3": "2de0f92a49e660d03d81c7a1821ec7524a500d7c77e6dba229f846fa8e375a1b",
-                 "NO_FAULT4": "2a41050325fb9315cd2fd12429a31d3d7b1b2fef2a4802dada2eaea57ea3fcd3"}
+                 "NO_FAULT4": "2a41050325fb9315cd2fd12429a31d3d7b1b2fef2a4802dada2eaea57ea3fcd3",
+                 "NO_FAULT5": "85349d743ae4ea17aeb8bb4ac3c74fbe4c3f33ab8dc21b5ae29464e398c14cc2",
+                 "NO_FAULT6": "fe5d6f3f02fc8a99a076ba5d251f7f341c7ff7c5759bc42283c971b9aff52cab"}
+UAVFD_FAULTY = {"FAULT_M2_10": "45d7889c69fee7349f11c64f4812db33a812db3ad659f6e2d8b3501b71186fa3",
+                "FAULT_M5_10": "503844932d09b0ab8c243e6b986c2f979271843af3de7709f15a172f09a45d53",
+                "FAULT_M6_10": "46d864100721167bf095c291d4319e96b1ff5b9c43d4c65ca0a9ae116a393bd4"}
 
 
-def derive_uavfd_fingerprints(dest: pathlib.Path):
-    """health.channel_stats of the 4 healthy UAV-FD flights of the same hexarotor (raw flights: 190 MB, not kept)."""
-    import json
+def derive_uavfd_features(dest: pathlib.Path):
+    """learned.features of the 6 healthy + 3 chipped-blade UAV-FD flights of one hexarotor (raw: 380 MB, not kept).
+    UAVFD_DIR=<folder with NO_FAULT*.mat> skips the download."""
+    import io
+    import os
     import tempfile
 
     import numpy as np
 
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "api"))
-    from app import health, parsers
+    from app import learned, parsers
 
     out = {}
     with tempfile.TemporaryDirectory() as d:
-        for name, sha in UAVFD_HEALTHY.items():
-            src = pathlib.Path(d) / f"{name}.mat"
-            download(f"UAV-FD {name}", UAVFD.format(name), src)
-            if sha and hashlib.sha256(src.read_bytes()).hexdigest() != sha:
+        for name, sha in {**UAVFD_HEALTHY, **UAVFD_FAULTY}.items():
+            src = pathlib.Path(os.environ.get("UAVFD_DIR", d)) / f"{name}.mat"
+            if not src.exists():
+                download(f"UAV-FD {name}", UAVFD.format(name), src)
+            if hashlib.sha256(src.read_bytes()).hexdigest() != sha:
                 sys.exit(f"UAV-FD {name}: SHA-256 mismatch")
-            series: dict = {}
+            acc: dict = {}
             for c in parsers.parse(str(src), "mat"):
-                ok = np.isfinite(c.v)
-                t, v = c.t_ns[ok], c.v[ok]
-                if c.name in series:
-                    t, v = np.r_[series[c.name][0], t], np.r_[series[c.name][1], v]
-                series[c.name] = (t, v)
-            out[name] = {n: health.channel_stats(t[np.argsort(t, kind="stable")], v[np.argsort(t, kind="stable")])
-                         for n, (t, v) in series.items() if len(v) >= health.MIN_N}
-    dest.write_text(json.dumps(out, sort_keys=True))
+                acc.setdefault(c.name, []).append((c.t_ns, c.v))
+            series = {}
+            for n, parts in acc.items():
+                t, v = np.concatenate([p[0] for p in parts]), np.concatenate([p[1] for p in parts])
+                o = np.argsort(t, kind="stable")
+                series[n] = (t[o], v[o])
+            t0 = min(int(t[0]) for t, _ in series.values() if len(t))
+            cols, X = learned.features(series, t0)
+            out[f"{name}.cols"], out[f"{name}.X"] = np.array(cols), X
+    b = io.BytesIO()
+    np.savez_compressed(b, **out)
+    dest.write_bytes(b.getvalue())
 
 
 def derive_blf(dest: pathlib.Path):
@@ -287,7 +299,7 @@ def derive_rosbag(dest: pathlib.Path):
         shutil.copy(next(out.glob(f"*{dest.suffix}")), dest)
 
 
-DERIVED = {"sample_imu.csv": derive_csv, "uavfd_healthy_fingerprints.json": derive_uavfd_fingerprints, "sample_sensor_combined_0.csv": derive_ulog2csv,"kenworth_t660_60s.blf": derive_blf,
+DERIVED = {"sample_imu.csv": derive_csv, "uavfd_features.npz": derive_uavfd_features, "sample_sensor_combined_0.csv": derive_ulog2csv,"kenworth_t660_60s.blf": derive_blf,
            "nuway_shuttle_120s.mcap": derive_rosbag, "nuway_shuttle_120s.db3": derive_rosbag}
 
 

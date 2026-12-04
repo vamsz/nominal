@@ -278,23 +278,43 @@ def values_at(run_id: uuid.UUID, channel_ids: list[uuid.UUID], t_ns: int, lookba
 STAGING_BUCKET = "staging"  # resumable-upload chunks (mutable, deleted after assembly); raw stays immutable
 
 
+DERIVED_BUCKET = "derived"  # recomputable from raw (learned-normal features per run); never the source of truth
+
+
 @cache
-def _staging():
+def _bucket(name: str):
     m = minio()
-    if not m.bucket_exists(STAGING_BUCKET):
-        m.make_bucket(STAGING_BUCKET)
-    encrypt_bucket(m, STAGING_BUCKET)
+    if not m.bucket_exists(name):
+        m.make_bucket(name)
+    encrypt_bucket(m, name)
     return m
 
 
-def put_chunk(key: str, data: bytes):
+def _staging():
+    return _bucket(STAGING_BUCKET)
+
+
+def put_chunk(key: str, data: bytes, bucket: str = STAGING_BUCKET):
     import io
 
-    _staging().put_object(STAGING_BUCKET, key, io.BytesIO(data), len(data))
+    _bucket(bucket).put_object(bucket, key, io.BytesIO(data), len(data))
 
 
-def get_chunk(key: str) -> bytes:
-    r = _staging().get_object(STAGING_BUCKET, key)
+def put_derived(key: str, data: bytes):
+    put_chunk(key, data, DERIVED_BUCKET)
+
+
+def get_derived(key: str) -> bytes | None:
+    try:
+        return get_chunk(key, DERIVED_BUCKET)
+    except S3Error as e:
+        if e.code == "NoSuchKey":
+            return None
+        raise
+
+
+def get_chunk(key: str, bucket: str = STAGING_BUCKET) -> bytes:
+    r = _bucket(bucket).get_object(bucket, key)
     try:
         return r.read()
     finally:

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "./auth";
 import { Chan, fmtDur } from "./lib";
@@ -8,7 +8,8 @@ import { num } from "./Views";
 type Ev = { t: number; level: string; text: string };
 type Check = { test_point: string; test_point_title: string; limit: { channel: string }; passed: boolean | null; detail: string; t0: number | null; t1: number | null };
 type Finding = { severity: "critical" | "warning" | "info"; kind: string; channel: string | null; t: number | null; text: string };
-type Health = { findings?: Finding[]; total?: number; baseline_runs?: string[] };
+type Health = { findings?: Finding[]; total?: number; baseline_runs?: string[];
+  learned?: { history: number; needs?: number; flagged?: boolean; accepted_by?: string } };
 type Tile = { label: string; value: string; sub?: string; status?: "good" | "critical" | "warning"; onClick?: () => void; domain?: boolean };
 
 const SEVERE = new Set(["ERROR", "CRITICAL", "ALERT", "EMERGENCY", "REDLINE"]);
@@ -23,6 +24,9 @@ export function RunSummary({ run, chans, onRange, onFocus }: {
   const checks = useQuery({ queryKey: ["checks", run.id], queryFn: () => api<Check[]>(`/runs/${run.id}/checks`) });
   const execs = useExecutions(run.id);
   const health = useQuery({ queryKey: ["health", run.id], queryFn: () => api<Health>(`/runs/${run.id}/health`) });
+  const qc = useQueryClient();
+  const lr = health.data?.learned;
+  const markNormal = () => api(`/runs/${run.id}/health/normal`, { method: "POST" }).then(() => qc.invalidateQueries({ queryKey: ["health", run.id] }));
   const by = new Map(chans.map((c) => [c.name, c]));
   const first = (...names: string[]) => names.map((n) => by.get(n)).find((c) => c && c.sample_count >= 10 && c.v_max !== c.v_min);
   const tiles: Tile[] = [{ label: "Duration", value: fmtDur(run.duration_s) }];
@@ -59,7 +63,7 @@ export function RunSummary({ run, chans, onRange, onFocus }: {
   const crit = found.filter((f) => f.severity === "critical"), warn = found.filter((f) => f.severity === "warning");
   if (health.data) tiles.push({ label: "Automatic findings", value: crit.length ? `${crit.length} critical` : warn.length ? `${warn.length} to review` : "none",
     status: crit.length ? "critical" : warn.length ? "warning" : "good",
-    sub: health.data.baseline_runs?.length ? `vs ${health.data.baseline_runs.length} earlier runs` : "first run: no history yet" });
+    sub: lr?.needs ? `learning this asset's normal: ${lr.history} of ${lr.needs} runs` : `vs ${lr?.history ?? 0} earlier runs` });
   const ex = execs.data?.[execs.data.length - 1];
   if (ex) {
     const f = ex.steps.filter((s) => s.result === "fail").length;
@@ -100,7 +104,11 @@ export function RunSummary({ run, chans, onRange, onFocus }: {
       </div>
       {grouped.length > 0 && (
         <div className="glass card look">
-          <div className="small muted">What to look at</div>
+          <div className="small muted look-head">What to look at
+            {lr?.flagged && (lr.accepted_by
+              ? <span> · marked normal by {lr.accepted_by}</span>
+              : <button className="btn ghost small" title="This run was healthy (new site, payload or conditions): learn it as normal for later runs" onClick={markNormal}>Mark run as normal</button>)}
+          </div>
           {grouped.map((l, i) => (
             <button key={i} className="look-item" onClick={l.go}>
               <span className="mono muted small">{l.t != null ? mmss(l.t) : "--:--"}</span>

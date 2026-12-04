@@ -57,6 +57,12 @@ class FakeStores:
                 out[str(c)] = (float(v[i]), int(t[i]))
         return out
 
+    def put_derived(self, key, data):
+        self.objects["derived/" + key] = data
+
+    def get_derived(self, key):
+        return self.objects.get("derived/" + key)
+
     def delete_channel_samples(self, run_id, ids):
         for c in ids:
             self.samples.pop((run_id, c), None)
@@ -74,7 +80,7 @@ class FakeStores:
 def stores(monkeypatch):
     f = FakeStores()
     for name in ("put_raw", "get_raw", "delete_run_samples", "insert_samples", "downsample", "fetch_channel",
-                 "delete_channel_samples", "insert_many", "window_stats", "values_at"):
+                 "delete_channel_samples", "insert_many", "window_stats", "values_at", "put_derived", "get_derived"):
         monkeypatch.setattr(storage, name, getattr(f, name))
     f.refreshes = []
     monkeypatch.setattr(worker, "enqueue",
