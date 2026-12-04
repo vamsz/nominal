@@ -21,7 +21,8 @@ class Channel(NamedTuple):
 FORMATS = {".csv": "csv", ".ulg": "ulog", ".tlog": "tlog", ".log": "candump", ".blf": "blf", ".nmea": "nmea",
            ".txt": "nmea", ".mp4": "gopro", ".eng": "rasp",
            ".ch10": "ch10", ".c10": "ch10", ".ts": "mpegts", ".mpg": "mpegts", ".m2ts": "mpegts",
-           ".cnv": "cnv", ".xtf": "xtf", ".n2k": "n2k", ".mcap": "ros2", ".db3": "ros2", ".mat": "mat"}
+           ".cnv": "cnv", ".xtf": "xtf", ".n2k": "n2k", ".mcap": "ros2", ".db3": "ros2", ".mat": "mat",
+           ".oem": "oem", ".tle": "tle", ".3le": "tle"}
 NEEDS_DBC = {"candump", "blf"}
 _UNIT = re.compile(r"^\s*(.*?)\s*[\[(]\s*([^\])]*)\s*[\])]\s*$")  # "alt [m]" or "alt (m)"
 
@@ -62,6 +63,12 @@ def sniff(head: bytes) -> str | None:
         return "ch10"
     if looks_like_xtf(head):
         return "xtf"
+    from .space import looks_like_oem, looks_like_tle
+
+    if looks_like_oem(head):
+        return "oem"
+    if looks_like_tle(head):
+        return "tle"
     if looks_like_nmea(head):
         return "nmea"
     if looks_like_cnv(head):
@@ -112,6 +119,10 @@ def parse(path: str, fmt: str, dbc_path: str | None = None, csv_mapping: dict | 
     readers = {"csv": parse_csv, "ulog": parse_ulog, "tlog": parse_tlog, "nmea": parse_nmea, "gopro": parse_gopro,
                "rasp": parse_rasp, "cnv": parse_cnv, "xtf": parse_xtf, "n2k": parse_n2k, "ros2": parse_ros2,
                "dataflash": parse_dataflash, "mat": parse_mat}
+    if fmt in ("oem", "tle"):
+        from .space import parse_oem, parse_tle
+
+        return (parse_oem if fmt == "oem" else parse_tle)(path)
     return readers[fmt](path)
 
 
@@ -666,6 +677,10 @@ def metadata(path: str, fmt: str, csv_mapping: dict | None = None) -> dict:
         return dataflash_metadata(path)
     if fmt == "mat":
         return mat_metadata(path)
+    if fmt in ("oem", "tle"):
+        from .space import space_metadata
+
+        return space_metadata(path, fmt)
     if fmt == "mpegts":
         from . import klv
 

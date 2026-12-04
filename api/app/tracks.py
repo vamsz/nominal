@@ -99,9 +99,9 @@ def run_tracks(run_id: uuid.UUID, window_s: float | None = Query(None, gt=0, le=
         if tr is None:
             continue
         kind = ("vehicle" if is_vehicle else "aircraft" if prefix.startswith("adsb.")
-                else "vessel" if prefix.startswith("ais.") else "feed")
-        if kind == "aircraft":
-            name = prefix.removeprefix("adsb.")
+                else "vessel" if prefix.startswith("ais.") else "satellite" if prefix.startswith("sat.") else "feed")
+        if kind in ("aircraft", "satellite"):
+            name = prefix.split(".", 1)[1]
         elif kind == "vessel":  # AIS: MMSI → ship name from static reports when known
             mmsi = prefix.removeprefix("ais.")
             name = ((r.meta or {}).get("vessels", {}).get(mmsi, {}).get("name") or f"MMSI {mmsi}")

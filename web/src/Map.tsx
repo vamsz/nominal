@@ -3,12 +3,12 @@ import { useEffect, useRef, useState } from "react";
 
 import { api } from "./auth";
 
-export type Track = { id: string; name: string; kind: "vehicle" | "aircraft" | "vessel" | "feed"; source: string; t: number[]; lat: number[]; lon: number[]; alt: number[] };
+export type Track = { id: string; name: string; kind: "vehicle" | "aircraft" | "vessel" | "satellite" | "feed"; source: string; t: number[]; lat: number[]; lon: number[]; alt: number[] };
 type Footprint = { t: number; platform: [number, number, number]; center: [number, number, number]; corners: [number, number][] };
 type TracksResp = { t_start: number | null; status: string; tracks: Track[]; footprints?: Footprint[] };
 type Cesium = typeof import("@cesium/engine");
 
-const COLOR = { vehicle: "#257de0", aircraft: "#f47230", vessel: "#00b894", feed: "#6a4ce2" };
+const COLOR = { vehicle: "#257de0", aircraft: "#f47230", vessel: "#00b894", satellite: "#d6336c", feed: "#6a4ce2" };
 
 // Lazy: Cesium is large; only pages with a map pay for it. Static runtime + offline imagery live at /cesium/.
 let cesium: Promise<Cesium> | null = null;
@@ -167,7 +167,7 @@ export function TrackMap({ runIds, live, windowS, height = 360, follow, plannedR
   });
 
   const counts = { vehicle: all.filter((t) => t.kind === "vehicle").length, aircraft: all.filter((t) => t.kind === "aircraft").length,
-    vessel: all.filter((t) => t.kind === "vessel").length, feed: all.filter((t) => t.kind === "feed").length };
+    vessel: all.filter((t) => t.kind === "vessel").length, satellite: all.filter((t) => t.kind === "satellite").length, feed: all.filter((t) => t.kind === "feed").length };
   return (
     <div className="glass card map-card">
       <div className="chart-title">
@@ -176,6 +176,7 @@ export function TrackMap({ runIds, live, windowS, height = 360, follow, plannedR
           {counts.vehicle > 0 && <><span className="sw" style={{ background: COLOR.vehicle }} /> vehicle </>}
           {counts.aircraft > 0 && <><span className="sw" style={{ background: COLOR.aircraft }} /> {counts.aircraft} aircraft </>}
           {counts.vessel > 0 && <><span className="sw" style={{ background: COLOR.vessel }} /> {counts.vessel} ships </>}
+          {counts.satellite > 0 && <><span className="sw" style={{ background: COLOR.satellite }} /> {counts.satellite} satellites </>}
           {counts.feed > 0 && <><span className="sw" style={{ background: COLOR.feed }} /> {counts.feed} feed </>}
           {data.some((d) => d.footprints?.length) && <><span className="sw" style={{ background: "#f47230" }} /> sensor footprint </>}
           {!all.length && (results.some((r) => r.isLoading) ? "loading positions…" : "no position data yet")}

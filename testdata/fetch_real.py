@@ -119,6 +119,10 @@ SOURCES = {
     "ardupilot_plane_20170710.param": "https://data.mendeley.com/public-files/datasets/yhyfnvp2vd/files/854d015a-ada4-4c9f-8d9e-2065b5487ea7/file_downloaded",
     "ardupilot_plane_20170710.tlog": "https://data.mendeley.com/public-files/datasets/yhyfnvp2vd/files/034a9990-9ae8-48e7-8df6-be48ada65c94/file_downloaded",
     "n2k_canboat_json.json": "https://raw.githubusercontent.com/canboat/canboat/master/analyzer/tests/pgn-test-json.out",
+    # Space. NASA JSC/FOD/TOPO ISS ephemeris, CCSDS OEM 2.0 (EME2000, UTC), public; republished as "current": the
+    # 2026-12-02 issue is pinned. CelesTrak space-station TLEs (NORAD GP data), snapshot of 2026-12-04.
+    "iss_nasa_jsc.oem": "https://nasa-public-data.s3.amazonaws.com/iss-coords/current/ISS_OEM/ISS.OEM_J2K_EPH.txt",
+    "celestrak_stations.tle": "https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=tle",
     # UAV-FD (Univ. Politecnica delle Marche), Zenodo 7648996, CC BY 4.0: real hexarotor, 10 % chipped blade on motor 4,
     # ArduCopter 4.4, Mission Planner .mat export (published md5 76cde4e92881f3ec0f02d2af40a516c9)
     "uavfd_fault_m4_10.mat": "https://zenodo.org/api/records/7648996/files/FAULT_M4_10.mat/content",
