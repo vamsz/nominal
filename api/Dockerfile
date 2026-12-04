@@ -4,9 +4,9 @@ FROM python:3.12-slim AS deps
 # ffmpeg: STANAG 4609 transport streams are remuxed (stream copy, no re-encode) to MP4 so browsers can play them
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY pyproject.toml .
+COPY pyproject.toml constraints.txt ./
 RUN python -c "import tomllib;print('\n'.join(tomllib.load(open('pyproject.toml','rb'))['project']['dependencies']))" > req.txt \
- && pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir -r req.txt && rm req.txt && useradd -r app
+ && pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir -r req.txt -c constraints.txt && rm req.txt && useradd -r app
 
 FROM deps AS compile
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && pip install --no-cache-dir nuitka==4.4.1

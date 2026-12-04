@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev]" -c constraints.txt  # the versions the release image ships
       - run: ruff check .
       - run: alembic upgrade head
       - run: pytest -q
