@@ -139,8 +139,7 @@ def parse_line_protocol(text: str, now_ns: int) -> dict[str, tuple[list[int], li
         if len(parts) not in (2, 3):
             raise ValueError(f"line {n}: expected 'measurement[,tags] fields [timestamp]'")
         head = _split(parts[0], ",")
-        tags = sorted(kv.split("=", 1) for kv in head[1:] if "=" in kv)
-        prefix = ".".join([head[0], *(v for _, v in tags)])
+        tags = [v for _, v in sorted(kv.split("=", 1) for kv in head[1:] if "=" in kv)]
         t = int(parts[2]) if len(parts) == 3 else now_ns
         for kv in _split(parts[1], ","):
             if "=" not in kv:
@@ -151,7 +150,9 @@ def parse_line_protocol(text: str, now_ns: int) -> dict[str, tuple[list[int], li
             except ValueError as e:
                 raise ValueError(f"line {n}: {e}") from None
             if v is not None and math.isfinite(v):
-                ts, vs = out.setdefault(f"{prefix}.{k}"[:255], ([], []))
+                # a tag that repeats the field's own name (OPC UA node id "ns=2;s=rpm" on field rpm) adds nothing
+                name = ".".join([head[0], *(g for g in tags if g != k and not g.endswith("=" + k)), k])
+                ts, vs = out.setdefault(name[:255], ([], []))
                 ts.append(t)
                 vs.append(v)
     return out

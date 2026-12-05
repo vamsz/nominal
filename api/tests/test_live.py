@@ -49,6 +49,9 @@ def test_line_protocol_with_real_samples(truck):
     assert pts["j1939.can1.engine.running"][1] == [1.0] and pts["j1939.can1.engine.sa"][1] == [0.0]
     assert pts["j1939.can1.brakes ctrl.wheel_speed_kmh"][1] == [kmh.v[0]]  # escaped space in a tag value
     assert "j1939.can1.brakes ctrl.note" not in pts  # strings aren't samples
+    # Telegraf inputs.opcua tags each field with its node id: a tag repeating the field name is not part of the name
+    opc = live.parse_line_protocol(f"stand,id=ns\\=2;s\\=engine_speed_rpm engine_speed_rpm={rpm.v[0]} {rpm.t_ns[0]}", 0)
+    assert opc == {"stand.engine_speed_rpm": ([rpm.t_ns[0]], [672.0])}
     with pytest.raises(ValueError):
         live.parse_line_protocol("j1939", 0)
     with pytest.raises(ValueError, match="line 1: invalid field value"):  # unquoted junk is rejected, never dropped
