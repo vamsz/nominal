@@ -2,6 +2,18 @@
 
 ## Current phase: P0–P12 done; ROS 2 bags added; 1 GB ULog re-measured → next: see 2026-12-01 (3)+(4) open items
 
+## 2026-12-05 (7) — More real apps tested + operating modes (not merged)
+- **Node-RED 4.1** (K:/redline-tools/nodered): flow reads the real IMU CSV → push: 17,070 rows x 6 ch identical.
+- **OPC UA**: asyncua server plays the real IMU CSV as a test-stand PLC → **Telegraf inputs.opcua** → push: every
+  stored sample is a served value. **Fixed**: OPC UA node-id tag no longer pollutes names (`stand.accel_x`).
+- **Yamcs 5.14** (Docker, own receive-only config): 303,493 real ESA OPS-SAT samples as CCSDS packets over its TCP
+  TM link → Yamcs archive → REDline URL import of `exportParameterValues`: 9 ch identical, UTC start to the ms.
+  **Fixed**: plain CSV with zoned ISO times (`...Z`) now keeps the run's wall-clock UTC start (was dropped).
+- **Operating modes** (GMM on PCA of the learned state, k by BIC; finds ground vs airborne on UAV-FD with no names):
+  per-mode yardsticks tried two ways; better on UAV-FD (3/6 healthy quiet vs 2/6) but worse on SKAB (5 vs 9 caught,
+  4 vs 2 false-alarm runs) and ALFA (3/3 healthy flagged vs 2/3) -> **not merged** (rule: beat every benchmark).
+- Not installable without a licence: LabVIEW, MATLAB (their push / .mat paths are tested).
+
 ## 2026-12-05 (6) — Engineer verdicts: the AI learns from ✓ Real fault / ✗ Normal
 - Every automatic finding has a stable `fid`; `POST /runs/{id}/health/verdict {fid, verdict: fault|normal, note}`.
 - **Normal** → look-alikes (same kind, channels Jaccard ≥ 0.5) on this asset's runs drop to info, past and future,
