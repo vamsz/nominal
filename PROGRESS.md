@@ -9,6 +9,11 @@
 - **Yamcs 5.14** (Docker, own receive-only config): 303,493 real ESA OPS-SAT samples as CCSDS packets over its TCP
   TM link → Yamcs archive → REDline URL import of `exportParameterValues`: 9 ch identical, UTC start to the ms.
   **Fixed**: plain CSV with zoned ISO times (`...Z`) now keeps the run's wall-clock UTC start (was dropped).
+- **OpenC3 COSMOS 7.6** (Docker, K:/redline-tools/cosmos-project, demo off): generated OPS-SAT target plugin, the same
+  real CCSDS packets over a TCP interface -> COSMOS decom -> its QuestDB -> operator bridge exports long CSV -> REDline
+  upload: 303,493 / 303,493 stored, 9 ch identical, UTC start exact. (COSMOS' live get_tlm_cnt stalls at 293,098
+  while every row is stored: a COSMOS counter quirk, the test reads the DB.)
+- Real-capture coverage confirmed: IRIG 106 Ch10 (KC-135 Heim D200, Heim GSS-100) with 1553 + ARINC 429, STANAG 4609.
 - **Operating modes** (GMM on PCA of the learned state, k by BIC; finds ground vs airborne on UAV-FD with no names):
   per-mode yardsticks tried two ways; better on UAV-FD (3/6 healthy quiet vs 2/6) but worse on SKAB (5 vs 9 caught,
   4 vs 2 false-alarm runs) and ALFA (3/3 healthy flagged vs 2/3) -> **not merged** (rule: beat every benchmark).
