@@ -2,6 +2,26 @@
 
 ## Current phase: P0–P12 done; ROS 2 bags added; 1 GB ULog re-measured → next: see 2026-12-01 (3)+(4) open items
 
+## 2026-12-05 (5) — Branch `conformal-engine`: threshold-free learned normal (NOT merged: worse on 4/5 benchmarks)
+- Goal: no hand thresholds at all (user's strict rule). learned.py decisions rewritten on published statistics only:
+  conformal p per feature/block (Bates-Candes 2023), block length = integrated autocorrelation time (Geyer 1992),
+  conformal CUSUM martingale per feature (Vovk/Volkhonskiy 2017), ICC design effect (Kish 1965), moderated-t
+  prediction interval vs held-out runs (Smyth 2004 limma) AND Ville bound (intersection-union), BH across features.
+  One setting: ALPHA = 0.01 (customer's risk). Removed: z>1.5, tol+0.1, STRONG, CONTEXT, slow cut, CONFIDENT,
+  Jaccard grouping, transient + steady detectors. health.py channel-name rules removed (value-based wraps,
+  redundant pairs, message grouping, burst rhythm) + name-blind test.
+- Scorecard, one frozen setting (old engine -> conformal -> conformal+ICC):
+  UAV-FD faults 3/4 -> 4/4 -> 3/4, healthy quiet 2/6 -> 4/6 -> 4/6 | SKAB 10/34 -> 3 -> 3 |
+  ALFA 5/33 (healthy FA 2/10) -> 0 (8/10) -> 0 (3/10) | ROAD attacks 12 (normal FA 1/9) -> 12 (5/9) -> 0 (4/9) |
+  ESA 58 % (10.3 FA days/mo) -> 50 % (15.1) -> 54 % (11.8).
+- Why: with 3-10 healthy runs a run-level test is honestly weak; short faults (CAN injections, 15 s engine cut)
+  never pile up enough evidence to beat both the held-out runs and Ville. Old engine's hand thresholds were
+  effectively tuned to catch them.
+- Tried and dropped (measured): per-block Fisher / Cauchy / Higher-Criticism combination (held-out runs already
+  have dozens of novel features per block); e-values + e-BH (all healthy flagged); run-level excess sum;
+  equal-elapsed-time live reference (flags landings).
+- Full API suite green on branch (298 passed, 1 skipped). Decision needed from user: see chat.
+
 ## 2026-12-05 (4) — New real datasets: honest scorecard + what did NOT work
 - Ask AI `daily_brief` (502ad6c): "what needs doing today" across all readable programs, worst + unreviewed first.
 - New benchmarks (`deploy/integrations/benchmarks/`, replayed oldest-first like the product, data on K: only):

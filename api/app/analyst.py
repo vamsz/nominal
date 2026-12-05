@@ -98,8 +98,9 @@ TOOLS = [
     _fn("compute_psd", "PSD of a channel: dominant frequencies (Hz) and RMS. Omit t0/t1 for the whole run.",
         {"run_id": S, "channel": S, "t0": N, "t1": N}, ["run_id", "channel"]),
     _fn("run_health", "Automatic findings for a run from every sample: dropouts, frozen sensors, saturation, spikes, "
-        "redundant sensors that disagree, logged errors, and 'learned' / 'transient' findings: channels that left "
-        "this asset's learned normal (which broke first, which partners they stopped following). Most severe first.",
+        "redundant sensors that disagree, logged errors, and 'learned' findings: channels that left this asset's "
+        "learned normal (statistically tested against earlier healthy runs; which broke first, which partners they "
+        "stopped following, p-value per channel). Most severe first.",
         {"run_id": S}, ["run_id"]),
     _fn("investigate", "Full investigation of a run in one call: its findings, what changed vs the previous run "
         "(firmware/hardware/parameters, values never flown in a clean run), similar earlier cases with what engineers "

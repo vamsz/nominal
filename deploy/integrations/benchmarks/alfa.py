@@ -68,7 +68,7 @@ for name, feats, onset in runs:
         learned.mark_recurring(out["findings"], sigs[-10:][::-1])
         sigs.append(learned.signature(out["findings"]))
         real = [f for f in out["findings"] if f["severity"] != "info" and f["t"] is not None
-                and f["kind"] in ("learned", "transient")]
+                and f["kind"] in learned.KINDS]
         hit = next((f for f in sorted(real, key=lambda f: f["t"])
                     if onset is not None and onset - 1 <= f["t"] <= onset + 30), None)
         res.append({"run": name.split("_", 2)[-1], "fault": onset is not None, "caught": hit is not None,

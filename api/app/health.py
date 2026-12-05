@@ -10,7 +10,6 @@ Every finding names its channels, time and the numbers behind it. The language m
 invent them.
 """
 
-import re
 import time
 import uuid
 from collections import defaultdict
@@ -32,25 +31,29 @@ router = APIRouter()
 MIN_N = 50  # fewer samples than this: no statistics worth stating
 SCAN_BUDGET = 60_000_000  # ponytail: samples fetched per scan; past it, the largest channels are skipped (noted)
 HISTORY_RUNS = 10
-_SKIP = re.compile(r"(timestamp|time_?usec|time_?boot|time_?ms|timeus|timems|uptime|_count\b|counter|\.seq$|"
-                   r"lineno|\.time$|\bstak|\.sec$|\.nsec$|\.week$|\.gms$|\.gwk$|"
-                   r"param|request|mission_|command_|fmt|\bmult\.|\bunit\.|"  # on-demand / bookkeeping messages
-                   r"\bxky\d)", re.I)  # ArduPilot GSF yaw hypotheses: meant to differ from each other
-_INSTANCE = re.compile(r"^(.*?)\[(\d+)\](\..+)?$")  # IMU[1].AccX -> ("IMU", "1", ".AccX")
+# Nothing below looks at a channel's NAME to decide what it is: angles, rolling counters and redundant sensors are
+# recognised from their values, so a satellite, ship or rocket format with its own naming works the same.
+_TURNS = (360.0, 2 * np.pi, 36000.0)  # a full turn in deg, rad, centi-deg
 
 
-_ANGLE = re.compile(r"(yaw|heading|hdg|crs|cog|course|bearing|direction|azimuth|\.lon|\.lng|longitude|track)", re.I)
-_WRAP = {"deg": 360.0, "°": 360.0, "degrees": 360.0, "cdeg": 36000.0, "rad": 2 * np.pi}
-
-
-def _period(name: str, unit: str, v: np.ndarray) -> float | None:
-    """Full turn of an angle channel (heading 359 -> 0 is a step of 1, not 359), else None."""
-    if not _ANGLE.search(name):
+def _period(v: np.ndarray) -> float | None:
+    """Full turn of a wrapping channel - an angle (heading 359 -> 0) or a rolling counter (255 -> 0) - recognised
+    from its values: it rarely jumps by about its whole range while every other step is small. None otherwise."""
+    if len(v) < MIN_N:
         return None
-    if unit in _WRAP:
-        return _WRAP[unit]
-    span = float(v.max() - v.min()) if len(v) else 0.0
-    return 360.0 if 300 < span <= 360.5 else 2 * np.pi if 5.5 < span <= 6.3 else None
+    lo, hi = float(v.min()), float(v.max())
+    span = hi - lo
+    d = np.abs(np.diff(v))
+    big = d > 0.5 * span
+    if span <= 0 or not big.any() or big.mean() > 0.01 or big.all() or np.median(d[~big]) > 0.05 * span:
+        return None
+    a, b = v[:-1][big], v[1:][big]  # a wrap goes from one end of the range to the other; a spike goes out and back
+    edge = 0.1 * span
+    ends = ((a > hi - edge) & (b < lo + edge)) | ((a < lo + edge) & (b > hi - edge))
+    if ends.mean() < 0.8:
+        return None
+    est = float(np.median(d[big]) + np.median(d[~big]))  # 359 -> 0 jumps 359 of a 360 turn
+    return next((p for p in _TURNS if abs(est - p) <= 0.05 * p), est)
 
 
 def _f(x) -> float:
@@ -75,12 +78,15 @@ def quality(name: str, unit: str, t: np.ndarray, v: np.ndarray, t0: int) -> tupl
     dt = np.diff(t)
     med_dt = float(np.median(dt)) if len(dt) else 0.0
     periodic = 0 < med_dt <= 1e9 and np.mean(np.abs(dt - med_dt) <= 0.5 * med_dt) >= 0.8  # not on-demand messages
-    if periodic:  # a hole of 20 periods (and >= 0.5 s) in a regular stream is a dropout
-        for i in np.flatnonzero(dt > max(20 * med_dt, 5e8))[:5]:
-            gaps.append((name, int(t[i]), int(t[i + 1])))
+    holes = np.flatnonzero(dt > max(20 * med_dt, 5e8)) if periodic else np.array([], int)
+    # a hole of 20 periods (and >= 0.5 s) in a regular stream is a dropout - unless the stream pauses like that
+    # again and again (a message sent in bursts): a pause that repeats at the same length is its rhythm
+    rhythm = len(holes) >= 3 and dt[holes].max() <= 1.5 * dt[holes].min()
+    for i in [] if rhythm else holes[:5]:
+        gaps.append((name, int(t[i]), int(t[i + 1])))
     if not _moving(v):
         return out, gaps
-    angle = _period(name, unit, v) is not None
+    wraps = _period(v) is not None  # angles wrap and counters roll over: neither clips nor spikes there
     # stuck: longest stretch of identical consecutive values. 0 is a rest state (parked, disarmed), not a fault.
     same = np.diff(v) == 0
     if same.any():
@@ -91,9 +97,9 @@ def quality(name: str, unit: str, t: np.ndarray, v: np.ndarray, t0: int) -> tupl
         dur = (t[b] - t[a]) / 1e9
         if v[a] != 0 and b - a >= MIN_N and dur >= max(3.0, 30 * med_dt / 1e9):
             gaps.append(("stuck", name, int(t[a]), int(t[b]), float(v[a]), u, b - a))
-    # clipping: the same non-zero extreme reached in >= 3 separate episodes (angles wrap, they don't clip)
+    # clipping: the same non-zero extreme reached in >= 3 separate episodes
     for side, ext in (("max", v.max()), ("min", v.min())):
-        if angle or ext == 0:
+        if wraps or ext == 0:
             continue
         at = v == ext
         n_at = int(at.sum())
@@ -104,7 +110,7 @@ def quality(name: str, unit: str, t: np.ndarray, v: np.ndarray, t0: int) -> tupl
                         "text": f"{name} pinned at its {side} {ext:.6g}{u} in {episodes} separate episodes "
                                 f"({n_at} samples): the sensor's range limit or an actuator at its travel stop"})
     # spikes: single samples far outside their neighbours
-    if len(v) >= 200 and not angle:
+    if len(v) >= 200 and not wraps:
         resid = v - median_filter(v, size=5, mode="nearest")
         sigma = 1.4826 * float(np.median(np.abs(resid - np.median(resid))))
         if sigma > 0:
@@ -153,26 +159,58 @@ def group_gaps(gaps: list[tuple], t0: int) -> list[dict]:
     return out
 
 
+REDUNDANT_R = 0.995  # 1 s means of two copies of one measurement; channels that merely move together stay below
+
+
+def redundant_pairs(series: dict[str, tuple], t0: int) -> list[tuple[str, str]]:
+    """Pairs that measure the same thing (two IMUs, GPS vs estimator altitude, port vs starboard log), recognised
+    from values alone: same unit, and over the run's first half their means track each other (r >= REDUNDANT_R) at
+    the same scale (spread ratio 0.8-1.25). Judged on the first half so a later parting cannot hide the pair."""
+    names = [n for n, s in series.items() if _moving(s[1])]
+    if len(names) < 2:
+        return []
+    half = max(int(max(series[n][0][-1] for n in names) - t0) // 2, 1)
+    bins = 600  # ponytail: first half in 600 bins bounds memory on multi-hour runs
+    M = np.full((bins, len(names)), np.nan)
+    for j, n in enumerate(names):
+        t, v, _ = series[n]
+        k = ((t - t0) * bins // half).astype(np.int64)
+        sel = (k >= 0) & (k < bins)
+        cnt = np.bincount(k[sel], minlength=bins)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            M[:, j] = np.bincount(k[sel], v[sel], bins) / cnt
+    with np.errstate(all="ignore"):
+        sd, mu = np.nanstd(M, 0), np.nanmean(M, 0)
+    ok = (np.isfinite(M).sum(0) >= 30) & (sd > 0)
+    Z = np.where(np.isfinite(M), (M - mu) / np.where(sd > 0, sd, 1), 0)[:, ok]
+    names, sd = [n for n, o in zip(names, ok, strict=True) if o], sd[ok]
+    if len(names) < 2:
+        return []
+    C = Z.T @ Z / bins
+    units = np.array([series[n][2] or "" for n in names])
+    ratio = sd[:, None] / sd[None, :]
+    C[(units[:, None] != units[None, :]) | (ratio < 0.8) | (ratio > 1.25)] = -1
+    np.fill_diagonal(C, -1)
+    pairs = set()
+    for j, k in enumerate(np.argmax(C, 1)):
+        if C[j, k] >= REDUNDANT_R:
+            pairs.add(tuple(sorted((names[j], names[k]))))
+    return sorted(pairs)
+
+
 def disagreement(series: dict[str, tuple], t0: int) -> list[dict]:
-    """Redundant instances of the same measurement (X.f vs X[i].f): flag a stretch where they part ways
+    """Redundant sensors (found by redundant_pairs, whatever they are called): flag a stretch where they part ways
     beyond their usual offset. A constant offset (mounting, calibration) is normal and not reported."""
     out = []
-    for name, (t, v, unit) in series.items():
-        m = _INSTANCE.match(name)
-        if not m:
-            continue
-        base = m.group(1) + (m.group(3) or "")
-        if base not in series:
-            continue
+    for base, name in redundant_pairs(series, t0):
         ta, va, _ = series[base]
-        if not (_moving(va) and _moving(v)):
-            continue
+        t, v, unit = series[name]
         lo, hi = max(ta[0], t[0]), min(ta[-1], t[-1])
         sel = (ta >= lo) & (ta <= hi)
         if sel.sum() < 200:
             continue
         d = va[sel] - np.interp(ta[sel], t, v)
-        per = _period(name, unit, v)
+        per = _period(v) or _period(va)
         in_deg = -180.5 <= min(va.min(), v.min()) and max(va.max(), v.max()) <= 360.5
         if per is None and unit in ("", "deg") and in_deg and (
                 max(np.ptp(va), np.ptp(v)) > 300 or abs(np.median(d)) > 180):  # unit-less (.mat) angle pair
@@ -247,7 +285,7 @@ def scan(series: dict[str, tuple], events: list[dict], history: list[tuple], t0:
     a finding is seconds from it, like the rest of the app). Pure numpy; the runner fetches the data."""
     if t0 is None:
         t0 = min((int(s[0][0]) for s in series.values() if len(s[0])), default=0)
-    series = {n: s for n, s in series.items() if len(s[1]) and not _SKIP.search(n)}
+    series = {n: s for n, s in series.items() if len(s[1])}
     found: list[dict] = []
     gaps: list[tuple] = []
     for n, (t, v, unit) in series.items():
@@ -301,7 +339,7 @@ def run_scan(db: Session, run: Run) -> dict:
     chans = list(db.scalars(select(Channel).where(Channel.run_id == run.id).order_by(Channel.sample_count)))
     series, used, skipped = {}, 0, 0
     for c in chans:
-        if _SKIP.search(c.name) or c.sample_count < MIN_N:
+        if c.sample_count < MIN_N:
             continue
         if used + c.sample_count > SCAN_BUDGET:
             skipped += 1

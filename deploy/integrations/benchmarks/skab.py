@@ -42,14 +42,16 @@ for p in sorted(D.glob("*/*.csv")):
         runs.append((t[0], f"{p.parent.name}/{p.stem}", s, t, lab))
 runs.sort(key=lambda r: r[0])
 
-hist, sigs, res = [], [], []
-for t0, name, series, t, lab in runs:
+hist, sigs, res, quiet = [], [], [], []
+for _t0, name, series, t, lab in runs:
     feats = learned.features(series, int(t[0]))
+    if len(hist) >= learned.MIN_HISTORY and name.startswith("normal"):  # commissioning: judged, always kept
+        quiet.append(any(f["severity"] != "info" for f in learned.assess(hist[-10:], feats)["findings"]))
     if len(hist) >= learned.MIN_HISTORY and not name.startswith("normal"):
         out = learned.assess(hist[-10:], feats)
         learned.mark_recurring(out["findings"], sigs[-10:][::-1])
         sigs.append(learned.signature(out["findings"]))
-        fs = [f for f in out["findings"] if f["t"] is not None and f["kind"] in ("learned", "transient")]
+        fs = [f for f in out["findings"] if f["t"] is not None and f["kind"] in learned.KINDS]
         bad = lab > 0
         a = int(np.argmax(bad)) if bad.any() else None
         def in_fault(f, bad=bad):
@@ -62,6 +64,7 @@ for t0, name, series, t, lab in runs:
                     "shift": out["learned"].get("shift"),
                     "recurring": hitf is None and any(in_fault(f) for f in rec),
                     "false": sum(1 for f in real if not in_fault(f)),
+                    "early": sum(1 for f in real if a is None or f["t"] < a),
                     "delay": (int(hitf["t"]) - a) if hitf is not None else None,
                     "top": (hitf or (real or [{"text": ""}])[0])["text"][:150]})
         if real:
@@ -73,7 +76,9 @@ caught = sum(r["caught"] for r in faults)
 print(f"SKAB: {len(faults)} fault experiments, caught {caught} ({caught / len(faults):.0%}), "
       f"found-but-recurring {sum(r['recurring'] for r in faults)}, "
       f"median delay {np.median([r['delay'] for r in faults if r['caught']] or [np.nan]):.0f} s, "
-      f"runs with false alarms {sum(r['false'] > 0 for r in res)}/{len(res)}")
+      f"runs with false alarms {sum(r['false'] > 0 for r in res)}/{len(res)} "
+      f"(before the fault: {sum(r['early'] > 0 for r in res)}, rest = after the labelled end); "
+      f"anomaly-free runs flagged {sum(quiet)}/{len(quiet)}")
 for r in res:
     print(f"  {r['run']:10s} {'CAUGHT' if r['caught'] else 'recur ' if r['recurring'] else 'missed'} "
           f"shift {r['shift']} delay {r['delay']} false {r['false']} | {r['top'][:90]}")

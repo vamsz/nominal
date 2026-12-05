@@ -505,7 +505,8 @@ LEARN_WINDOW_S, LEARN_REFIT_S = 60, 600
 
 def learned_live(run_ids: list[uuid.UUID]):
     """Learned normal, live: every new second of a live run scored against its asset's history (fitted once per
-    run). Seconds where more channels jump far than in any healthy second -> LEARNED event + live.learned."""
+    run). Channels whose evidence of change beats what healthy runs piled up in the same time -> LEARNED event +
+    live.learned."""
     from . import health, learned
     from .connections import emit, enqueue_deliveries
 
@@ -536,9 +537,8 @@ def learned_live(run_ids: list[uuid.UUID]):
             _alerted[rid] = a_s + max(s["t"] for s in secs)
             events, hooks = [], []
             for s in secs[:3]:
-                at = a_s + s["t"]
-                text = (f"learned normal: {len(s['channels'])} channels jumped together at t={at} s, beyond any second "
-                        f"of {prep['history']} earlier runs: " + ", ".join(f"{c} {z:.0f}x" for c, z in s["top"]))
+                at = a_s + int(s["t"])
+                text = f"learned normal, live from t={at} s: " + s["text"]
                 events.append({"t_ns": run.t_start_ns + at * 1_000_000_000, "level": "LEARNED", "text": text})
                 hooks += emit(db, run.program_id, "live.learned", {"run_id": str(rid), "run": run.name, "t": at,
                                                                    "text": text, "channels": s["channels"][:20]})

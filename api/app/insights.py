@@ -90,7 +90,7 @@ def what_changed(db: Session, run: Run) -> dict:
 def _signature(run: Run) -> list[set[str]]:
     h = (run.meta or {}).get("health") or {}
     return [set(f.get("channels") or [f.get("channel")]) for f in h.get("findings", [])
-            if f.get("kind") in ("learned", "transient", "incident", "stuck", "dropout", "disagree")
+            if f.get("kind") in (*learned.KINDS, "incident", "stuck", "dropout", "disagree")
             and f.get("severity") != "info"]
 
 
@@ -137,13 +137,13 @@ def investigate(db: Session, c, run: Run) -> dict:
     fs = [f for f in h.get("findings", []) if f.get("severity") != "info"]
     # the learned evidence leads: channels that broke their relationships (and which broke first); generic signal
     # quality notes (stuck / clipping / spikes) follow as context
-    lead = [f for f in fs if f.get("kind") in ("learned", "transient")]
+    lead = [f for f in fs if f.get("kind") in learned.KINDS]
     rest = [f for f in fs if f not in lead]
     top = [{k: f.get(k) for k in ("severity", "kind", "channel", "t", "text")} for f in lead[:8] + rest[:4]]
     return {"run": run.name, "learned": h.get("learned"),
-            "how_to_read": "findings[kind=learned|transient] are the main evidence: channels that left this asset's "
-                           "learned normal together; 'first to break' is the likely origin. Other kinds are signal "
-                           "quality context.",
+            "how_to_read": "findings[kind=learned] are the main evidence: channels that left this asset's learned "
+                           "normal together (tested against earlier healthy runs, p per channel); 'first to break' "
+                           "is the likely origin. Other kinds are signal quality context.",
             "findings": top, "what_changed": what_changed(db, run),
             "similar_cases": similar_cases(db, c, run)["cases"][:5], "trends": trends(db, run)["trends"][:8]}
 
