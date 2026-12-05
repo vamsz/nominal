@@ -750,6 +750,15 @@ def analyst_status(c: Ctx = Depends(ctx)):
     return {**base, **_local_status()}
 
 
+@router.get("/analyst/problems")
+def problems(hours: float = 24, c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    """What needs attention, with no prompt and no model: every run ingested in the last `hours` across the programs
+    the caller can read, worst and unreviewed first, with its lead findings (Ask AI > Problems, and the badge)."""
+    from . import insights
+
+    return insights.daily_brief(db, c, min(max(hours, 1), 24 * 31))
+
+
 class ProviderIn(BaseModel):
     provider: str = Field(pattern="^(local|claude)$")
 

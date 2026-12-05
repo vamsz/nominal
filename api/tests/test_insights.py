@@ -66,6 +66,16 @@ def test_daily_brief_ranks_what_needs_attention(client, as_user, org, stores, mo
     assert brief()["needs_attention"][0]["reviewed"]
 
 
+def test_problems_without_a_prompt(client, as_user, org, stores):  # noqa: F811
+    """Ask AI > Problems: the same ranking with no question and no model (works with the LLM offline)."""
+    lead, pid = _setup(client, as_user, org)
+    bad = _ingest(client, lead, pid, stores, "sample.ulg")
+    p = client.get("/analyst/problems", headers=lead).json()
+    assert p["runs"] == 1 and p["needs_attention"][0]["run_id"] == bad
+    assert any("no barometer found" in t for t in p["needs_attention"][0]["findings"])
+    assert client.get("/analyst/problems").status_code == 401
+
+
 def test_similar_cases_bring_back_what_engineers_recorded(client, as_user, org, stores, monkeypatch):  # noqa: F811
     """Real PX4 hexa flight with its impact incident; an engineer recorded the cause on it. A later run breaking the
     same channels gets that record back."""

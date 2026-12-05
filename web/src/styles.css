@@ -296,6 +296,9 @@ a.stat:hover { background: var(--glass-hover); }
 .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font: 500 11px var(--mono); border: 1px solid var(--line); }
 .pill.badge-ok { color: var(--good); border-color: rgba(10, 172, 35, 0.35); }
 .pill.badge-warn { color: var(--fail); border-color: rgba(255, 69, 58, 0.45); }
+.pill.badge-caution { color: var(--warn, #b7791f); border-color: rgba(183, 121, 31, 0.45); }
+.analyst-tabs { gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+.ai-btn .ai-count { margin-left: 6px; background: var(--fail); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; }
 .pill.badge-sec { color: var(--ink-2); }
 .run-links { display: flex; flex-wrap: wrap; gap: 6px; }
 .wb-suggest { border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; background: rgba(0, 0, 0, 0.03); display: grid; gap: 4px; }

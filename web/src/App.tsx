@@ -13,7 +13,7 @@ import { Import } from "./Import";
 import { LiveOps, LiveView } from "./Live";
 import { MaritimeOps } from "./Maritime";
 import { ago, go, inSector, label, Me, Sector, SECTORS, setSector, setThemePref, ThemePref, toast, useRoute, useSector, useTheme, useToasts } from "./lib";
-import { Analyst } from "./Analyst";
+import { Analyst, useProblems } from "./Analyst";
 import { Palette } from "./Palette";
 import { PlanView } from "./Plans";
 import { ProgramDetail } from "./Program";
@@ -137,6 +137,28 @@ function Logo() {
   );
 }
 
+/** Ask AI button with a count of runs whose problems nobody has reviewed yet; a new one raises a toast. */
+function AiButton() {
+  const p = useProblems();
+  const open = p.data?.needs_attention.filter((r) => !r.reviewed) ?? [];
+  const seen = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!p.data) return;
+    const ids = new Set(open.map((r) => r.run_id));
+    if (seen.current) {
+      const fresh = open.filter((r) => !seen.current!.has(r.run_id));
+      if (fresh.length) toast(`AI found problems in ${fresh.map((r) => r.run).join(", ")} - see Ask AI > Problems`, "err");
+    }
+    seen.current = ids;
+  }, [p.data]); // ponytail: open is derived from p.data
+  return (
+    <button className="btn ghost small ai-btn" onClick={() => window.dispatchEvent(new Event("redline:ai"))}
+      title={open.length ? `${open.length} runs with unreviewed problems` : "Ask the AI analyst"}>
+      ✦ Ask AI{open.length > 0 && <span className="ai-count">{open.length}</span>}
+    </button>
+  );
+}
+
 function Toasts() {
   const toasts = useToasts();
   return (
@@ -205,7 +227,7 @@ function Shell() {
         <select className="sector-switch" value={sector ?? "all"} onChange={(e) => setSector(e.target.value as Sector)} aria-label="Sector" title="Which sector's apps to show">
           {SECTORS.map((s) => <option key={s.id} value={s.id}>{s.id === "all" ? "All sectors" : s.name}</option>)}
         </select>
-        <button className="btn ghost small ai-btn" onClick={() => window.dispatchEvent(new Event("redline:ai"))} title="Ask the AI analyst">✦ Ask AI</button>
+        <AiButton />
         <button className="icon-btn" onClick={() => setHelp(true)} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
         <SettingsMenu me={me.data} />
       </div>

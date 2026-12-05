@@ -2,6 +2,16 @@
 
 ## Current phase: P0–P12 done; ROS 2 bags added; 1 GB ULog re-measured → next: see 2026-12-01 (3)+(4) open items
 
+## 2026-12-05 (5) — Ask AI > Problems: findings with no prompt + badge
+- `GET /analyst/problems?hours=` (no LLM needed, works with the model offline): every run in the window across
+  readable programs, worst + unreviewed first, lead findings, similar past runs, trends.
+- Ask AI panel opens on a **Problems** tab (24 h / 7 d / 31 d), each run links to the run and has ✦ Investigate
+  (sends a prompt to Chat). The **Ask AI** button shows a count of unreviewed problem runs and toasts new ones
+  (refreshed every minute).
+- Tests: API test on a real ULog ingest; Playwright e2e on the running stack (screenshot e2e-shots/ask-ai-problems).
+- Research branch `conformal-engine` (threshold-free engine) is NOT merged: worse on 4/5 benchmarks; see the
+  branch's PROGRESS entry.
+
 ## 2026-12-05 (4) — New real datasets: honest scorecard + what did NOT work
 - Ask AI `daily_brief` (502ad6c): "what needs doing today" across all readable programs, worst + unreviewed first.
 - New benchmarks (`deploy/integrations/benchmarks/`, replayed oldest-first like the product, data on K: only):

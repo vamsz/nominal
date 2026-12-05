@@ -42,6 +42,79 @@ type SessionDetail = SessionSummary & {
     created_at: string;
   }[];
 };
+export type Problems = {
+  hours: number;
+  runs: number;
+  quiet_runs: number;
+  recurring_findings: number;
+  needs_attention: {
+    run_id: string;
+    run: string;
+    severity: "critical" | "warning";
+    reviewed: boolean;
+    findings: string[];
+    changed: unknown[];
+    similar_cases: { run: string; engineer_records: unknown[] }[];
+    trends: { channel: string }[];
+  }[];
+};
+
+/** Problems found automatically in every recent run - no question, no model; refreshed every minute. */
+export function useProblems(hours = 24) {
+  return useQuery({
+    queryKey: ["analyst-problems", hours],
+    queryFn: () => api<Problems>(`/analyst/problems?hours=${hours}`),
+    refetchInterval: 60000,
+  });
+}
+
+function ProblemsView() {
+  const [hours, setHours] = useState(24);
+  const p = useProblems(hours);
+  return (
+    <div className="analyst-body">
+      <div className="row small" style={{ justifyContent: "space-between" }}>
+        <span className="muted">
+          Found automatically in every run, nothing to ask.
+          {p.data && ` ${p.data.runs} runs checked, ${p.data.quiet_runs} clean.`}
+        </span>
+        <select aria-label="Time window" value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+          <option value={24}>Last 24 h</option>
+          <option value={168}>Last 7 days</option>
+          <option value={744}>Last 31 days</option>
+        </select>
+      </div>
+      {p.isLoading && <div className="muted small">Checking runs…</div>}
+      {p.error && <div className="notice small">{String(p.error)}</div>}
+      {p.data && p.data.needs_attention.length === 0 && (
+        <div className="muted small">No problems in this window.</div>
+      )}
+      {p.data?.needs_attention.map((r) => (
+        <div key={r.run_id} className="turn assistant">
+          <div className="row small">
+            <span className={`pill ${r.severity === "critical" ? "badge-warn" : "badge-caution"}`}>{r.severity}</span>
+            <a href={`#/runs/${r.run_id}`}><b>{r.run}</b></a>
+            {r.reviewed ? <span className="pill badge-ok">reviewed</span> : <span className="muted">not reviewed</span>}
+          </div>
+          <ul className="small" style={{ margin: "6px 0 0 16px", padding: 0 }}>
+            {r.findings.map((f, i) => <li key={i}>{f}</li>)}
+          </ul>
+          {r.trends.length > 0 && (
+            <div className="muted small">Drifting run after run: {r.trends.map((t) => t.channel).join(", ")}</div>
+          )}
+          {r.similar_cases.length > 0 && (
+            <div className="muted small">Similar past runs: {r.similar_cases.map((c) => c.run).join(", ")}</div>
+          )}
+          <button className="btn ghost small" onClick={() => window.dispatchEvent(new CustomEvent("redline:ask",
+            { detail: `Investigate run ${r.run} (${r.run_id}): what is wrong, where did it start, and why?` }))}>
+            ✦ Investigate
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 type Turn = {
   role: "user" | "assistant";
   content: string;
@@ -78,6 +151,7 @@ export function Analyst() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
+  const [tab, setTab] = useState<"problems" | "chat">("problems");
   const [savedWorkbooks, setSavedWorkbooks] = useState<Record<number, string>>({});
   const route = useRoute();
   const runId = route[0] === "runs" || route[0] === "live" ? route[1] : undefined;
@@ -199,6 +273,7 @@ export function Analyst() {
   useEffect(() => {
     const onAsk = (e: Event) => {
       setOpen(true);
+      setTab("chat");
       sendRef.current((e as CustomEvent<string>).detail);
     };
     window.addEventListener("redline:ask", onAsk);
@@ -278,6 +353,15 @@ export function Analyst() {
             </div>
           )}
 
+          <div className="row analyst-tabs" role="tablist">
+            <button role="tab" aria-selected={tab === "problems"} className={`btn small ${tab === "problems" ? "primary" : "ghost"}`}
+              onClick={() => setTab("problems")}>Problems</button>
+            <button role="tab" aria-selected={tab === "chat"} className={`btn small ${tab === "chat" ? "primary" : "ghost"}`}
+              onClick={() => setTab("chat")}>Chat</button>
+          </div>
+
+          {tab === "problems" && <ProblemsView />}
+          {tab === "chat" && <>
           <div className="analyst-body">
             {turns.length === 0 && (
               <div className="muted small">
@@ -401,6 +485,7 @@ export function Analyst() {
               Ask
             </button>
           </form>
+          </>}
         </aside>
       )}
     </>
