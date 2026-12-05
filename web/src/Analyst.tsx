@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { api } from "./auth";
 import { useRoute } from "./lib";
+import { VerdictButtons, VerdictInfo } from "./Verdict";
 
 type Trace = { tool: string; args: Record<string, unknown>; ok: boolean; preview: string };
 type Citation = { type: "run" | "channel"; id: string; run_id?: string | null; label: string };
@@ -52,7 +53,9 @@ export type Problems = {
     run: string;
     severity: "critical" | "warning";
     reviewed: boolean;
-    findings: string[];
+    findings: { fid: string; kind: string; severity: string; t: number | null; text: string;
+      verdict?: VerdictInfo | null; known?: VerdictInfo | null }[];
+    feedback?: { confirmed: number; dismissed: number } | null;
     changed: unknown[];
     similar_cases: { run: string; engineer_records: unknown[] }[];
     trends: { channel: string }[];
@@ -97,8 +100,16 @@ function ProblemsView() {
             {r.reviewed ? <span className="pill badge-ok">reviewed</span> : <span className="muted">not reviewed</span>}
           </div>
           <ul className="small" style={{ margin: "6px 0 0 16px", padding: 0 }}>
-            {r.findings.map((f, i) => <li key={i}>{f}</li>)}
+            {r.findings.map((f) => (
+              <li key={f.fid} style={{ marginBottom: 4 }}>
+                {f.text}
+                <div><VerdictButtons runId={r.run_id} fid={f.fid} verdict={f.verdict} known={f.known} /></div>
+              </li>
+            ))}
           </ul>
+          {r.feedback && r.feedback.confirmed + r.feedback.dismissed > 0 && (
+            <div className="muted small">AI track record on this asset: {r.feedback.confirmed} confirmed, {r.feedback.dismissed} dismissed by engineers</div>
+          )}
           {r.trends.length > 0 && (
             <div className="muted small">Drifting run after run: {r.trends.map((t) => t.channel).join(", ")}</div>
           )}

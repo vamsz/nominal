@@ -387,6 +387,10 @@ a.stat:hover { background: var(--glass-hover); }
 .look { display: grid; gap: 2px; }
 .look-item { display: grid; grid-template-columns: 52px auto minmax(0, 1fr) auto; gap: 10px; align-items: center; text-align: left; background: none; border: 0; color: inherit; font: inherit; padding: 7px 6px; border-radius: 8px; cursor: pointer; }
 .look-item:hover { background: var(--glass-hover); }
+.look-row { display: flex; align-items: center; gap: 6px; }
+.look-row .look-item { flex: 1; min-width: 0; }
+.verdict { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.verdict .btn { padding: 2px 8px; }
 .look-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag-check, .tag-error, .tag-critical, .tag-procedure, .tag-redline { color: var(--fail); border-color: rgba(235, 98, 99, 0.4); }
 .tag-warning { color: var(--warn); border-color: rgba(251, 179, 21, 0.35); }

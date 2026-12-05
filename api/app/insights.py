@@ -159,16 +159,24 @@ def daily_brief(db: Session, c, hours: float = 24) -> dict:
         Run.created_at >= since).order_by(Run.created_at.desc()).limit(200)))
     rank = {"critical": 0, "warning": 1}
     out, quiet, recurring = [], 0, 0
+    from .health import _fid
+
     for r in runs:
-        fs = ((r.meta or {}).get("health") or {}).get("findings", [])
+        h = (r.meta or {}).get("health") or {}
+        fs = h.get("findings", [])
         recurring += sum(1 for f in fs if f.get("recurring"))
         bad = sorted((f for f in fs if f.get("severity") in rank), key=lambda f: rank[f["severity"]])
         if not bad:
             quiet += 1
             continue
-        reviewed = db.scalar(select(Finding.id).where(Finding.run_id == r.id).limit(1)) is not None
+        # reviewed: an engineer recorded a finding on it, or judged every one of its findings
+        reviewed = all(f.get("verdict") for f in bad) or db.scalar(
+            select(Finding.id).where(Finding.run_id == r.id).limit(1)) is not None
         out.append({"run_id": str(r.id), "run": r.name, "severity": bad[0]["severity"], "reviewed": reviewed,
-                    "findings": [f["text"][:300] for f in bad[:3]],
+                    "findings": [{"fid": f.get("fid") or _fid(f), "kind": f["kind"], "severity": f["severity"],
+                                  "t": f.get("t"), "text": f["text"][:300], "verdict": f.get("verdict"),
+                                  "known": f.get("known")} for f in bad[:5]],
+                    "feedback": (h.get("learned") or {}).get("feedback"),
                     "changed": what_changed(db, r).get("changed", [])[:5],
                     "similar_cases": [{"run": x["run"], "engineer_records": x["engineer_records"][:2]}
                                       for x in similar_cases(db, c, r)["cases"][:2]],

@@ -61,7 +61,7 @@ def test_daily_brief_ranks_what_needs_attention(client, as_user, org, stores, mo
     top = b["needs_attention"][0]
     assert b["runs"] == 2 and b["quiet_runs"] == 1
     assert top["run_id"] == bad and top["severity"] == "critical" and not top["reviewed"]
-    assert any("no barometer found" in t for t in top["findings"])
+    assert any("no barometer found" in f["text"] for f in top["findings"])
     client.post(f"/programs/{pid}/findings", headers=lead, json={"title": "Baro missing", "run_id": bad})
     assert brief()["needs_attention"][0]["reviewed"]
 
@@ -72,7 +72,7 @@ def test_problems_without_a_prompt(client, as_user, org, stores):  # noqa: F811
     bad = _ingest(client, lead, pid, stores, "sample.ulg")
     p = client.get("/analyst/problems", headers=lead).json()
     assert p["runs"] == 1 and p["needs_attention"][0]["run_id"] == bad
-    assert any("no barometer found" in t for t in p["needs_attention"][0]["findings"])
+    assert any("no barometer found" in f["text"] for f in p["needs_attention"][0]["findings"])
     assert client.get("/analyst/problems").status_code == 401
 
 

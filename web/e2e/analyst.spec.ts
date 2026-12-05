@@ -32,6 +32,9 @@ test("ask AI problems: findings listed without a prompt", async ({ page }) => {
   await expect(page.getByRole("tab", { name: "Problems" })).toHaveAttribute("aria-selected", "true");
   await page.getByLabel("Time window").selectOption("744");
   await expect(page.getByText(/runs checked/)).toBeVisible();
+  // every unjudged finding can be judged (clicking would teach the engine; the API test covers that)
+  await expect(page.getByRole("button", { name: "✓ Real fault" }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "✗ Normal" }).first()).toBeVisible();
   await shot(page, "ask-ai-problems");
   expect(errors).toEqual([]);
 });

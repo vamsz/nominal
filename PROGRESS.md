@@ -2,6 +2,16 @@
 
 ## Current phase: P0–P12 done; ROS 2 bags added; 1 GB ULog re-measured → next: see 2026-12-01 (3)+(4) open items
 
+## 2026-12-05 (6) — Engineer verdicts: the AI learns from ✓ Real fault / ✗ Normal
+- Every automatic finding has a stable `fid`; `POST /runs/{id}/health/verdict {fid, verdict: fault|normal, note}`.
+- **Normal** → look-alikes (same kind, channels Jaccard ≥ 0.5) on this asset's runs drop to info, past and future,
+  unless they break > 2× harder than the judged one. **Fault** → look-alikes go critical with the engineer's note
+  ("matches a confirmed fault (judged by …: ESC 3 desync)") and a Finding register record + `finding.created` webhook.
+- Applied at once to the asset's other runs (metadata only, no rescan); run auto-accepted when every finding is judged.
+- UI: ✓ Real fault / ✗ Normal on Ask AI > Problems and run Summary "Look here"; "learned from <run>" pill;
+  per-asset track record (confirmed / dismissed).
+- Tests: real hexa ULog (normal → info, fault → critical), API verdict → register → reviewed; e2e buttons visible.
+
 ## 2026-12-05 (5) — Ask AI > Problems: findings with no prompt + badge
 - `GET /analyst/problems?hours=` (no LLM needed, works with the model offline): every run in the window across
   readable programs, worst + unreviewed first, lead findings, similar past runs, trends.

@@ -3,11 +3,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./auth";
 import { Chan, fmtDur } from "./lib";
 import { useExecutions } from "./Procedures";
+import { VerdictButtons, VerdictInfo } from "./Verdict";
 import { num } from "./Views";
 
 type Ev = { t: number; level: string; text: string };
 type Check = { test_point: string; test_point_title: string; limit: { channel: string }; passed: boolean | null; detail: string; t0: number | null; t1: number | null };
-type Finding = { severity: "critical" | "warning" | "info"; kind: string; channel: string | null; t: number | null; text: string };
+type Finding = { severity: "critical" | "warning" | "info"; kind: string; channel: string | null; t: number | null; text: string;
+  fid?: string; verdict?: VerdictInfo | null; known?: VerdictInfo | null };
 type Health = { findings?: Finding[]; total?: number; baseline_runs?: string[];
   learned?: { history: number; needs?: number; flagged?: boolean; accepted_by?: string } };
 type Tile = { label: string; value: string; sub?: string; status?: "good" | "critical" | "warning"; onClick?: () => void; domain?: boolean };
@@ -77,7 +79,7 @@ export function RunSummary({ run, chans, onRange, onFocus }: {
 
   // what to look at: failures first, each a jump to its moment
   const look = [
-    ...[...crit, ...warn].filter((f) => f.kind !== "event").slice(0, 6).map((f) => ({ t: f.t, text: f.text, tag: f.kind,
+    ...[...crit, ...warn].filter((f) => f.kind !== "event").slice(0, 6).map((f) => ({ t: f.t, text: f.text, tag: f.kind, f,
       go: () => f.channel && onFocus(f.channel, f.t != null ? Math.max(0, f.t - 5) : null, f.t != null ? f.t + 5 : null) })),
     ...failed.map((c) => ({ t: c.t0, text: `${c.test_point} failed: ${c.detail}`, tag: "check", go: () => onFocus(c.limit.channel, c.t0, c.t1) })),
     ...(ex?.steps ?? []).map((s, i) => ({ s, i })).filter(({ s }) => s.result === "fail").map(({ s, i }) => ({ t: s.t0, text: `Step ${i + 1} failed: ${s.title}${s.note ? ` (${s.note})` : ""}`, tag: "procedure", go: () => s.t0 != null && onRange([s.t0, s.t1 ?? s.t0 + 1]) })),
@@ -109,14 +111,20 @@ export function RunSummary({ run, chans, onRange, onFocus }: {
               ? <span> · marked normal by {lr.accepted_by}</span>
               : <button className="btn ghost small" title="This run was healthy (new site, payload or conditions): learn it as normal for later runs" onClick={markNormal}>Mark run as normal</button>)}
           </div>
-          {grouped.map((l, i) => (
-            <button key={i} className="look-item" onClick={l.go}>
-              <span className="mono muted small">{l.t != null ? mmss(l.t) : "--:--"}</span>
-              <span className={`pill small tag-${l.tag}`}>{l.tag}</span>
-              <span className="look-text">{l.text}{l.n > 1 && <span className="muted"> ×{l.n}, first at {l.t != null ? mmss(l.t) : "?"}</span>}</span>
-              <span className="muted small">view →</span>
-            </button>
-          ))}
+          {grouped.map((l, i) => {
+            const f = "f" in l ? (l.f as Finding) : undefined;
+            return (
+              <div key={i} className="look-row">
+                <button className="look-item" onClick={l.go}>
+                  <span className="mono muted small">{l.t != null ? mmss(l.t) : "--:--"}</span>
+                  <span className={`pill small tag-${l.tag}`}>{l.tag}</span>
+                  <span className="look-text">{l.text}{l.n > 1 && <span className="muted"> ×{l.n}, first at {l.t != null ? mmss(l.t) : "?"}</span>}</span>
+                  <span className="muted small">view →</span>
+                </button>
+                {f?.fid && <VerdictButtons runId={run.id} fid={f.fid} verdict={f.verdict} known={f.known} />}
+              </div>
+            );
+          })}
         </div>
       )}
     </section>

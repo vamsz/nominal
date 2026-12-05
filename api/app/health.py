@@ -10,13 +10,16 @@ Every finding names its channels, time and the numbers behind it. The language m
 invent them.
 """
 
+import hashlib
 import re
 import time
 import uuid
 from collections import defaultdict
+from datetime import UTC, datetime
 
 import numpy as np
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from scipy.ndimage import median_filter
 from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
@@ -25,7 +28,7 @@ from . import learned, storage
 from .access import _can_write, _run
 from .auth import Ctx, ctx
 from .db import get_db
-from .models import Channel, Run
+from .models import Channel, Finding, Run
 
 router = APIRouter()
 
@@ -317,12 +320,16 @@ def run_scan(db: Session, run: Run) -> dict:
                         .order_by(Run.created_at.desc()).limit(HISTORY_RUNS))
     past = [learned.signature(((r.meta or {}).get("health") or {}).get("findings", [])) for r in recent]
     learned.mark_recurring(res["findings"], past)
+    for f in res["findings"]:
+        f["fid"] = _fid(f)
+    known = verdicts(db, run)
+    apply_verdicts(res["findings"], known)
     storage.put_derived(_feature_key(run.id), learned.to_bytes(res["features"]))
     flagged = any(f["kind"] == "learned" and f["severity"] != "info" for f in res["findings"])
     summary = {"findings": res["findings"][:200], "total": len(res["findings"]), "channels": len(series),
                "skipped_channels": skipped, "baseline_runs": hist_ids,
                "basis": "asset" if run.asset_id else "program+format",
-               "learned": {**res["learned"], "flagged": flagged},
+               "learned": {**res["learned"], "flagged": flagged, "feedback": feedback(known)},
                "seconds": round(time.perf_counter() - started, 2)}
     meta = {k: v for k, v in (run.meta or {}).items() if k != "health_stats"}  # old fingerprint format
     run.meta = {**meta, "health": summary}
@@ -337,7 +344,8 @@ def run_health(run_id: uuid.UUID, rescan: bool = False, c: Ctx = Depends(ctx), d
     if (h is None or rescan) and r.status == "ready":
         h = run_scan(db, r)
         db.commit()
-    return {"run_id": str(r.id), **(h or {"findings": [], "total": 0})}
+    h = h or {"findings": [], "total": 0}
+    return {"run_id": str(r.id), **h, "findings": [{"fid": _fid(f), **f} for f in h["findings"]]}
 
 
 @router.post("/runs/{run_id}/health/normal")
@@ -354,3 +362,133 @@ def mark_normal(run_id: uuid.UUID, c: Ctx = Depends(ctx), db: Session = Depends(
     c.audit(db, "run.health.normal", "run", r.id)
     db.commit()
     return {"run_id": str(r.id), "learned": h["learned"]}
+
+
+# ---------- engineer verdicts: the engine learns from the people who know the product ----------
+# A finding an engineer calls "normal" is known behaviour of this asset from then on (the same channels breaking the
+# same way are downgraded, on every run - past and future); one called a "real fault" makes every look-alike critical
+# and carries the engineer's note, so the next analyst sees what it was last time. No rule is written by anyone.
+
+def _fid(f: dict) -> str:
+    """Stable id of a finding inside its run (kind, channel, time), also for runs scanned before ids existed."""
+    t = "" if f.get("t") is None else f"{float(f['t']):.1f}"
+    return hashlib.sha1(f"{f.get('kind')}|{f.get('channel')}|{t}".encode()).hexdigest()[:12]
+
+
+def _chans(f: dict) -> set[str]:
+    return set(f.get("channels") or ([f["channel"]] if f.get("channel") else []))
+
+
+def _scope(run: Run):
+    return Run.asset_id == run.asset_id if run.asset_id else and_(Run.program_id == run.program_id,
+                                                                   Run.format == run.format)
+
+
+def verdicts(db: Session, run: Run, limit: int = 500) -> list[dict]:
+    """Every verdict given on this asset's other runs (same asset, else same program + format), newest first."""
+    out = []
+    for r in db.scalars(select(Run).where(_scope(run), Run.id != run.id).order_by(Run.created_at.desc()).limit(limit)):
+        for f in ((r.meta or {}).get("health") or {}).get("findings", []):
+            if f.get("verdict"):
+                out.append({**f["verdict"], "kind": f["kind"], "channels": _chans(f), "size": learned._size(f),
+                            "text": f.get("text", ""), "run": r.name, "run_id": str(r.id)})
+    out.sort(key=lambda v: v.get("at", ""), reverse=True)
+    return out
+
+
+def _match(f: dict, v: dict) -> bool:
+    """Same kind, the same channels broke (Jaccard >= 0.5, as for recurring breaks; no channels: same text)."""
+    if f.get("kind") != v["kind"]:
+        return False
+    a, b = _chans(f), v["channels"]
+    if a or b:
+        return bool(a | b) and len(a & b) / len(a | b) >= 0.5
+    return f.get("text") == v["text"]
+
+
+def apply_verdicts(findings: list[dict], known: list[dict]) -> int:
+    """Label findings that look like ones an engineer already judged (the newest matching verdict wins). Returns how
+    many changed. A 'normal' match that breaks far harder (> 2x) than the judged one stays a finding."""
+    n = 0
+    for f in findings:
+        if f.get("verdict") or f.get("known"):
+            continue
+        v = next((v for v in known if _match(f, v)), None)
+        if v is None or (v["verdict"] == "normal" and learned._size(f) > 2 * max(v["size"], 1e-12)):
+            continue
+        who = f"{v.get('by') or 'an engineer'} on run {v['run']}"
+        note = f": {v['note']}" if v.get("note") else ""
+        f["known"] = {k: v.get(k) for k in ("verdict", "by", "note", "run", "run_id", "at")}
+        if v["verdict"] == "normal":
+            f.update(severity="info", text=f"known normal (judged by {who}{note}): {f['text']}")
+        else:
+            f.update(severity="critical", text=f"matches a confirmed fault (judged by {who}{note}): {f['text']}")
+        n += 1
+    return n
+
+
+def feedback(known: list[dict]) -> dict:
+    """How often engineers confirmed this asset's findings: the engine's track record, shown next to each finding."""
+    fault = sum(v["verdict"] == "fault" for v in known)
+    return {"confirmed": fault, "dismissed": len(known) - fault}
+
+
+class VerdictIn(BaseModel):
+    fid: str = Field(min_length=6, max_length=40)
+    verdict: str = Field(pattern="^(fault|normal)$")
+    note: str = Field("", max_length=2000)
+
+
+@router.post("/runs/{run_id}/health/verdict")
+def give_verdict(run_id: uuid.UUID, body: VerdictIn, c: Ctx = Depends(ctx), db: Session = Depends(get_db)):
+    """An engineer judges one automatic finding. 'fault' also records it in the program's findings register (the
+    engineering record that similar-case search and reports read); 'normal' teaches the asset's normal. Either way
+    the verdict is applied at once to this asset's other runs that show the same thing."""
+    from .connections import emit, enqueue_deliveries
+
+    r, role = _run(db, c, run_id)
+    _can_write(c, role)
+    h = (r.meta or {}).get("health")
+    if not h:
+        raise HTTPException(409, "run has not been scanned yet")
+    fs = [dict(f) for f in h.get("findings", [])]
+    f = next((x for x in fs if (x.get("fid") or _fid(x)) == body.fid), None)
+    if f is None:
+        raise HTTPException(404, "finding not found in this run")
+    by = c.user.email or c.user.sub
+    f["fid"] = body.fid
+    f["verdict"] = {"verdict": body.verdict, "note": body.note.strip(), "by": by, "at": datetime.now(UTC).isoformat()}
+    hooks = []
+    if body.verdict == "fault":
+        rec = Finding(org_id=c.org.id, program_id=r.program_id, run_id=r.id, created_by=c.user.id,
+                      title=f"AI finding confirmed: {f['text']}"[:300],
+                      severity="high" if f["severity"] == "critical" else "medium",
+                      body=body.note.strip(), t0=f.get("t"), t1=f.get("t_end"))
+        db.add(rec)
+        db.flush()
+        f["verdict"]["finding_id"] = str(rec.id)
+        c.audit(db, "finding.create", "finding", rec.id, title=rec.title, severity=rec.severity)
+        hooks = emit(db, r.program_id, "finding.created", {"finding_id": str(rec.id), "title": rec.title,
+                                                            "severity": rec.severity, "run_id": str(r.id), "by": by})
+    learned_ = dict(h.get("learned") or {})
+    open_learned = [x for x in fs if x["kind"] in ("learned", "transient") and x["severity"] != "info"
+                    and (x.get("verdict") or {}).get("verdict") != "normal"]
+    if learned_.get("flagged") and not open_learned and not learned_.get("accepted_by"):
+        learned_["accepted_by"] = by  # every learned finding judged normal: the run joins the normal
+    r.meta = {**r.meta, "health": {**h, "findings": fs, "learned": learned_}}
+    c.audit(db, "run.health.verdict", "run", r.id, fid=body.fid, verdict=body.verdict, kind=f["kind"])
+    # teach the asset's other runs right away (metadata only, no rescan)
+    v = {**f["verdict"], "kind": f["kind"], "channels": _chans(f), "size": learned._size(f), "text": f["text"],
+         "run": r.name, "run_id": str(r.id)}
+    updated = 0
+    for o in db.scalars(select(Run).where(_scope(r), Run.id != r.id).limit(500)):
+        oh = (o.meta or {}).get("health")
+        if not oh:
+            continue
+        ofs = [dict(x) for x in oh.get("findings", [])]
+        if apply_verdicts(ofs, [v]):
+            o.meta = {**o.meta, "health": {**oh, "findings": ofs}}
+            updated += 1
+    db.commit()
+    enqueue_deliveries(hooks)
+    return {"run_id": str(r.id), "finding": f, "other_runs_updated": updated, "learned": learned_}

@@ -138,7 +138,8 @@ def test_health_after_ingest_and_via_api(client, as_user, org, stores):  # noqa:
     ev = next(e for e in r["events"] if "no barometer found" in e["text"])
     assert h["findings"][0]["t"] == pytest.approx(ev["t"], abs=1e-6)
     assert client.get(f"/runs/{run['id']}/health").status_code == 401
-    assert h["learned"] == {"history": 0, "needs": 3, "flagged": False}  # first run of this program: nothing learned
+    assert h["learned"] == {"history": 0, "needs": 3, "flagged": False,  # first run of this program: nothing learned
+                            "feedback": {"confirmed": 0, "dismissed": 0}}
     ok = client.post(f"/runs/{run['id']}/health/normal", headers=lead).json()
     assert ok["learned"]["accepted_by"]
     analyst = as_user(org, "ana", "analyst")
@@ -179,3 +180,41 @@ def test_wear_trend_on_a_real_degrading_airframe():
                                              "FAULT_M6_5", "FAULT_M6_10")])
     assert [t["channel"] for t in wear] == ["VIBE.VibeX"] and wear[0]["latest_x_normal"] > 1
     assert insights.trend_of([u[f"NO_FAULT{k}"] for k in range(1, 7)]) == []
+
+
+def test_engineer_verdicts_teach_the_engine():
+    """Real PX4 hexa flight: what an engineer judged 'normal' is known behaviour on the next run (downgraded, with
+    who and why); what they confirmed as a fault makes the same break critical next time."""
+    first = _scan("px4_v6x_hexa_flight.ulg", "ulog")["findings"]
+    f = next(x for x in first if x["severity"] != "info" and x["kind"] != "event")
+    v = {"verdict": "normal", "by": "lead@lab", "note": "props swapped, expected", "at": "2026-12-05T10:00:00",
+         "kind": f["kind"], "channels": health._chans(f), "size": learned._size(f), "text": f["text"],
+         "run": "flight 1", "run_id": "r1"}
+    again = _scan("px4_v6x_hexa_flight.ulg", "ulog")["findings"]  # the same thing shows up on the next run
+    assert health.apply_verdicts(again, [v]) >= 1
+    same = next(x for x in again if x.get("known"))
+    assert same["severity"] == "info" and "known normal (judged by lead@lab on run flight 1: props swapped" in same["text"]
+    again = _scan("px4_v6x_hexa_flight.ulg", "ulog")["findings"]
+    health.apply_verdicts(again, [{**v, "verdict": "fault", "note": "ESC 3 desync"}])
+    hit = next(x for x in again if x.get("known"))
+    assert hit["severity"] == "critical" and "matches a confirmed fault" in hit["text"] and "ESC 3 desync" in hit["text"]
+    assert health.feedback([v, {**v, "verdict": "fault"}]) == {"confirmed": 1, "dismissed": 1}
+
+
+def test_verdict_via_api_records_and_reviews(client, as_user, org, stores):  # noqa: F811
+    lead, pid = _setup(client, as_user, org)
+    run = client.post(f"/programs/{pid}/runs", headers=lead,
+                      files={"file": ("sample.ulg", (REAL / "sample.ulg").read_bytes())}).json()
+    worker.ingest(stores.queued[-1])
+    h = client.get(f"/runs/{run['id']}/health", headers=lead).json()
+    f = h["findings"][0]
+    assert f["fid"] and h["learned"]["feedback"] == {"confirmed": 0, "dismissed": 0}
+    url = f"/runs/{run['id']}/health/verdict"
+    r = client.post(url, headers=lead, json={"fid": f["fid"], "verdict": "fault", "note": "baro not fitted"}).json()
+    assert r["finding"]["verdict"]["verdict"] == "fault" and r["finding"]["verdict"]["finding_id"]
+    reg = client.get(f"/programs/{pid}/findings", headers=lead).json()
+    assert any(x["title"].startswith("AI finding confirmed:") for x in reg)  # in the engineering record
+    assert client.get("/analyst/problems", headers=lead).json()["needs_attention"][0]["reviewed"]
+    assert client.post(url, headers=lead, json={"fid": "nope000000", "verdict": "normal"}).status_code == 404
+    assert client.post(url, headers=lead, json={"fid": f["fid"], "verdict": "maybe"}).status_code == 422
+    assert client.post(url, json={"fid": f["fid"], "verdict": "normal"}).status_code == 401
