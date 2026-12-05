@@ -14,10 +14,11 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "api"))
 from app import learned
 
 D = pathlib.Path(os.environ.get("ESA_M1_DIR", "K:/redline-tools/data/esa-ad/m1"))  # Zenodo 12528696 via esa_convert.py
-FC = D / "feat"
+SCALE = int(os.environ.get("ESA_WINDOW_S", "60"))  # real seconds per feature window
+FC = D / ("feat" if SCALE == 60 else f"feat{SCALE}")
 FC.mkdir(exist_ok=True)
 DAY = 86_400 * 10**9
-SCALE = 60  # 1 minute -> 1 "second" window
+
 Y0, Y1 = int(sys.argv[1]) if len(sys.argv) > 1 else 2001, int(sys.argv[2]) if len(sys.argv) > 2 else 2004
 
 

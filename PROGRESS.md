@@ -2,6 +2,29 @@
 
 ## Current phase: P0–P12 done; ROS 2 bags added; 1 GB ULog re-measured → next: see 2026-12-01 (3)+(4) open items
 
+## 2026-12-05 (4) — New real datasets: honest scorecard + what did NOT work
+- Ask AI `daily_brief` (502ad6c): "what needs doing today" across all readable programs, worst + unreviewed first.
+- New benchmarks (`deploy/integrations/benchmarks/`, replayed oldest-first like the product, data on K: only):
+  - **SKAB** pump testbed (github.com/waico/SKAB, GPL-3.0 -> benchmark only, never in testdata): 8 sensors @ 1 Hz,
+    34 faults (valves, leaks, imbalance, cavitation). **9/34 caught**, median 73 s, false alarms 2/34 runs.
+  - **ALFA** fixed-wing UAV (CMU KiltHub 12707963, CC BY 4.0): 33 engine / control-surface failures judged.
+    **5/33 caught**, median 8 s after failure; false alarms on **6/10 healthy flights** (each flight = a different
+    mission: setpoints, magnetometer-vs-heading, position differ by design).
+- Scorecard now: UAV-FD chipped prop 6/6 | ROAD CAN attacks 12/29 | ESA satellite 5/14 (1.4 FA days/month) |
+  SKAB 9/34 | ALFA 5/33. The engine is strong on multi-channel vibration/relationship breaks, weak on
+  (a) slow level drifts, (b) faults in the last few % of a run, (c) varied missions with < 10 runs.
+- Tried and rejected (measured, reverted; patch kept outside the repo):
+  - wider ESA windows 5 / 15 min: no extra catches, more false alarms.
+  - keep slow levels (SLOW/CONTEXT off): ROAD 12->14 attacks but normal drives flagged 1/9 -> 7/9.
+  - within-run normal (first third of the run as its own normal): SKAB +1, but a real 32-min ArduPlane flight
+    with no history got 110 warnings (takeoff/climb != cruise). Unshippable.
+  - worst-30-s-stretch judgement: ALFA 5->8 only at a margin that flags all 6 UAV-FD healthy flights; at a safe
+    margin no gain.
+- Root causes found for ALFA: only 299 of 1581 features survive (context/slow cuts + features not in every
+  flight); at engine failure throttle 0.38 -> 0 for 15 s of a 133 s flight = below the "10 % of the run" bar.
+- Next: flight-phase-aware normal (compare cruise with cruise: segment runs by learned operating mode, then
+  judge each segment against the same mode in history) - fixes (b)+(c) and makes within-run viable.
+
 ## 2026-12-05 (3) — Learned-normal findings engine (no hard-coded fault lists) + Ask AI investigations
 - User rule: findings must be learned from data, never from lists of errors / channel names / cause rules; show new
   results only through Ask AI (no UI changes for now).
