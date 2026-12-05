@@ -193,11 +193,13 @@ def test_engineer_verdicts_teach_the_engine():
     again = _scan("px4_v6x_hexa_flight.ulg", "ulog")["findings"]  # the same thing shows up on the next run
     assert health.apply_verdicts(again, [v]) >= 1
     same = next(x for x in again if x.get("known"))
-    assert same["severity"] == "info" and "known normal (judged by lead@lab on run flight 1: props swapped" in same["text"]
+    assert same["severity"] == "info"
+    assert "known normal (judged by lead@lab on run flight 1: props swapped" in same["text"]
     again = _scan("px4_v6x_hexa_flight.ulg", "ulog")["findings"]
     health.apply_verdicts(again, [{**v, "verdict": "fault", "note": "ESC 3 desync"}])
     hit = next(x for x in again if x.get("known"))
-    assert hit["severity"] == "critical" and "matches a confirmed fault" in hit["text"] and "ESC 3 desync" in hit["text"]
+    assert hit["severity"] == "critical"
+    assert "matches a confirmed fault" in hit["text"] and "ESC 3 desync" in hit["text"]
     assert health.feedback([v, {**v, "verdict": "fault"}]) == {"confirmed": 1, "dismissed": 1}
 
 
