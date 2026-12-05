@@ -2,6 +2,7 @@
 
 import csv
 import dataclasses
+import itertools
 import re
 from collections.abc import Iterator
 from datetime import datetime
@@ -672,10 +673,33 @@ def _nmea_meta(path: str) -> dict:
     return meta
 
 
+def _csv_meta(path: str) -> dict:
+    """Times written with a zone ('2022-06-01T23:42:54Z', '+05:30') are wall-clock: the run has a UTC start. Seconds
+    or zone-less datetimes may be since boot or local time, so nothing is claimed."""
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        rows = list(itertools.islice(csv.reader(f), 2))
+    if len(rows) < 2:
+        return {}
+    long = _long_cols(rows[0])
+    cell = rows[1][long[1] if long else 0].strip() if rows[1] else ""
+    try:
+        float(cell)
+        return {}
+    except ValueError:
+        pass
+    try:
+        zoned = datetime.fromisoformat(cell.replace("Z", "+00:00")).tzinfo is not None
+    except ValueError:
+        return {}
+    return {"utc_offset_ns": 0} if zoned else {}
+
+
 def metadata(path: str, fmt: str, csv_mapping: dict | None = None) -> dict:
     """Vehicle/firmware info, logged events (warnings, errors, mode changes) and UTC offset when known."""
     if csv_mapping:  # wizard-mapped datetimes are converted to UTC epoch at parse time
         return {"utc_offset_ns": 0} if csv_mapping.get("time_format") == "datetime" else {}
+    if fmt == "csv":
+        return _csv_meta(path)
     if fmt == "nmea":
         return _nmea_meta(path)
     if fmt == "cnv":

@@ -39,3 +39,16 @@ def test_sniff_and_parse_real_opssat_long_format():
 def test_wide_csv_still_wide():
     sample = OPSSAT.parent / "sample_imu.csv"
     assert len(list(parsers.parse(str(sample), "csv"))) == 6
+
+
+def test_zoned_iso_times_give_the_utc_start(tmp_path):
+    """'...Z' times are wall-clock UTC: the run keeps its date. Seconds or zone-less times claim nothing."""
+    assert parsers.metadata(str(OPSSAT), "csv") == {"utc_offset_ns": 0}
+    assert parsers.metadata(str(OPSSAT.parent / "sample_imu.csv"), "csv") == {}  # seconds since boot
+    rows = OPSSAT.read_text(encoding="utf-8").splitlines()[:3]
+    wide = tmp_path / "yamcs_export.csv"  # Yamcs exportParameterValues layout, real OPS-SAT samples
+    wide.write_text("Time,/opssat/CADC0872\n" + "\n".join(f"{r.split(',')[1]},{r.split(',')[2]}" for r in rows[1:]))
+    assert parsers.metadata(str(wide), "csv") == {"utc_offset_ns": 0}
+    naive = tmp_path / "naive.csv"
+    naive.write_text("Time,v\n" + "\n".join(f"{r.split(',')[1][:-1]},{r.split(',')[2]}" for r in rows[1:]))
+    assert parsers.metadata(str(naive), "csv") == {}
